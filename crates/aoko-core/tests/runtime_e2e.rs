@@ -246,7 +246,6 @@ impl InputBackend for FakeInput {
         MouseState {
             left_down: self.left.load(Ordering::SeqCst),
             right_down: self.right.load(Ordering::SeqCst),
-            ..MouseState::default()
         }
     }
 

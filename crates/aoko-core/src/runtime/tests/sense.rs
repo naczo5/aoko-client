@@ -93,38 +93,34 @@ use crate::runtime::sense::ControllerSense;
         let controller = Arc::new(AppController::default());
         let sense = ControllerSense::new(Arc::clone(&controller), None);
 
-        assert_eq!(
-            sense.module_enabled("autoclicker"),
-            false,
+        assert!(
+            !sense.module_enabled("autoclicker"),
             "off by default"
         );
 
         controller.set_module_enabled(EnabledFlag::LeftClick, true);
-        assert_eq!(
+        assert!(
             sense.module_enabled("autoclicker"),
-            true,
             "the same call each body makes, on the same tick"
         );
 
         controller.set_module_enabled(EnabledFlag::LeftClick, false);
-        assert_eq!(sense.module_enabled("autoclicker"), false);
+        assert!(!sense.module_enabled("autoclicker"));
 
-        assert_eq!(
-            sense.module_enabled("nonsense"),
-            false,
+        assert!(
+            !sense.module_enabled("nonsense"),
             "an id the catalog does not carry is off, not ungoverned"
         );
-        assert_eq!(
-            sense.module_enabled("panic"),
-            false,
+        assert!(
+            !sense.module_enabled("panic"),
             "panic has no stored boolean, so it can gate nothing on"
         );
 
         // The two container modules the bundle used to have no arms for.
-        assert_eq!(sense.module_enabled("cheststealer"), false);
+        assert!(!sense.module_enabled("cheststealer"));
         controller.set_module_enabled(EnabledFlag::ChestStealer, true);
-        assert_eq!(sense.module_enabled("cheststealer"), true);
-        assert_eq!(sense.module_enabled("refill"), false);
+        assert!(sense.module_enabled("cheststealer"));
+        assert!(!sense.module_enabled("refill"));
     }
 
     /// `auto_left_clicking` is the running stream, not the AutoClicker card (audit row 6).

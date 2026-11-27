@@ -132,3 +132,28 @@ fn panic_stops_every_body_and_clears_the_switches() {
     settle();
     assert_eq!(input.click_count(), stopped, "a body outlived the panic");
 }
+
+/// No game in front: the stream parks, however the switch and the button read.
+///
+/// This is the unfocused half of the stop paths the playbook's item 5 lists. The managed click
+/// loop's first guard is `WindowDetection.IsMinecraftActive` (`Clicker.cs:3127`), read here from
+/// the window inspector rather than from the bridge.
+#[test]
+fn the_clicker_does_nothing_while_the_game_is_not_in_front() {
+    let bridge = FakeBridge::start();
+    let (mut runtime, input) = mounted(&bridge, FakeWindows::unfocused());
+    bridge.handshake(&["autoclicker"]);
+    bridge.state(20.0, true, false);
+    wait_until("the bridge to advertise autoclicker", || {
+        runtime.module_supported("autoclicker")
+    });
+    runtime.set_module_enabled("autoclicker", true);
+
+    input.hold_left(true);
+    settle();
+    assert_eq!(
+        input.click_count(),
+        0,
+        "an unfocused window synthesised a click"
+    );
+}

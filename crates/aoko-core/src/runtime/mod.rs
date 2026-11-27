@@ -328,11 +328,11 @@ impl Runtime {
 
     /// A runtime on a caller-owned step clock, which is what crosses a deadline without sleeping.
     ///
-    /// `pub(crate)` rather than `pub`: the clock type is a test item, and a public signature naming
-    /// it would be a test seam in the crate's exported API.
-    #[cfg(test)]
+    /// Public because the shell's own suite drives the title bar and the rail through deadlines
+    /// (`Shell::stepped`), and a deadline is crossed by advancing this clock rather than by
+    /// sleeping. The type is a test seam, not a production surface: nothing in `main` builds one.
     #[must_use]
-    pub(crate) fn stepped() -> (Self, Arc<StepClock>) {
+    pub fn stepped() -> (Self, Arc<StepClock>) {
         let controller = Arc::new(AppController::default());
         let source = Arc::new(StepClock::new());
         let clock: Arc<dyn Clock> = source.clone();
@@ -452,15 +452,14 @@ impl Runtime {
 /// the runtime's own (a loop body's parks, playtime's second boundaries) and the loader's, where a
 /// connect deadline is crossed by advancing the clock instead of sleeping through it. The bodies
 /// never read the wall clock (`LoopRuntime` hands them this), so a park costs no real time.
-#[cfg(test)]
-pub(crate) struct StepClock {
+pub struct StepClock {
     now: std::sync::Mutex<Instant>,
 }
 
-#[cfg(test)]
 impl StepClock {
     /// A clock at the current instant.
-    pub(crate) fn new() -> Self {
+    #[must_use]
+    pub fn new() -> Self {
         Self {
             now: std::sync::Mutex::new(Instant::now()),
         }
@@ -471,20 +470,25 @@ impl StepClock {
     /// A loop body only moves this clock by parking on the sleeper, and the playtime timer never
     /// parks, so this is how a test crosses a second boundary — or a connect deadline — at no real
     /// cost.
-    pub(crate) fn advance(&self, by: std::time::Duration) {
+    pub fn advance(&self, by: std::time::Duration) {
         let mut now = self.now.lock().expect("clock");
         *now += by;
     }
 }
 
-#[cfg(test)]
 impl Clock for StepClock {
     fn now(&self) -> Instant {
         *self.now.lock().expect("clock")
     }
 }
 
-#[cfg(test)]
+impl Default for StepClock {
+    /// The clock at the current instant, which is what [`StepClock::new`] answers.
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Sleeper for StepClock {
     fn sleep_until(&self, deadline: Instant) {
         let mut now = self.now.lock().expect("clock");

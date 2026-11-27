@@ -241,7 +241,6 @@ impl Default for GtbFrame {
 }
 
 /// The cached `config` frame and whether it still describes the controller.
-
 ///
 /// A freshness flag rather than an `Option<ConfigFrame>`: `config_frame` hands back a mapped
 /// guard over the frame, and mapping an `Option` needs an unwrap on the read path, which this

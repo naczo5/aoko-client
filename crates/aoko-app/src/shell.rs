@@ -3355,6 +3355,12 @@ impl Shell {
         let now = now_millis();
         let keep = self.accounts.selected_id().map(str::to_owned);
         self.accounts.load(&accounts, keep.as_deref(), now);
+        // `LoadAccounts` asked the game which account it is signed in with on every reload
+        // (`AccountsView.xaml.cs:231`, `GetSessionAsync`), and the answer is what marks the
+        // current card. Nothing else in this port asks, so `account.getSession` had no caller at
+        // all before this line.
+        self.runtime
+            .send_account_command(&aoko_protocol::commands::AccountCommand::get_session());
     }
 
     fn reload_servers(&mut self) {
@@ -3759,10 +3765,17 @@ impl Shell {
         }
     }
 
-    /// "Use account": gates, then parks the switch for the bridge.
+    /// "Use account": gates, then sends `account.setSession` (`AccountsView.xaml.cs:454-461`).
+    ///
+    /// The credentials are the stored row's, which is where the managed host's
+    /// `profile.AccessToken`/`RefreshToken` came from after its own sign-in: this port has no
+    /// auth flow yet, so a row without a token sends the empty string the bridge refuses
+    /// rather than a fabricated one. The row stays parked in `pending_account_switch` for the
+    /// view that paints the switch, and the frame is the bridge's half.
     pub fn accounts_use_selected(&mut self, cx: &mut Context<Self>) {
         if self.accounts.actions().use_account {
             self.pending_account_switch = self.accounts.selected_id().map(str::to_owned);
+            self.send_account_switch();
         } else if let Some(refusal) = self.accounts.switch_refusal() {
             self.accounts
                 .set_status(refusal, crate::views::accounts_state::StatusTone::Critical);
@@ -3775,10 +3788,13 @@ impl Shell {
         cx.notify();
     }
 
-    /// "Restore launch account": gates the same way, then parks the request.
+    /// "Restore launch account": gates the same way, then sends `account.restoreSession`
+    /// (`AccountsView.xaml.cs:477-479`, `:510`).
     pub fn accounts_restore_session(&mut self, cx: &mut Context<Self>) {
         if self.accounts.actions().restore_session {
             self.pending_account_switch = Some(String::new());
+            self.runtime
+                .send_account_command(&aoko_protocol::commands::AccountCommand::restore_session());
         } else if let Some(refusal) = self.accounts.switch_refusal() {
             self.accounts
                 .set_status(refusal, crate::views::accounts_state::StatusTone::Critical);
@@ -3827,6 +3843,7 @@ impl Shell {
     pub fn join_direct(&mut self, cx: &mut Context<Self>) {
         if let JoinOutcome::Ready(address) = self.servers.submit_direct_join() {
             self.pending_join = Some(address.display());
+            self.send_join(&address);
         }
         cx.notify();
     }
@@ -3835,8 +3852,44 @@ impl Shell {
     pub fn join_selected(&mut self, cx: &mut Context<Self>) {
         if let JoinOutcome::Ready(address) = self.servers.submit_selected_join() {
             self.pending_join = Some(address.display());
+            self.send_join(&address);
         }
         cx.notify();
+    }
+
+    /// `GameStateClient.JoinServerAsync` (`GameStateClient.cs:1110-1128`): the `serverCommand`
+    /// frame, on the link the reader owns.
+    ///
+    /// The validation is already done — [`JoinOutcome::Ready`] carries a parsed
+    /// [`ServerAddress`](aoko_protocol::servers::ServerAddress) — so this is the wire half the
+    /// Join button never had. A port outside `u16` is impossible: the parser refuses it.
+    fn send_join(&self, address: &aoko_protocol::servers::ServerAddress) {
+        let port = u16::try_from(address.port).unwrap_or(25565);
+        self.runtime.send_server_command(&address.host, port);
+    }
+
+    /// `GameStateClient.SetSessionAsync` (`GameStateClient.cs:1087-1105`), from the selected
+    /// row's stored tokens.
+    fn send_account_switch(&self) {
+        let Some(id) = self.accounts.selected_id() else {
+            return;
+        };
+        let Some(account) = self.stores.accounts().into_iter().find(|row| row.id == id) else {
+            return;
+        };
+        let refresh = if account.refresh_token.is_empty() {
+            None
+        } else {
+            Some(account.refresh_token.as_str())
+        };
+        self.runtime.send_account_command(
+            &aoko_protocol::commands::AccountCommand::set_session(
+                &account.name,
+                &account.uuid,
+                &account.access_token,
+                refresh.map(str::to_owned),
+            ),
+        );
     }
 
     /// "Add server" and the empty state's "Add a server".
