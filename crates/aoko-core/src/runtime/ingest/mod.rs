@@ -10,11 +10,14 @@ use std::time::Duration;
 use aoko_protocol::capabilities::BridgeCapabilities;
 use aoko_protocol::transport::Transport;
 use crate::app::AppController;
+use self::channels::QueueChannel;
 use self::dial::LinkGuard;
+use crate::runtime::commands::CommandSender;
 use self::dial::client;
 use self::pump::pump;
 use self::pump::serve;
 
+mod channels;
 mod dial;
 mod pump;
 #[cfg(test)]
@@ -167,6 +170,7 @@ impl Ingest {
         controller: Arc<AppController>,
         advertised: Arc<RwLock<BridgeCapabilities>>,
         report: LinkReport,
+        commands: CommandSender,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let link = LinkGuard::default();
@@ -181,7 +185,7 @@ impl Ingest {
         let reading = {
             let stop = Arc::clone(&stop);
             let link = link.clone();
-            move || serve(&controller, &advertised, &report, stop.as_ref(), &link)
+            move || serve(&controller, &advertised, &report, stop.as_ref(), &link, &commands)
         };
 
         Self::start("aoko-bridge-dial", stop, link, reading)
@@ -198,8 +202,11 @@ impl Ingest {
         controller: Arc<AppController>,
         advertised: Arc<RwLock<BridgeCapabilities>>,
         report: LinkReport,
+        commands: CommandSender,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
+        let (channel, queued) = QueueChannel::pair();
+        commands.attach(Arc::new(channel));
         let reading = {
             let stop = Arc::clone(&stop);
             move || {
@@ -211,7 +218,9 @@ impl Ingest {
                     &advertised,
                     &report,
                     stop.as_ref(),
-                )
+                    &queued,
+                );
+                commands.detach();
             }
         };
         Self::start("aoko-bridge-read", stop, LinkGuard::default(), reading)

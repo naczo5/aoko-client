@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime::commands::CommandSender;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -38,6 +39,7 @@ use crate::runtime::ingest::LinkReport;
             Arc::clone(&controller),
             advertised_cell(),
             report.clone(),
+            CommandSender::new(),
         );
 
         let state = wait_for_state(&controller, |state| state.health == 7.5);

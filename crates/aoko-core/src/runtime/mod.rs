@@ -36,6 +36,9 @@
 //! ```
 
 use std::sync::Arc;
+use crate::runtime::actions::ActionBinds;
+use crate::runtime::commands::CommandSender;
+use aoko_protocol::commands::BridgeRequestIdSource;
 use std::sync::RwLock;
 use std::time::Instant;
 use aoko_platform::InputEvent;
@@ -56,6 +59,8 @@ use crate::runtime::stats::StatsFeed;
 use crate::runtime::supervision::PlatformSurfaces;
 use crate::runtime::supervision::SessionTimer;
 
+pub mod actions;
+pub mod commands;
 pub mod foreground;
 pub mod gtb;
 pub mod ingest;
@@ -84,6 +89,14 @@ mod tests;
 /// there is no managed line to cite for it, and it is measured in [`Runtime::now_ms`] so a test
 /// crosses it with a step clock instead of sleeping.
 pub const CONNECT_DEADLINE_MS: i64 = 3_000;
+
+/// The catalog id of the HUD editor, which is a mode rather than a stored switch.
+///
+/// `ModuleCatalog` lists it (`crates/aoko-protocol/src/module_catalog.rs`) with
+/// `EnabledFlag::Never`, because the managed `Clicker.HudEditorActive` was a modal property and
+/// `GameStateClient` shipped it from that property (`GameStateClient.cs:1540`), never from the
+/// module map.
+pub const HUD_EDITOR_MODULE: &str = "hudeditor";
 
 /// The application's runtime state: the controller, the id mapping the switches need to
 /// reach it, the bridge reader, and — on the shipped path only — the loop supervisor.
@@ -162,6 +175,25 @@ pub struct Runtime {
     /// leave a control held for the life of the session and cost that one bind, so past the cap
     /// the oldest entry is dropped instead of the newest press.
     keys_held: Vec<i32>,
+    /// The three action binds' latches and request ids: AutoRod, Throwpot, panic.
+    ///
+    /// One object because they are one key path: the same drain that flips a module switch
+    /// hands a press to `dispatch_action_key`, and each bind owns the latch that decides whether
+    /// the press is its own.
+    binds: ActionBinds,
+    /// The process-wide `requestId` source for the account and server commands.
+    ///
+    /// One sequence for every caller: `BridgeCommandProtocol` correlates exactly one
+    /// `commandResult` per id, so two tabs polling at once must not hand out the same number.
+    request_ids: BridgeRequestIdSource,
+    /// The write half of the bridge link, when the reader has one installed.
+    ///
+    /// Always present and usually empty: [`CommandSender::is_live`] is the question the command
+    /// path asks before it builds a frame it cannot send. The reader attaches a
+    /// `SocketChannel` (a `try_clone` of the dialled socket) or a `QueueChannel` (drained before
+    /// each read) for the life of a link, so the runtime never touches the transport itself —
+    /// see [`crate::runtime::commands`].
+    commands: CommandSender,
 }
 
 impl Runtime {
@@ -206,6 +238,9 @@ impl Runtime {
             connect_started_ms: None,
             key_events: Vec::new(),
             keys_held: Vec::new(),
+            binds: ActionBinds::new(),
+            request_ids: BridgeRequestIdSource::new(),
+            commands: CommandSender::new(),
         }
     }
 
@@ -311,6 +346,13 @@ impl Runtime {
     /// as off.
     #[must_use]
     pub fn module_enabled(&self, module_id: &str) -> bool {
+        // `hudeditor` is a mode, not a switch: the frame's `hudEditor` key is read from the
+        // controller's atomic (`AppController::config_payload`), so the only honest answer is
+        // that atomic. Reading `EnabledFlag::HudEditorActive` here reported a bit nothing on
+        // the wire ever saw — the switch flipped and the overlay did not move.
+        if module_id.eq_ignore_ascii_case(crate::runtime::HUD_EDITOR_MODULE) {
+            return self.controller.hud_editor();
+        }
         module_catalog::flag_for_id(module_id)
             .is_some_and(|flag| self.controller.is_module_enabled(flag))
     }
@@ -324,6 +366,14 @@ impl Runtime {
     /// A module that drives a loop starts or stops the supervisor, which is the only
     /// place work begins in this crate.
     pub fn set_module_enabled(&mut self, module_id: &str, enabled: bool) {
+        // The HUD editor is the modal mode `AppController::set_hud_editor` owns, and the
+        // `hudEditor` frame key reads that atomic. Routing the switch here is what makes the
+        // "Edit HUD" control do something; writing `EnabledFlag::HudEditorActive` was a bit
+        // no reader had.
+        if module_id.eq_ignore_ascii_case(crate::runtime::HUD_EDITOR_MODULE) {
+            let _ = self.controller.set_hud_editor(enabled);
+            return;
+        }
         if let Some(flag) = module_catalog::flag_for_id(module_id) {
             self.controller.set_module_enabled(flag, enabled);
             self.reconcile_loops();
@@ -336,6 +386,19 @@ impl Runtime {
     /// The return value is what makes `cx.notify()` honest: a click on a row that has no
     /// state to change does not repaint the window.
     pub fn flip_module(&mut self, module_id: &str) -> bool {
+        // Panic and the HUD editor have no stored boolean in the catalog
+        // (`EnabledFlag::Never`, `flag_for_id` returns `None`), which is the refusal that made
+        // both keybinds dead. Neither is a switch: panic runs the reset, and the editor is a
+        // mode. Both are answered before the flag lookup.
+        if module_id.eq_ignore_ascii_case(crate::runtime::actions::PANIC_MODULE) {
+            self.panic();
+            return true;
+        }
+        if module_id.eq_ignore_ascii_case(crate::runtime::HUD_EDITOR_MODULE) {
+            let next = !self.controller.hud_editor();
+            let _ = self.controller.set_hud_editor(next);
+            return true;
+        }
         let Some(flag) = module_catalog::flag_for_id(module_id) else {
             return false;
         };

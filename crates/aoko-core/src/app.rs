@@ -319,6 +319,10 @@ impl AppController {
             }
         }
         changed |= toggles::panic_profile_reset(&mut profile);
+        // `Clicker.cs:546`: `JitterEnabled = false`, and `:350-360` derives that property from
+        // the randomization mode — so the mode is what actually has to move. `Basic` is the
+        // mode whose derived switch is off.
+        changed |= profile.set_randomization_mode(crate::clicker::ClickRandomizationMode::Basic);
 
         if changed {
             cache.fresh = false;

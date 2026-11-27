@@ -54,17 +54,29 @@ use crate::runtime::Runtime;
             .is_module_enabled(EnabledFlag::LeftClick));
     }
 
-    /// `panic` has no boolean (`EnabledFlag::Never`), and an unknown id names nothing:
-    /// both are ignored, and neither of them reports a change that would repaint.
+    /// `panic` is an action, not a switch: it takes the reset path instead of a stored
+    /// boolean, and it is the one id with no [`EnabledFlag`]. An unknown id still names
+    /// nothing and reports no change.
+    ///
+    /// Phase 0 recorded the opposite — `flip_module("panic")` refused, so the `panic` keybind
+    /// could never fire (`docs/rust/CORE_AUDIT.md` §2). This test moves with the fix.
     #[test]
     fn ids_without_a_boolean_are_ignored() {
         let mut runtime = Runtime::headless();
 
+        // The switch path knows no boolean for panic, so nothing is stored and nothing is on.
         runtime.set_module_enabled("panic", true);
         assert!(!runtime.module_enabled("panic"));
-        assert!(!runtime.flip_module("panic"));
-        assert!(!runtime.flip_module("no-such-module"));
         assert_eq!(runtime.enabled_count(), 0);
+
+        // The action path is the one the keybind takes: it runs the reset and reports the move.
+        assert!(runtime.flip_module("panic"));
+        assert!(runtime.take_panic_request());
+
+        assert!(!runtime.flip_module("no-such-module"));
+        // `PANIC_ON` turns the left clicker on (`Clicker.cs:544` `LeftClickEnabled = true`),
+        // so the count after a panic is that one flag and the unknown id changes nothing.
+        assert_eq!(runtime.enabled_count(), 1);
     }
 
     /// Ids are matched case-insensitively, as `canonical_id` is, and a key that is not

@@ -1,0 +1,260 @@
+//! The three action binds, end to end over a memory link.
+
+use super::*;
+use std::time::Duration;
+use std::time::Instant;
+use aoko_protocol::commands::AccountCommand;
+use aoko_protocol::state::GameState;
+use aoko_protocol::transport::memory;
+
+/// A runtime whose reader is attached to a memory duplex, so every frame an action bind
+/// writes is observable, plus the scripted hook and the peer to read.
+fn action_runtime() -> (Runtime, Arc<ScriptedInput>, memory::MemoryPeer) {
+    let (mut runtime, scripted, _controller) =
+        keybind_runtime(Some(window("Minecraft 1.8.9", "javaw.exe")));
+    let (transport, peer) = memory::duplex_open();
+    runtime.attach_ingest(transport);
+    (runtime, scripted, peer)
+}
+
+/// Has the fake bridge advertise the action modules the binds gate on.
+///
+/// The gates read the advertised cell (`InputHooks.SupportsModule`), and the reader resets it
+/// to the codec's own fallback on entry — the legacy table, which advertises neither action
+/// module. So a test that wants a press to reach the wire announces the handshake first,
+/// exactly as a real modern bridge does.
+fn announce(peer: &memory::MemoryPeer, runtime: &Runtime, modules: &[&str]) {
+    let list = modules
+        .iter()
+        .map(|module| format!("\"{module}\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    peer.feed(
+        format!(
+            "{{\"type\":\"capabilities\",\"modules\":[{list}],\"settings\":[],\
+\"state\":[],\"actions\":[]}}\n"
+        )
+        .as_bytes(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !runtime.module_supported(modules[0]) {
+        assert!(Instant::now() < deadline, "the handshake never landed");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Every line the peer has written so far.
+fn written(peer: &memory::MemoryPeer, needle: &str) -> Vec<String> {
+    peer.sent_lines()
+        .into_iter()
+        .filter(|line| line.contains(needle))
+        .collect()
+}
+
+/// Waits until the peer has written a line containing `needle`, and returns it.
+fn wait_for_line(peer: &memory::MemoryPeer, needle: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(line) = peer
+            .sent_lines()
+            .into_iter()
+            .find(|line| line.contains(needle))
+        {
+            return line;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no line carried {needle}: {:?}",
+            peer.sent_lines()
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Binds the AutoRod action key and switches its module on, with the gates satisfied.
+fn arm_auto_rod(runtime: &mut Runtime, vk: i32) {
+    runtime.controller().store().set_connected(true);
+    runtime.controller().store().publish(
+        GameState {
+            in_world: true,
+            ..GameState::default()
+        },
+        Instant::now(),
+    );
+    runtime.controller().update_profile(|profile| {
+        profile.auto_rod_action_key = vk;
+        profile.auto_rod_enabled = true;
+        profile.auto_rod_verify_forced_slot = true;
+        profile.auto_rod_hold_to_extend = false;
+        profile.set_auto_rod_slot_mode(3);
+        profile.set_auto_rod_extension_ticks(8)
+    });
+}
+
+/// `InputHooks.cs:371-386`: a press sends one `moduleAction`/`autoRod` frame and the release
+/// sends the matching release frame — the bind Phase 0 found `UNWIRED`.
+#[test]
+fn the_auto_rod_key_sends_a_press_and_a_release_frame() {
+    let (mut runtime, scripted, peer) = action_runtime();
+    announce(&peer, &runtime, &["autorod"]);
+    arm_auto_rod(&mut runtime, 0x52);
+
+    scripted.press(Key::Char('r'));
+    assert_eq!(runtime.poll_module_keys(), 2, "a press and a release, two frames");
+
+    let press = wait_for_line(&peer, "\"phase\":\"press\"");
+    assert!(press.contains("\"action\":\"autoRod\""), "{press}");
+    assert!(press.contains("\"slotMode\":3"), "{press}");
+    assert!(press.contains("\"extensionTicks\":8"), "{press}");
+    assert!(press.contains("\"requestId\":1"), "{press}");
+
+    let release = wait_for_line(&peer, "\"phase\":\"release\"");
+    assert!(release.contains("\"action\":\"autoRod\""), "{release}");
+    assert_eq!(
+        runtime.pending_action(),
+        1,
+        "the press is tracked as pending until the bridge answers"
+    );
+}
+
+/// A held key repeats and the press is already out: the latch is what keeps one press one frame.
+#[test]
+fn a_held_auto_rod_key_does_not_send_a_second_press() {
+    let (mut runtime, scripted, peer) = action_runtime();
+    announce(&peer, &runtime, &["autorod"]);
+    arm_auto_rod(&mut runtime, 0x52);
+
+    scripted.push(InputEvent::KeyDown(Key::Char('r')));
+    runtime.poll_module_keys();
+    let _press = wait_for_line(&peer, "\"phase\":\"press\"");
+    assert_eq!(written(&peer, "\"phase\":\"press\"").len(), 1);
+
+    scripted.repeat(Key::Char('r'));
+    runtime.poll_module_keys();
+    assert_eq!(
+        written(&peer, "\"phase\":\"press\"").len(),
+        1,
+        "an auto-repeat sent a second press"
+    );
+}
+
+/// The gates are the managed ones: a switched-off module sends nothing.
+#[test]
+fn the_auto_rod_key_is_refused_when_a_gate_is_closed() {
+    let (mut runtime, scripted, peer) = action_runtime();
+    announce(&peer, &runtime, &["autorod"]);
+    arm_auto_rod(&mut runtime, 0x52);
+    runtime.controller().update_profile(|profile| {
+        profile.auto_rod_enabled = false;
+        true
+    });
+
+    scripted.press(Key::Char('r'));
+    runtime.poll_module_keys();
+    assert!(
+        written(&peer, "\"action\":\"autoRod\"").is_empty(),
+        "a switched-off module sent a frame"
+    );
+}
+
+/// `InputHooks.cs:389-402` / `GameStateClient.cs:1034-1044`: one `throwPot` press frame per
+/// physical press and no release frame.
+#[test]
+fn the_throwpot_key_sends_one_frame_per_press() {
+    let (mut runtime, scripted, peer) = action_runtime();
+    announce(&peer, &runtime, &["throwpot"]);
+    runtime.controller().store().set_connected(true);
+    runtime.controller().store().publish(
+        GameState {
+            in_world: true,
+            ..GameState::default()
+        },
+        Instant::now(),
+    );
+    runtime.controller().update_profile(|profile| {
+        profile.throwpot_action_key = 0x54;
+        profile.throwpot_enabled = true;
+        true
+    });
+
+    scripted.press(Key::Char('t'));
+    runtime.poll_module_keys();
+
+    let frame = wait_for_line(&peer, "\"action\":\"throwPot\"");
+    assert!(frame.contains("\"phase\":\"press\""), "{frame}");
+    assert!(frame.contains("\"requestId\":1"), "{frame}");
+    assert_eq!(
+        written(&peer, "\"action\":\"throwPot\"").len(),
+        1,
+        "one press, one frame"
+    );
+}
+
+/// `InputHooks.cs:256-260` + `Clicker.cs:543-548`: the panic key stops the modules, turns the
+/// randomization mode off (`JitterEnabled = false`) and asks the shell to close.
+#[test]
+fn the_panic_key_resets_the_modules_and_asks_the_shell_to_close() {
+    let (mut runtime, scripted, _peer) = action_runtime();
+    bind(runtime.controller(), "panic", 0x50);
+    bind(runtime.controller(), "autototem", 0x4B);
+    runtime.set_module_enabled("autototem", true);
+    runtime.controller().update_profile(|profile| {
+        profile.set_randomization_mode(crate::clicker::ClickRandomizationMode::Advanced)
+    });
+    assert!(runtime.module_enabled("autototem"));
+
+    scripted.press(Key::Char('p'));
+    let flipped = runtime.poll_module_keys();
+
+    assert_eq!(flipped, 1, "the panic press moved state");
+    assert!(!runtime.module_enabled("autototem"), "the panic disarmed it");
+    assert_eq!(
+        runtime.controller().profile().randomization_mode(),
+        crate::clicker::ClickRandomizationMode::Basic,
+        "`JitterEnabled = false` is the mode, not a second bit"
+    );
+    assert!(
+        runtime.take_panic_request(),
+        "the shell has to run its own close path"
+    );
+    assert!(
+        !runtime.take_panic_request(),
+        "the request is taken once, so the close runs once"
+    );
+}
+
+/// The HUD editor is a mode, not a switch: the frame key reads the controller's atomic, so the
+/// switch has to write it.
+#[test]
+fn the_hud_editor_switch_writes_the_mode_the_frame_reads() {
+    let mut runtime = Runtime::headless();
+    assert!(!runtime.module_enabled("hudeditor"));
+
+    runtime.set_module_enabled("hudeditor", true);
+    assert!(runtime.module_enabled("hudeditor"));
+    assert!(runtime.controller().hud_editor());
+    assert!(
+        runtime.controller().config_frame().to_line().contains("\"hudEditor\":true"),
+        "the frame the bridge receives carries the mode"
+    );
+
+    assert!(runtime.flip_module("hudeditor"), "the flip names a mode");
+    assert!(!runtime.controller().hud_editor(), "the second flip is off");
+}
+
+/// `GameStateClient.cs:1071-1108`: an account command leaves as `accountCommand`, and a server
+/// join as `serverCommand`, both over the same link the reader owns.
+#[test]
+fn account_and_server_commands_reach_the_link() {
+    let (runtime, _scripted, peer) = action_runtime();
+
+    let session = runtime.send_account_command(&AccountCommand::get_session());
+    assert_eq!(session, Some(1), "the first command takes request id 1");
+    let restore = runtime.send_account_command(&AccountCommand::restore_session());
+    assert_eq!(restore, Some(2), "ids are one sequence");
+
+    let get = wait_for_line(&peer, "\"action\":\"getSession\"");
+    assert!(get.contains("\"type\":\"accountCommand\""), "{get}");
+    let restore = wait_for_line(&peer, "\"action\":\"restoreSession\"");
+    assert!(restore.contains("\"requestId\":2"), "{restore}");
+}

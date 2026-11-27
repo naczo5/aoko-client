@@ -136,7 +136,8 @@ impl Runtime {
         }
 
         self.key_events = events;
-        flipped
+        // An action frame is a repaint too: the card shows the pending request.
+        flipped + self.take_action_frames()
     }
 
     /// One press of a virtual key or a mouse button: latched, then dispatched.
@@ -145,6 +146,10 @@ impl Runtime {
     /// once however often the hook repeats it, and a press the platform gives no virtual key
     /// never reaches here at all.
     fn press_virtual_key(&mut self, code: i32) -> bool {
+        // The action binds are fed on every press edge, before the module latch: a press that
+        // belongs to an action key must not also be counted as a module toggle, and a held key
+        // still has to reach the AutoRod release path. Both read the same physical edge.
+        let _ = self.dispatch_action_key(code, true);
         if self.keys_held.contains(&code) {
             // The auto-repeat of a press already dispatched.
             return false;
@@ -153,6 +158,9 @@ impl Runtime {
             self.keys_held.remove(0);
         }
         self.keys_held.push(code);
+        if self.is_panic_key(code) && self.module_keybinds_allowed() {
+            return self.dispatch_panic_key();
+        }
         self.dispatch_module_key(code)
     }
 
@@ -161,6 +169,28 @@ impl Runtime {
         if let Some(index) = self.keys_held.iter().position(|held| *held == code) {
             self.keys_held.swap_remove(index);
         }
+        // The release edge belongs to the action binds too: the AutoRod frame is what un-holds
+        // the rod, and the panic latch has to re-arm for the next press.
+        self.dispatch_action_key(code, false);
+        if self.is_panic_key(code) {
+            self.release_panic_key();
+        }
+    }
+
+    /// Whether `code` is the panic bind.
+    ///
+    /// Panic has no [`aoko_protocol::module_catalog::EnabledFlag`] — `flag_for_id("panic")` is
+    /// `None` — so it is read out of the live module-key table by name, which is where
+    /// `Profile.ModuleKeys["panic"]` puts it, rather than through `flip_module`.
+    fn is_panic_key(&self, code: i32) -> bool {
+        self.controller
+            .with_profile(|profile| {
+                profile
+                    .module_keys
+                    .get(crate::runtime::actions::PANIC_MODULE)
+                    .copied()
+            })
+            .is_some_and(|bound| bound == code && code > 0)
     }
 
     /// Toggles the module the virtual key or mouse button `code` is bound to, and reports whether

@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::sync::RwLock;
 use std::sync::RwLockWriteGuard;
 use std::sync::atomic::AtomicBool;
@@ -13,6 +14,9 @@ use aoko_protocol::transport::Transport;
 use aoko_protocol::transport::TransportError;
 use crate::app::AppController;
 use crate::app::ConfigFrame;
+use crate::runtime::commands::CommandSender;
+use crate::runtime::ingest::channels::QueueChannel;
+use crate::runtime::ingest::channels::SocketChannel;
 use crate::runtime::ingest::LinkFailure;
 use crate::runtime::ingest::LinkReport;
 use super::dial::ByteCount;
@@ -53,6 +57,7 @@ pub(super) fn serve(
     report: &LinkReport,
     stop: &AtomicBool,
     link: &LinkGuard,
+    commands: &CommandSender,
 ) {
     let mut attempts = DIAL_ATTEMPTS;
     let mut ever_linked = false;
@@ -84,8 +89,21 @@ pub(super) fn serve(
                 report.clear();
                 tracing::info!("bridge connected on the loopback port");
                 ever_linked = true;
+                // The immediate writer: a `moduleAction` frame from the runtime's own thread
+                // lands on the wire the moment the key is pressed, rather than waiting for this
+                // reader's next read timeout. A transport that cannot be cloned keeps the
+                // queue channel `attach` installed instead.
+                match transport.try_clone_writer() {
+                    Ok(writer) => commands.attach(Arc::new(SocketChannel::new(writer))),
+                    Err(error) => {
+                        tracing::warn!(%error, "bridge link cannot clone its writer; action \
+                         frames fall back to the drained queue, which this path does not install");
+                    }
+                }
                 let (reader, counts) = client(transport);
-                pump(reader, counts, controller, advertised, report, stop);
+                let (_, queued) = QueueChannel::pair();
+                pump(reader, counts, controller, advertised, report, stop, &queued);
+                commands.detach();
                 // The pump owns the transport, so its return is the end of this connection:
                 // releasing the duplicate keeps one handle per link rather than one per reader.
                 link.cut();
@@ -169,6 +187,7 @@ pub(super) fn pump<T: Transport>(
     advertised: &RwLock<BridgeCapabilities>,
     report: &LinkReport,
     stop: &AtomicBool,
+    queued: &crossbeam_channel::Receiver<String>,
 ) {
     // A reader replaced while it was dialling reaches this point with its flag already raised, and
     // it owns no link: claiming `connected` here would say a link is up that this thread is about
@@ -197,6 +216,15 @@ pub(super) fn pump<T: Transport>(
     *advertised_write(advertised) = capabilities;
 
     loop {
+        // Commands the runtime queued on a transport that cannot be cloned. Drained before the
+        // read so a press is not held behind this reader's read timeout.
+        while let Ok(line) = queued.try_recv() {
+            if let Err(error) = client.send_line(&line) {
+                tracing::warn!(%error, "queued bridge command failed to send");
+                break;
+            }
+        }
+
         if stop.load(Ordering::SeqCst) {
             // An abandoned reader owns nothing on the way out. Its handle was dropped because
             // another reader replaced it, so that reader owns the store and the report cell now:

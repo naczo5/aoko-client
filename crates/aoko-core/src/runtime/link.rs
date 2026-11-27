@@ -69,6 +69,7 @@ impl Runtime {
             Arc::clone(&self.controller),
             self.advertised_handle(),
             self.link_report.clone(),
+            self.commands.clone(),
         ));
     }
 
@@ -108,7 +109,6 @@ impl Runtime {
     /// `crate::ingest::Ingest::attach` gives `ingest`'s own suite: `memory::duplex` on one side,
     /// the reader on the other, so the disconnect the panel paints is the one the real reader
     /// reports rather than one a stub wrote.
-    #[cfg(test)]
     pub fn attach_ingest<T: aoko_protocol::transport::Transport + 'static>(
         &mut self,
         transport: T,
@@ -123,6 +123,7 @@ impl Runtime {
             Arc::clone(&self.controller),
             self.advertised_handle(),
             self.link_report.clone(),
+            self.commands.clone(),
         ));
     }
 

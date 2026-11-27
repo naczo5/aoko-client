@@ -1,3 +1,4 @@
+use crate::runtime::commands::CommandSender;
 use super::dial::ByteCount;
 use super::dial::Counted;
 use super::dial::dial_with_retries;
@@ -167,6 +168,7 @@ use crate::runtime::ingest::LinkReport;
             Arc::clone(controller),
             Arc::clone(&advertised),
             LinkReport::new(),
+            CommandSender::new(),
         );
         (peer, closed, ingest, advertised)
     }
