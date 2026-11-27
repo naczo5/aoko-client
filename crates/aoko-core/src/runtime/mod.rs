@@ -1,0 +1,432 @@
+//! The headless runtime owner: one `AppController` every module switch writes, the
+//! optional bridge reader that feeds it, the loop supervisor its switches drive, and
+//! the per-frame polls the UI used to own.
+//!
+//! This module started as `crates/aoko-app/src/runtime.rs` and was moved here, still
+//! dependency-free of any GUI, so that every module, keybind, action bind, bridge
+//! command and loop can be integration-tested without launching a window
+//! (`crates/aoko-core/tests/runtime_e2e.rs`).
+//!
+//! Layout, one domain per file:
+//!
+//! | File | Owns |
+//! | --- | --- |
+//! | this file | the [`Runtime`] struct, its constructors, module state and the catalog id mapping |
+//! | [`link`] | the bridge hand-off: dial, deadline, link status and the advertised capability cell |
+//! | [`keys`] | keybind dispatch over the input hook's event queue |
+//! | [`supervision`] | loop supervision, the platform surfaces the bodies get, playtime |
+//! | [`surfaces`] | which platform surfaces a capability report allows, and why not |
+//! | [`foreground`] | the injection gate: the game must be the confirmed foreground window |
+//! | [`sense`] | the [`crate::loops::LoopSense`] the loop bodies read |
+//! | [`gtb`] | the GTB helper: solve the action bar into a word |
+//! | [`stats`] | the click feed the Stats tab reads |
+//! | [`ingest`] | the bridge reader thread: wire lines in, config frames out |
+//!
+//! Two constructors, deliberately:
+//!
+//! * [`Runtime::probed`] asks the platform what this session can do
+//!   (`aoko_platform::probe_capabilities`) and is the shipped path.
+//! * [`Runtime::headless`] takes the default report, so a unit test and a capture
+//!   harness never depend on the machine they run on.
+//!
+//! ```text
+//! let mut runtime = Runtime::headless();
+//! runtime.set_module_enabled("autototem", true);
+//! assert!(runtime.controller().is_module_enabled(EnabledFlag::AutoTotem));
+//! ```
+
+use std::sync::Arc;
+use std::sync::RwLock;
+use std::time::Instant;
+use aoko_platform::InputEvent;
+use aoko_protocol::capabilities::BridgeCapabilities;
+use aoko_protocol::module_catalog::{self as module_catalog};
+use aoko_protocol::module_catalog::EnabledFlag;
+use crate::app::AppController;
+use crate::loops::ClickerLoops;
+use crate::Clock;
+use crate::Sleeper;
+use crate::SystemClock;
+use crate::ThreadSleeper;
+use crate::runtime::gtb::GtbHelper;
+use crate::runtime::ingest::Ingest;
+use crate::runtime::ingest::LinkReport;
+use crate::runtime::link::advertised_read;
+use crate::runtime::stats::StatsFeed;
+use crate::runtime::supervision::PlatformSurfaces;
+use crate::runtime::supervision::SessionTimer;
+
+pub mod foreground;
+pub mod gtb;
+pub mod ingest;
+pub mod keys;
+pub mod link;
+pub mod sense;
+pub mod stats;
+pub mod supervision;
+pub mod surfaces;
+#[cfg(test)]
+mod tests;
+
+
+/// How long a bridge dial may stay unanswered before the port calls it failed.
+///
+/// The managed host had no ceiling of its own: `GameStateClient`'s connect either returned or
+/// threw, and the socket had whatever the OS offered (`aoko-platform/src/tcp.rs:59-62` records
+/// that `TcpClient.ConnectAsync` ran without an explicit timeout). On this machine's loopback a
+/// dial is answered in milliseconds — a listener accepts, a closed port refuses — so the only
+/// case this deadline covers is a host that drops the SYN, where the worker thread can block for
+/// the OS default and the panel would otherwise say `Connecting...` for as long as the process
+/// lives.
+///
+/// Three seconds is a ceiling, not a target: it is far above any loopback handshake and short
+/// enough that a user watching the loader gets an answer it can act on. The number is the port's,
+/// there is no managed line to cite for it, and it is measured in [`Runtime::now_ms`] so a test
+/// crosses it with a step clock instead of sleeping.
+pub const CONNECT_DEADLINE_MS: i64 = 3_000;
+
+/// The application's runtime state: the controller, the id mapping the switches need to
+/// reach it, the bridge reader, and — on the shipped path only — the loop supervisor.
+pub struct Runtime {
+    controller: Arc<AppController>,
+    /// The bridge reader, `None` until `connect_bridge` is called and on every
+    /// runtime a test builds.
+    ingest: Option<Ingest>,
+    /// Whether a module switch starts and stops loop threads.
+    ///
+    /// `Shell::from_system` turns this on. Every test-built and capture-built runtime
+    /// leaves it off, so a headless Runtime cannot start a thread however its switches move.
+    supervise: bool,
+    /// The running loop bundle, `None` while nothing is enabled.
+    loops: Option<ClickerLoops>,
+    /// The platform surfaces, built the first time the loops or the session ask for them.
+    platform: Option<PlatformSurfaces>,
+    /// The playtime session, `Some` from `Shell::from_system` until the window closes.
+    session: Option<SessionTimer>,
+    /// The time source the loop bodies park on; a test swaps in its own before enabling.
+    clock: Arc<dyn Clock>,
+    sleeper: Arc<dyn Sleeper>,
+    /// The GTB helper, `None` until a line passes the guards and the module is on.
+    gtb: Option<GtbHelper>,
+    /// The click feed: the sink the loops record into and the tracker the Stats tab reads.
+    ///
+    /// One object, so there is one copy of the numbers. `Arc` because the loops hold the sink
+    /// on their own threads; `Mutex` because `StatsTracker` records through `&mut self`.
+    stats: Arc<StatsFeed>,
+    /// The module list the bridge advertises, kept current by the reader thread.
+    ///
+    /// `aoko_protocol::capabilities::BridgeCapabilities` is the one authority for "this bridge
+    /// supports this module", and the reader is the only thing that receives it, so the cell is
+    /// shared with `crate::ingest` rather than copied here. Before the first capability frame it
+    /// holds the codec's own version fallback — the table the codec would decode against — so a
+    /// question asked before the handshake gets the codec's answer rather than a list this
+    /// crate invented.
+    advertised: Arc<RwLock<BridgeCapabilities>>,
+    /// The instant [`Runtime::now_ms`] counts from: the clock's reading at construction.
+    epoch: Instant,
+    /// Why the link went down, as the reader reported it.
+    ///
+    /// Shared with the reader thread, which is the only writer: it is the thread that dials and
+    /// the thread the link closes on. [`Runtime::link_failure`] reads it, so the panel's reason is
+    /// the reader's report rather than a second guess about the same socket.
+    link_report: LinkReport,
+    /// When the current dial started, on [`Runtime::now_ms`]'s clock, `None` before the first.
+    ///
+    /// This is the deadline's other half: a dial that is still unanswered this many milliseconds
+    /// after it started is a failure to report, even though the worker is blocked in `connect`.
+    connect_started_ms: Option<i64>,
+    /// The hook's event queue, drained and reused by [`Runtime::poll_module_keys`].
+    ///
+    /// This runs in the paint, so a fresh `Vec` per frame would be an allocation per frame for a
+    /// queue that is almost always empty: the buffer keeps its capacity instead, and the drain
+    /// refills it. The events are `InputEvent`s and not key presses because that is what the
+    /// backend reports, which is also what makes a mouse bind one arm of the same drain; only the
+    /// pointer's own movement in that queue is skipped.
+    key_events: Vec<InputEvent>,
+    /// The keys and mouse buttons the hook currently reports as down, so one press is one
+    /// dispatch.
+    ///
+    /// A virtual-key code rather than a [`Key`], because a mouse button is a managed pseudo-key
+    /// with no [`Key`] spelling: `0x01`..`0x06` is `VK_LBUTTON`..`VK_XBUTTON2`
+    /// (`mouse_virtual_key`), which is the code the capture stores and the code a mouse bind
+    /// holds, so one latch covers both families — the keyboard's codes start at `0x08`
+    /// (`VK_BACK`), so the two cannot collide.
+    ///
+    /// Both observers repeat a held control — `WM_KEYDOWN` repeats on Windows, and evdev sends
+    /// `value == 2` which the observer reports as another `KeyDown`
+    /// (`linux/evdev.rs:265-273`) — and a module is a toggle, so trusting the repeats is a
+    /// module flickering dozens of times a second. A press enters the list, its release leaves
+    /// it, and a repeat finds it already there.
+    ///
+    /// The list is capped: a `KeyUp` or `ButtonUp` dropped by a full event queue would otherwise
+    /// leave a control held for the life of the session and cost that one bind, so past the cap
+    /// the oldest entry is dropped instead of the newest press.
+    keys_held: Vec<i32>,
+}
+
+impl Runtime {
+    /// A runtime over a controller the caller built.
+    ///
+    /// This is the seam a test uses to hold the same controller the UI writes through.
+    /// It builds no bridge reader, starts no loop, solves nothing and starts no session:
+    /// `connect_bridge`, `start_supervision`, `start_session` and `poll_gtb` are what do work,
+    /// and none of them runs on its own.
+    #[must_use]
+    pub fn new(controller: Arc<AppController>) -> Self {
+        Self::with_time(controller, Arc::new(SystemClock), Arc::new(ThreadSleeper))
+    }
+
+    /// A runtime with an explicit time source for its loop bodies and its session timer.
+    ///
+    /// Production passes `SystemClock`/`ThreadSleeper` throughout [`Runtime::new`]; a test
+    /// passes a step clock so a body's parks cost no real time and playtime is advanced by the
+    /// test rather than by the wall.
+    fn with_time(
+        controller: Arc<AppController>,
+        clock: Arc<dyn Clock>,
+        sleeper: Arc<dyn Sleeper>,
+    ) -> Self {
+        // The clock's own reading is the origin of the millisecond clock, so a step clock in a
+        // test moves `now_ms` by exactly the steps the test injects and never by wall time.
+        let epoch = clock.now();
+        Self {
+            controller,
+            ingest: None,
+            supervise: false,
+            loops: None,
+            platform: None,
+            session: None,
+            clock,
+            sleeper,
+            gtb: None,
+            stats: Arc::new(StatsFeed::new()),
+            advertised: Arc::new(RwLock::new(BridgeCapabilities::for_version_fallback(None))),
+            epoch,
+            link_report: LinkReport::new(),
+            connect_started_ms: None,
+            key_events: Vec::new(),
+            keys_held: Vec::new(),
+        }
+    }
+
+    /// A runtime that probes nothing.
+    ///
+    /// `AppController::default` is built over `CapabilityReport::transport_only` with
+    /// `SessionKind::None` (`app.rs:315-319`), so the report says outright that no session
+    /// was discovered rather than being filled in from whatever machine the suite happens
+    /// to run on.
+    #[must_use]
+    pub fn headless() -> Self {
+        Self::new(Arc::new(AppController::default()))
+    }
+
+    /// A runtime over the real capability report.
+    ///
+    /// Only [`crate::shell::Shell::from_system`] calls this: it is the one path where a
+    /// window exists and the probe's answer is meaningful.
+    #[must_use]
+    pub fn probed() -> Self {
+        Self::new(Arc::new(AppController::new(
+            aoko_platform::probe_capabilities(),
+        )))
+    }
+
+    /// The controller this runtime owns.
+    ///
+    /// Cloning the `Arc` gives a transport owner or a loop the same state the switches
+    /// write, without going through the view.
+    #[must_use]
+    pub fn controller(&self) -> &Arc<AppController> {
+        &self.controller
+    }
+
+    /// Milliseconds on this runtime's clock, counted from its construction.
+    ///
+    /// The overlay's pulse arithmetic is `i64` milliseconds (`views::command_search::CardPulse`),
+    /// while [`Clock::now`] is an `Instant`, so this is the conversion: one subtraction from the
+    /// epoch the constructor read off the same clock.
+    /// Monotonic, and measured on the injected clock, so a test's step clock advances it by
+    /// exactly the steps the test injects and nothing here reads the wall.
+    #[must_use]
+    pub fn now_ms(&self) -> i64 {
+        let elapsed = self.clock.now().saturating_duration_since(self.epoch);
+        i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+    }
+
+    /// Whether the bridge advertises one module, by catalogue id.
+    ///
+    /// The authority is
+    /// [`BridgeCapabilities::supports_module`](aoko_protocol::capabilities::BridgeCapabilities::supports_module)
+    /// over the list the bridge reports at handshake, which the reader thread keeps in the
+    /// shared cell; nothing in the app carries a second list. Case-insensitive, as the codec's
+    /// normalisation is, and `false` for everything the bridge has not advertised — which is
+    /// what makes an overlay row read unavailable rather than guessed at.
+    #[must_use]
+    pub fn module_supported(&self, module_id: &str) -> bool {
+        advertised_read(&self.advertised).supports_module(module_id)
+    }
+
+    /// Whether the bridge advertises one setting, by the name the `config` frame uses.
+    ///
+    /// The other array of the same cell [`Runtime::module_supported`] reads: `settings` is what the
+    /// bridge says it understands, so a press gated on one is asking the bridge rather than this
+    /// crate. The reader replaces the set when a `capabilities` frame arrives and the codec's
+    /// fallback stands before the handshake, which is the managed `SupportsSetting` answer exactly —
+    /// including the `false` that makes a press a no-op against a bridge that never named it.
+    #[must_use]
+    pub fn setting_supported(&self, setting: &str) -> bool {
+        advertised_read(&self.advertised).supports_setting(setting)
+    }
+
+    /// Whether the bridge advertises one session action, by its `actions` name.
+    ///
+    /// The fourth array of the same cell [`Runtime::module_supported`] reads, and the question the
+    /// two data tabs ask before they offer a command: `BridgeCapabilities.SupportsAction`
+    /// (`ServersView.xaml.cs:50-53`, `AccountsView.xaml.cs:78-82`) is the managed gate, and the
+    /// names are [`aoko_protocol::capabilities::actions`]'s — `server.join`, `account.setSession`
+    /// and their neighbours. The codec's fallback table carries all four before the handshake, so
+    /// the answer is "no" only for a bridge that named a narrower list.
+    #[must_use]
+    pub fn action_supported(&self, action: &str) -> bool {
+        advertised_read(&self.advertised).supports_action(action)
+    }
+
+    /// A runtime on a caller-owned step clock, which is what crosses a deadline without sleeping.
+    ///
+    /// `pub(crate)` rather than `pub`: the clock type is a test item, and a public signature naming
+    /// it would be a test seam in the crate's exported API.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn stepped() -> (Self, Arc<StepClock>) {
+        let controller = Arc::new(AppController::default());
+        let source = Arc::new(StepClock::new());
+        let clock: Arc<dyn Clock> = source.clone();
+        let sleeper: Arc<dyn Sleeper> = source.clone();
+        (Self::with_time(controller, clock, sleeper), source)
+    }
+
+    /// Whether one module's switch is on, by catalog id (case-insensitive).
+    ///
+    /// A module id the catalog does not have, or one with no boolean behind it, reads
+    /// as off.
+    #[must_use]
+    pub fn module_enabled(&self, module_id: &str) -> bool {
+        module_catalog::flag_for_id(module_id)
+            .is_some_and(|flag| self.controller.is_module_enabled(flag))
+    }
+
+    /// Sets one module's switch, by catalog id (case-insensitive).
+    ///
+    /// An unknown id is ignored, and so is `panic`: the catalog maps it to
+    /// [`EnabledFlag::Never`] because it is a keybind-only action with no stored
+    /// boolean, which is the same reason `count_enabled_modules` skips it.
+    ///
+    /// A module that drives a loop starts or stops the supervisor, which is the only
+    /// place work begins in this crate.
+    pub fn set_module_enabled(&mut self, module_id: &str, enabled: bool) {
+        if let Some(flag) = module_catalog::flag_for_id(module_id) {
+            self.controller.set_module_enabled(flag, enabled);
+            self.reconcile_loops();
+        }
+    }
+
+    /// Flips one module's switch, returning whether the id named a module with a
+    /// boolean behind it.
+    ///
+    /// The return value is what makes `cx.notify()` honest: a click on a row that has no
+    /// state to change does not repaint the window.
+    pub fn flip_module(&mut self, module_id: &str) -> bool {
+        let Some(flag) = module_catalog::flag_for_id(module_id) else {
+            return false;
+        };
+        let enabled = !self.controller.is_module_enabled(flag);
+        self.controller.set_module_enabled(flag, enabled);
+        self.reconcile_loops();
+        true
+    }
+
+    /// `Clicker.IsArmed` — as far as this port models it, which is one flag where managed had two.
+    ///
+    /// The catalog models the AutoClicker's armed state as [`EnabledFlag::LeftClick`]: its entry's
+    /// overlay probe is `cfg.armed` (`module_catalog.rs:228-233`), which is the string the injected
+    /// bridge reports for `IsArmed`. There is no separate armed bit on the controller, so this flag
+    /// is the only honest source and a second copy would be exactly the split this slice removes.
+    ///
+    /// **This is a recorded deviation, not a bug to fix here.** Managed held two bits —
+    /// `IsArmed` and `LeftClickEnabled` (`Clicker.cs`) — so its `Disarm()` left the clicker
+    /// disarmed with left click still enabled, and its chip could say one thing while the other was
+    /// true. The port holds one. Two consequences follow and both are accepted: the title chip's
+    /// `armed` reports the left clicker rather than a separate arm state, and `PANIC_ON` turning this
+    /// flag on is the panic's own definition — it disarms by ending the session, not by clearing a
+    /// second bit that does not exist. Inventing that bit at this stage, to change what an existing
+    /// label counts, would be the larger change; the frame's `armed` is being moved onto this same
+    /// flag, so the chip and the wire will agree with each other even where both differ from managed.
+    #[must_use]
+    pub fn armed(&self) -> bool {
+        self.controller.is_module_enabled(EnabledFlag::LeftClick)
+    }
+
+    /// How many catalog modules are on, which is what the title chip counts.
+    ///
+    /// Counted from the catalog rather than from `AppController::count_enabled_modules`:
+    /// that method is `ModuleCatalog.CountEnabledForDiscord` and answers a different
+    /// question (Discord-RPC surface, dev-mode visibility), and this number is shown to
+    /// the user as "N on".
+    #[must_use]
+    pub fn enabled_count(&self) -> usize {
+        module_catalog::ALL
+            .iter()
+            .filter(|entry| entry.enabled_flag != EnabledFlag::Never)
+            .filter(|entry| self.controller.is_module_enabled(entry.enabled_flag))
+            .count()
+    }
+}
+
+
+/// A clock and sleeper that move only when a body parks, or when a test says so.
+///
+/// Lives at module level rather than inside this file's test module because two suites drive it:
+/// the runtime's own (a loop body's parks, playtime's second boundaries) and the loader's, where a
+/// connect deadline is crossed by advancing the clock instead of sleeping through it. The bodies
+/// never read the wall clock (`LoopRuntime` hands them this), so a park costs no real time.
+#[cfg(test)]
+pub(crate) struct StepClock {
+    now: std::sync::Mutex<Instant>,
+}
+
+#[cfg(test)]
+impl StepClock {
+    /// A clock at the current instant.
+    pub(crate) fn new() -> Self {
+        Self {
+            now: std::sync::Mutex::new(Instant::now()),
+        }
+    }
+
+    /// Moves the clock forward.
+    ///
+    /// A loop body only moves this clock by parking on the sleeper, and the playtime timer never
+    /// parks, so this is how a test crosses a second boundary — or a connect deadline — at no real
+    /// cost.
+    pub(crate) fn advance(&self, by: std::time::Duration) {
+        let mut now = self.now.lock().expect("clock");
+        *now += by;
+    }
+}
+
+#[cfg(test)]
+impl Clock for StepClock {
+    fn now(&self) -> Instant {
+        *self.now.lock().expect("clock")
+    }
+}
+
+#[cfg(test)]
+impl Sleeper for StepClock {
+    fn sleep_until(&self, deadline: Instant) {
+        let mut now = self.now.lock().expect("clock");
+        if deadline.checked_duration_since(*now).is_some() {
+            *now = deadline;
+        }
+    }
+}

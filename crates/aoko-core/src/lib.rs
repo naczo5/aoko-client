@@ -45,6 +45,7 @@ pub mod loops;
 mod perf;
 pub mod refill;
 pub mod resources;
+pub mod runtime;
 pub mod search;
 pub mod services;
 

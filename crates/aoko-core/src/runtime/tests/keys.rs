@@ -1,0 +1,362 @@
+use super::*;
+use std::sync::Arc;
+use std::time::Instant;
+use aoko_platform::InputBackend;
+use aoko_platform::Key;
+use aoko_platform::MouseButton;
+use aoko_platform::MouseState;
+use aoko_platform::PlatformError;
+use aoko_platform::WindowInspector;
+use aoko_protocol::capabilities::BridgeCapabilities;
+use aoko_protocol::module_catalog::{self as module_catalog};
+use crate::runtime::foreground::game_is_foreground;
+use crate::runtime::keys::mouse_virtual_key;
+
+    /// A bind is one toggle per physical press, and the queue is drained as it is read.
+    #[test]
+    fn a_bound_key_flips_its_module_once_per_press() {
+        let (mut runtime, input, controller) =
+            keybind_runtime(Some(window("Minecraft 1.8.9", "java")));
+        bind(&controller, "autoclicker", 0x41);
+
+        input.press(Key::Char('a'));
+        assert_eq!(runtime.poll_module_keys(), 1);
+        assert!(runtime.module_enabled("autoclicker"));
+
+        // The events were consumed: nothing is left to dispatch a second time.
+        assert_eq!(runtime.poll_module_keys(), 0);
+        assert!(runtime.module_enabled("autoclicker"));
+
+        // A second physical press is a second toggle, not a repeat.
+        input.press(Key::Char('a'));
+        assert_eq!(runtime.poll_module_keys(), 1);
+        assert!(!runtime.module_enabled("autoclicker"));
+    }
+
+    /// Both spellings of the same key reach one bind: evdev says lower case, a synthesised press
+    /// upper case, and the saved bind is the virtual-key code neither of them is.
+    #[test]
+    fn every_spelling_of_a_key_reaches_the_same_bind() {
+        let (mut runtime, input, controller) =
+            keybind_runtime(Some(window("Minecraft 1.8.9", "java")));
+        bind(&controller, "autoclicker", 0x41);
+
+        input.press(Key::Char('A'));
+        assert_eq!(runtime.poll_module_keys(), 1, "the capital spelling");
+        assert!(runtime.module_enabled("autoclicker"));
+
+        input.press(Key::Char('a'));
+        assert_eq!(runtime.poll_module_keys(), 1, "and the lower-case one");
+        assert!(!runtime.module_enabled("autoclicker"));
+    }
+
+    /// The Windows hook reports every key as `Key::Other(vkCode)`, which is the spelling the
+    /// comparison has to answer or every bind on Windows is dead.
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_hook_spelling_reaches_the_bind() {
+        let (mut runtime, input, controller) =
+            keybind_runtime(Some(window("Minecraft 1.8.9", "java")));
+        bind(&controller, "autoclicker", 0x41);
+
+        input.press(Key::Other(0x41));
+        assert_eq!(runtime.poll_module_keys(), 1);
+        assert!(runtime.module_enabled("autoclicker"));
+    }
+
+    /// Holding a bound key is one press: `WM_KEYDOWN` repeats and evdev sends `value == 2`, and a
+    /// toggle that believed either would flicker the module dozens of times a second.
+    #[test]
+    fn the_auto_repeat_of_a_held_key_is_not_another_toggle() {
+        let (mut runtime, input, controller) =
+            keybind_runtime(Some(window("Minecraft 1.8.9", "java")));
+        bind(&controller, "autoclicker", 0x41);
+
+        input.repeat(Key::Char('a'));
+        assert_eq!(runtime.poll_module_keys(), 1, "the press itself");
+
+        for _ in 0..8 {
+            input.repeat(Key::Char('a'));
+        }
+        assert_eq!(runtime.poll_module_keys(), 0, "eight repeats, no toggle");
+        assert!(runtime.module_enabled("autoclicker"));
+
+        // Its release re-arms the key, so the next press is a press again.
+        input.release(Key::Char('a'));
+        assert_eq!(runtime.poll_module_keys(), 0);
+        input.repeat(Key::Char('a'));
+        assert_eq!(runtime.poll_module_keys(), 1);
+        assert!(!runtime.module_enabled("autoclicker"));
+    }
+
+    /// A mouse bind is a bind: the capture stores `VK_LBUTTON`..`VK_XBUTTON2` for the five
+    /// buttons, so a button press has to take the same latch and the same lookup a keystroke
+    /// does. The queue used to drop both button events, which left every mouse bind storable in
+    /// the profile and dead at the press.
+    #[test]
+    fn a_mouse_bind_flips_its_module_once_per_press() {
+        let (mut runtime, input, controller) =
+            keybind_runtime(Some(window("Minecraft 1.8.9", "java")));
+        bind(&controller, "autoclicker", 0x01);
+
+        input.press_button(MouseButton::Left);
+        assert_eq!(
+            runtime.poll_module_keys(),
+            1,
+            "the press on the bound button"
+        );
+        assert!(runtime.module_enabled("autoclicker"));
+
+        // A held button is one dispatch, exactly as a held key is.
+        input.repeat_button(MouseButton::Left);
+        assert_eq!(runtime.poll_module_keys(), 1, "the press itself");
+        assert!(!runtime.module_enabled("autoclicker"));
+        input.repeat_button(MouseButton::Left);
+        assert_eq!(
+            runtime.poll_module_keys(),
+            0,
+            "the auto-repeat of a held button"
+        );
+        input.release_button(MouseButton::Left);
+        assert_eq!(runtime.poll_module_keys(), 0);
+
+        // A different button is a different code, so it matches no bind.
+        input.press_button(MouseButton::Middle);
+        assert_eq!(
+            runtime.poll_module_keys(),
+            0,
+            "the middle button is not the bind"
+        );
+        assert!(!runtime.module_enabled("autoclicker"));
+    }
+
+    /// The five buttons are the codes the capture stores, so the bind a user records is the bind
+    /// this dispatches: `VK_LBUTTON`..`VK_XBUTTON2`, with `0x03` skipped.
+    #[test]
+    fn the_mouse_codes_are_the_ones_the_capture_stores() {
+        assert_eq!(mouse_virtual_key(MouseButton::Left), 0x01);
+        assert_eq!(mouse_virtual_key(MouseButton::Right), 0x02);
+        assert_eq!(mouse_virtual_key(MouseButton::Middle), 0x04);
+        assert_eq!(mouse_virtual_key(MouseButton::X1), 0x05);
+        assert_eq!(mouse_virtual_key(MouseButton::X2), 0x06);
+    }
+
+    /// A key no module claims is a scan and nothing else: no toggle, and nothing repainted.
+    #[test]
+    fn an_unbound_key_toggles_nothing() {
+        let (mut runtime, input, controller) =
+            keybind_runtime(Some(window("Minecraft 1.8.9", "java")));
+        bind(&controller, "autoclicker", 0x41);
+
+        input.press(Key::Char('z'));
+        assert_eq!(runtime.poll_module_keys(), 0);
+        assert!(!runtime.module_enabled("autoclicker"));
+    }
+
+    /// The managed guard: a bind does nothing unless the game is the foreground window, which is
+    /// what keeps a bound letter typed into this window's own search box from toggling a module.
+    #[test]
+    fn a_bind_does_nothing_while_this_window_is_in_front() {
+        for foreground in [
+            Some(window("aoko", "aoko-client.exe")),
+            Some(window("Minecraft 1.8.9", "explorer.exe")),
+            None,
+        ] {
+            let (mut runtime, input, controller) = keybind_runtime(foreground);
+            bind(&controller, "autoclicker", 0x41);
+
+            input.press(Key::Char('a'));
+            assert_eq!(runtime.poll_module_keys(), 0);
+            assert!(!runtime.module_enabled("autoclicker"));
+        }
+    }
+
+    /// Without a window surface the guard cannot confirm the game, so it fails closed — the same
+    /// answer the injection gate gives a session that cannot see windows.
+    #[test]
+    fn a_session_without_window_sense_dispatches_no_bind() {
+        let (mut runtime, input, controller) =
+            keybind_runtime(Some(window("Minecraft 1.8.9", "java")));
+        bind(&controller, "autoclicker", 0x41);
+        if let Some(platform) = runtime.platform.as_mut() {
+            platform.windows = None;
+        }
+
+        input.press(Key::Char('a'));
+        assert_eq!(runtime.poll_module_keys(), 0);
+        assert!(!runtime.module_enabled("autoclicker"));
+    }
+
+    /// An open game screen is not gameplay, and the managed host blocked its module keybinds
+    /// there: a bind pressed in a chest or an inventory does nothing.
+    #[test]
+    fn a_bind_behind_an_open_game_screen_does_nothing() {
+        let (mut runtime, input, controller) =
+            keybind_runtime(Some(window("Minecraft 1.8.9", "java")));
+        bind(&controller, "autoclicker", 0x41);
+
+        let store = runtime.controller().store();
+        store.set_connected(true);
+        store.publish(
+            aoko_protocol::state::GameState {
+                gui_open: true,
+                screen_name: String::from("GuiChest"),
+                ..aoko_protocol::state::GameState::default()
+            },
+            Instant::now(),
+        );
+
+        input.press(Key::Char('a'));
+        assert_eq!(runtime.poll_module_keys(), 0, "a chest is not gameplay");
+        assert!(!runtime.module_enabled("autoclicker"));
+
+        // The screen closes; the same press now lands.
+        runtime.controller().store().publish(
+            aoko_protocol::state::GameState {
+                gui_open: false,
+                screen_name: String::from("none"),
+                ..aoko_protocol::state::GameState::default()
+            },
+            Instant::now(),
+        );
+        input.press(Key::Char('a'));
+        assert_eq!(runtime.poll_module_keys(), 1);
+        assert!(runtime.module_enabled("autoclicker"));
+    }
+
+    /// The two `InputHooks.ToggleModule` refusals: a module the bridge does not advertise is
+    /// ignored, and a dev-only module needs dev mode.
+    #[test]
+    fn a_bind_cannot_toggle_a_module_the_host_would_refuse() {
+        let game = || Some(window("Minecraft 1.8.9", "java"));
+
+        let (mut runtime, input, controller) = keybind_runtime(game());
+        bind(&controller, "autoclicker", 0x41);
+        *runtime.advertised.write().expect("cell") = BridgeCapabilities::empty();
+        input.press(Key::Char('a'));
+        assert_eq!(runtime.poll_module_keys(), 0, "unadvertised module");
+        assert!(!runtime.module_enabled("autoclicker"));
+
+        let (mut runtime, input, controller) = keybind_runtime(game());
+        assert!(
+            module_catalog::is_dev_only("killaura"),
+            "the fixture is dev-only"
+        );
+        bind(&controller, "killaura", 0x42);
+        input.press(Key::Char('b'));
+        assert_eq!(runtime.poll_module_keys(), 0, "dev mode is off");
+        assert!(!runtime.module_enabled("killaura"));
+
+        let mut profile = controller.profile();
+        profile.dev_mode = true;
+        controller.replace_profile(profile);
+        input.press(Key::Char('b'));
+        assert_eq!(runtime.poll_module_keys(), 1, "dev mode is on");
+        assert!(runtime.module_enabled("killaura"));
+    }
+
+    /// The confirmation needs both halves of the managed rule: a game title and a Java launcher.
+    ///
+    /// The pair is what makes it safe. `aoko_platform::is_game_window` is a title test, so it
+    /// answers `true` for an editor literally titled `Minecraft`, and the JVM name test is what
+    /// refuses that window; the name test alone answers `true` for any Java process, and the title
+    /// rule is what refuses that one.
+    ///
+    /// The exception is the third case below: a window whose owning executable cannot be resolved
+    /// is not evidence against the title, and treating it as a refusal is what stopped every module
+    /// from acting in a session where the backend could not name the client's process.
+    #[test]
+    fn the_foreground_needs_a_java_launcher_and_a_game_title() {
+        fn confirmed(title: &str, process: &str) -> bool {
+            let windows: Arc<dyn WindowInspector> = Arc::new(FakeWindows {
+                foreground: Some(window(title, process)),
+                cursor: None,
+            });
+            game_is_foreground(windows.as_ref())
+        }
+
+        assert!(confirmed("Minecraft 1.8.9", "java"));
+        assert!(confirmed("Lunar Client v3.2.1", "javaw.exe"));
+        assert!(confirmed("Badlion Client 1.8.9", "javaw"));
+
+        // An unreadable owner: the title is the only fact there is, and it matched.
+        let unresolved = FakeWindows {
+            foreground: Some(aoko_platform::WindowInfo {
+                process_name: None,
+                ..window("Minecraft 1.8.9", "")
+            }),
+            cursor: None,
+        };
+        assert!(
+            game_is_foreground(&unresolved),
+            "an unreadable process name must not turn a titled game window into a refusal"
+        );
+
+        assert!(
+            !confirmed("Minecraft 1.8.9", "explorer.exe"),
+            "a game title in a non-Java process is not the game"
+        );
+        assert!(
+            !confirmed("Minecraft", "code"),
+            "an editor titled Minecraft is exactly why the pair needs the JVM name test"
+        );
+        assert!(
+            !confirmed("fabric-mod-template - IntelliJ IDEA", "java"),
+            "a Java process that is not titled as the game is not the game"
+        );
+        assert!(!confirmed("MainActivity.java - IntelliJ IDEA", "java"));
+
+        let no_foreground = FakeWindows {
+            foreground: None,
+            cursor: None,
+        };
+        assert!(
+            !game_is_foreground(&no_foreground),
+            "no foreground window, no confirmation"
+        );
+    }
+
+    /// A focused IDE on a mod workspace must not enable injection.
+    ///
+    /// This is the case the score test missed: `aoko_platform::describe_target`'s markers include
+    /// `fabric`, `forge` and `quilt`, so a mod workspace scores as the game. The gate does not
+    /// score — it requires a Java launcher name *and* a game title — and this window passes
+    /// neither, so every acting call is refused before the platform backend is reached.
+    #[test]
+    fn a_focused_ide_on_a_mod_workspace_cannot_inject() {
+        let editor = gated(Some(window("fabric-mod-template - IntelliJ IDEA", "java")));
+
+        assert!(!editor.confirmed(), "the title names a mod, not the game");
+        assert!(
+            matches!(
+                editor.click(MouseButton::Left),
+                Err(PlatformError::Unsupported { .. })
+            ),
+            "a click must be refused, not aimed at the editor"
+        );
+        assert!(
+            matches!(
+                editor.key_press(Key::Char('a')),
+                Err(PlatformError::Unsupported { .. })
+            ),
+            "a key press must be refused for the same reason"
+        );
+        assert!(
+            editor.button_up(MouseButton::Left).is_ok(),
+            "a release is never gated: a focus change must not strand a button"
+        );
+        assert_eq!(
+            editor.probe_mouse_state(),
+            Some(MouseState::default()),
+            "observation is not gated: the hold guards still see the button"
+        );
+
+        // The same backend with the game in front: the gate opens, and it is the gate that
+        // decides, since `AcceptingInput` would accept on either side.
+        let game = gated(Some(window("Minecraft 1.8.9", "java")));
+
+        assert!(game.confirmed());
+        assert!(game.click(MouseButton::Left).is_ok());
+        assert!(game.move_relative(4, 0).is_ok());
+        assert!(game.key_press(Key::Char('a')).is_ok());
+    }

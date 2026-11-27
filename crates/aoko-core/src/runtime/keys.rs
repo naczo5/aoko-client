@@ -1,0 +1,239 @@
+use std::sync::Arc;
+use aoko_platform::InputEvent;
+use aoko_platform::MouseButton;
+use aoko_protocol::module_catalog::{self as module_catalog};
+use crate::runtime::Runtime;
+use crate::runtime::foreground::any_game_screen_open;
+use crate::runtime::foreground::game_is_foreground;
+
+/// How many keys and mouse buttons [`Runtime::poll_module_keys`] will believe are held at once.
+///
+/// One entry per press whose release has not been seen yet. A human holds a few keys; the cap
+/// exists for the case where a release never arrives — the hook's queue is fixed-capacity
+/// (`windows/input.rs::EVENT_CAPACITY`), so a stall long enough to overflow it drops events,
+/// and a dropped `KeyUp` or `ButtonUp` would otherwise cost that control's bind for the rest of
+/// the session. Past the cap the oldest press is forgotten, which is the recoverable direction:
+/// the key dispatches again on its next press instead of never.
+const MAX_HELD_KEYS: usize = 16;
+
+/// The managed virtual key of one mouse button, `VK_LBUTTON`..`VK_XBUTTON2`.
+///
+/// `Aoko/Core/InputHooks.cs:40-44` and `:429-448` are the reference: the mouse hook reported the
+/// button as one of these five codes, the capture stores the same number
+/// (`components/keybind_capture.rs::mouse_virtual_key`), and `views::keybind_text` names them one
+/// by one because they are not contiguous — `0x03` is `VK_CANCEL` and names no button. A mouse bind
+/// is therefore written into `Profile::module_keys` in the same table, and as the same code, as a
+/// keystroke.
+///
+/// The arm is the whole enumeration on purpose: a button the platform starts reporting has to be
+/// given a code here rather than falling into a wildcard that no bind could ever match.
+#[must_use]
+pub(crate) fn mouse_virtual_key(button: MouseButton) -> i32 {
+    match button {
+        MouseButton::Left => 0x01,
+        MouseButton::Right => 0x02,
+        MouseButton::Middle => 0x04,
+        MouseButton::X1 => 0x05,
+        MouseButton::X2 => 0x06,
+    }
+}
+
+impl Runtime {
+    /// One frame's worth of module keybind edges, dispatched to the controller.
+    ///
+    /// This is the managed `KeyboardProc`'s module loop (`InputHooks.cs:406-420`) with the
+    /// hook's thread replaced by the frame: drain the queue, and for each press find the
+    /// module whose saved virtual key it is and toggle it. Nothing else in the app drains
+    /// `InputBackend::poll_events`, so without this every key the user bound to a module
+    /// (`Profile::module_keys`, the managed `InputHooks.ModuleKeys` table) does nothing.
+    ///
+    /// A press is a keystroke *or* a mouse button. The managed mouse hook reported
+    /// `VK_LBUTTON`..`VK_XBUTTON2` and the capture stores those same five codes, so a mouse bind
+    /// lives in `Profile::module_keys` beside every keystroke bind and takes the same two steps
+    /// here — `mouse_virtual_key` gives the code, and the latch and the lookup do not care which
+    /// family it came from. Dropping the button events left those binds storable and dead.
+    ///
+    /// Five properties are load-bearing, and each one is a way this can be wrong:
+    ///
+    /// * **One dispatch per physical press.** A held key repeats (`WM_KEYDOWN` auto-repeat on
+    ///   Windows, evdev `value == 2` on Linux) and a module is a toggle, so repeats are dropped
+    ///   through `keys_held` rather than flipping the switch dozens of times a
+    ///   second. The managed host repeated, because it had no latch either; a module that
+    ///   flickers is the bug a user reports, not the behaviour to match.
+    /// * **The comparison is a virtual key**, through [`Key::virtual_key`] for a keystroke and
+    ///   `mouse_virtual_key` for a button, because a [`Key`] is a spelling: the Windows hook
+    ///   says `Key::Other(0x41)`, evdev says `Key::Char('a')` and a capture stores `0x41`.
+    ///   Comparing the values made a letter bind fire on neither observer.
+    /// * **The managed guard comes first.** `ShouldBlockModuleKeybinds` (`:340-352`) blocks
+    ///   module keybinds unless the game is the foreground window, and when the bridge is
+    ///   connected, unless no game screen is open. That is what stops a bound letter toggling a
+    ///   module while the user types it into this window's own search box, and it is why a bind
+    ///   does nothing while a chest is open — as in the host.
+    /// * **Nothing is consumed.** The port reads the hook and leaves the keystroke alone:
+    ///   `keyboard_proc` passes every event to `CallNextHookEx`, so a bind never eats the game's
+    ///   own key. There is nothing here to undo, and this note is what keeps it that way.
+    /// * **No allocation per frame.** The queue and the held set are reused buffers, and the
+    ///   binds are read from the live profile by scanning it — a clone per frame would be a
+    ///   `String` per module at the frame rate, for a table whose keys are `i32`.
+    ///
+    /// Returns how many switches were flipped, which is what tells the caller whether a
+    /// repaint is needed. A refusal is silent, as in the managed host: an unbound code, a
+    /// module the bridge does not advertise, and a dev-only module with dev mode off are all
+    /// keys that do nothing.
+    pub fn poll_module_keys(&mut self) -> usize {
+        let Some(input) = self
+            .platform
+            .as_ref()
+            .map(|platform| Arc::clone(&platform.input))
+        else {
+            return 0;
+        };
+
+        let mut events = std::mem::take(&mut self.key_events);
+        events.clear();
+        if let Err(error) = input.poll_events(&mut events) {
+            tracing::debug!(%error, "global input hook could not be drained");
+            self.key_events = events;
+            return 0;
+        }
+        if events.is_empty() {
+            self.key_events = events;
+            return 0;
+        }
+
+        let mut flipped = 0;
+        for event in &events {
+            match event {
+                InputEvent::KeyDown(key) => {
+                    if key
+                        .virtual_key()
+                        .is_some_and(|code| self.press_virtual_key(code))
+                    {
+                        flipped += 1;
+                    }
+                }
+                InputEvent::KeyUp(key) => {
+                    if let Some(code) = key.virtual_key() {
+                        self.release_virtual_key(code);
+                    }
+                }
+                // A mouse bind is one of the managed pseudo-keys: the capture stores
+                // `VK_LBUTTON`..`VK_XBUTTON2` for these buttons and the profile holds that code,
+                // so a button is the same two steps a key takes — one latch, one bind lookup.
+                // The arm is the whole enumeration rather than a wildcard, so a button the
+                // platform starts reporting cannot be dropped here in silence.
+                InputEvent::ButtonDown(button) => {
+                    if self.press_virtual_key(mouse_virtual_key(*button)) {
+                        flipped += 1;
+                    }
+                }
+                InputEvent::ButtonUp(button) => {
+                    self.release_virtual_key(mouse_virtual_key(*button));
+                }
+                // The pointer position rides the same queue and names no bind.
+                InputEvent::MouseMove { .. } => {}
+            }
+        }
+
+        self.key_events = events;
+        flipped
+    }
+
+    /// One press of a virtual key or a mouse button: latched, then dispatched.
+    ///
+    /// Returns whether a module moved. The latch is `keys_held`, so a held control dispatches
+    /// once however often the hook repeats it, and a press the platform gives no virtual key
+    /// never reaches here at all.
+    fn press_virtual_key(&mut self, code: i32) -> bool {
+        if self.keys_held.contains(&code) {
+            // The auto-repeat of a press already dispatched.
+            return false;
+        }
+        if self.keys_held.len() >= MAX_HELD_KEYS {
+            self.keys_held.remove(0);
+        }
+        self.keys_held.push(code);
+        self.dispatch_module_key(code)
+    }
+
+    /// The release of a virtual key or a mouse button, which re-arms its next press.
+    fn release_virtual_key(&mut self, code: i32) {
+        if let Some(index) = self.keys_held.iter().position(|held| *held == code) {
+            self.keys_held.swap_remove(index);
+        }
+    }
+
+    /// Toggles the module the virtual key or mouse button `code` is bound to, and reports whether
+    /// it moved.
+    ///
+    /// `InputHooks.ToggleModule`'s guards, in its order: an unsupported module is ignored so a
+    /// keybind cannot desynchronise the two sides, and a dev-only module needs dev mode. Both
+    /// answer before the switch is written, and neither allocates.
+    fn dispatch_module_key(&mut self, code: i32) -> bool {
+        // The live profile, scanned rather than cloned: a capture that just recorded a key has
+        // to be in force on the next press, which is the reason this is not cached.
+        let bound = self.controller.with_profile(|profile| {
+            profile
+                .module_keys
+                .iter()
+                .find(|(_, saved)| **saved == code)
+                .map(|(module, _)| module.clone())
+        });
+        let Some(module) = bound else {
+            return false;
+        };
+
+        // The managed guard is checked after the match, so a key no module claims costs one
+        // profile scan and no window query at all.
+        if !self.module_keybinds_allowed() {
+            return false;
+        }
+        if !self.module_supported(&module) {
+            return false;
+        }
+        if module_catalog::is_dev_only(&module) && !self.controller.with_profile(|p| p.dev_mode) {
+            return false;
+        }
+
+        self.flip_module(&module)
+    }
+
+    /// `!InputHooks.ShouldBlockModuleKeybinds` (`InputHooks.cs:312-321`).
+    ///
+    /// Three facts, in the managed order. The game must be the confirmed foreground window,
+    /// which is the same strict [`game_is_foreground`] the injection gate reads — so a key
+    /// pressed while this window is focused cannot toggle anything, and typing a bound letter
+    /// into a search box is just typing. Then, when the bridge is connected, the game must not
+    /// be showing a screen: a menu, an inventory or a chest is not gameplay, and the managed
+    /// host blocked there too. Without a connection the cursor is the only signal, and a
+    /// backend that cannot report it reads as "not drawn" — the managed `GetCursorInfo`
+    /// failure answer — rather than as a refusal that would leave every bind dead.
+    fn module_keybinds_allowed(&self) -> bool {
+        let Some(windows) = self
+            .platform
+            .as_ref()
+            .and_then(|platform| platform.windows.as_deref())
+        else {
+            // No window surface, no confirmation: the same fail-closed answer the injection
+            // gate gives a session that cannot see windows.
+            return false;
+        };
+        if !game_is_foreground(windows) {
+            return false;
+        }
+
+        let store = self.controller.store();
+        if store.is_connected() {
+            let snapshot = store.snapshot();
+            let fallback = aoko_protocol::state::GameState::default();
+            let state = snapshot
+                .as_deref()
+                .map_or(&fallback, |snapshot| snapshot.state.as_ref());
+            return !any_game_screen_open(state);
+        }
+
+        // `WindowDetection.IsCursorVisible()` is a `false` on failure, so "cannot tell" here
+        // must not block: only a backend that says the pointer *is* drawn does.
+        windows.cursor_visible() != Some(true)
+    }
+}
