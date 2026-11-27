@@ -89,8 +89,15 @@ impl LinkGuard {
 /// The timeout is set after `from_stream`, which sets the read timeout to `None`, and on the
 /// duplicate rather than on the stream the transport took: the option lands last, so the reader
 /// runs on `READ_TICK` and not on the transport's default.
-pub(super) fn dial_loopback() -> Result<(TcpBridgeTransport, TcpStream), TransportError> {
-    let stream = TcpStream::connect(BRIDGE_ADDRESS)?;
+/// The dial, at an explicit endpoint.
+///
+/// The shipped path passes [`BRIDGE_ADDRESS`]; `crates/aoko-core/tests/runtime_e2e.rs` binds a
+/// listener on an ephemeral port and points the reader at it, which is the only way to exercise
+/// the socket path without claiming the one port a developer's own game may hold.
+pub(super) fn dial_at(
+    address: std::net::SocketAddr,
+) -> Result<(TcpBridgeTransport, TcpStream), TransportError> {
+    let stream = TcpStream::connect(address)?;
     let socket = stream.try_clone()?;
     let transport = TcpBridgeTransport::from_stream(stream)?;
     socket.set_read_timeout(Some(READ_TICK))?;

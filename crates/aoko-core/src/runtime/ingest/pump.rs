@@ -23,7 +23,7 @@ use super::dial::ByteCount;
 use super::dial::Counted;
 use super::dial::LinkGuard;
 use super::dial::client;
-use super::dial::dial_loopback;
+use super::dial::dial_at;
 use super::dial::dial_with_retries;
 use super::dial::is_read_timeout;
 use super::dial::log_transport_diagnostics;
@@ -52,6 +52,7 @@ use super::dial::RECONNECT_DELAY;
 /// for the whole time a round is dialling, and a reader that a new press replaced leaves without
 /// touching the store, the report or the capability cell.
 pub(super) fn serve(
+    address: std::net::SocketAddr,
     controller: &AppController,
     advertised: &RwLock<BridgeCapabilities>,
     report: &LinkReport,
@@ -68,7 +69,8 @@ pub(super) fn serve(
             return;
         }
 
-        match dial_with_retries(dial_loopback, stop, attempts, DIAL_RETRY) {
+        let dial = move || dial_at(address);
+        match dial_with_retries(dial, stop, attempts, DIAL_RETRY) {
             Some((transport, socket)) => {
                 // A dial that answers after the handle was dropped owns a link nobody reads. Both
                 // halves drop here, which closes the connection instead of leaving a reader

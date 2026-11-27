@@ -239,12 +239,26 @@ impl Runtime {
         match (self.wants_loops(), self.loops.is_some()) {
             (true, false) => self.start_loops(),
             (false, true) => {
-                if let Some(mut loops) = self.loops.take() {
-                    loops.stop();
-                    tracing::info!("automation loops stopped: no loop-driving module is on");
-                }
+                self.stop_loops("no loop-driving module is on");
             }
             _ => {}
+        }
+    }
+
+    /// Stops the loop bundle outright, whatever the switches say.
+    ///
+    /// [`Runtime::reconcile_loops`] stops it only when the switches agree; this is the panic's
+    /// own stop, the port's half of `Clicker.Disarm()` (`Clicker.cs:542`) — the same call that
+    /// also resets the switches. Managed kept `IsArmed` and `LeftClickEnabled` apart, so its
+    /// `Disarm()` left the clicker disarmed while `LeftClickEnabled = true` still matched the
+    /// user's *preference*; this port holds one flag (`Runtime::armed`), and `PANIC_ON` turns
+    /// that flag on. Stopping the bodies here is what keeps that single-flag deviation from
+    /// letting a held button keep clicking after the panic key: no body survives the press, and
+    /// the next switch-on rebuilds the bundle.
+    pub(crate) fn stop_loops(&mut self, reason: &str) {
+        if let Some(mut loops) = self.loops.take() {
+            loops.stop();
+            tracing::info!("automation loops stopped: {reason}");
         }
     }
 
@@ -266,6 +280,19 @@ impl Runtime {
     /// `aoko_platform::default_services` probes the machine, so a session that both starts the
     /// loop bundle and counts playtime must not probe it twice. A runtime that does neither
     /// never calls this, which is why no test and no capture touches the platform.
+    /// Installs the platform surfaces the loop bodies, the session and the key path read.
+    ///
+    /// Production builds them from the capability report ([`Runtime::platform`]). This is the
+    /// seam for an integration test and the capture harness: the same code paths run, with a
+    /// scripted `InputBackend` and `WindowInspector` instead of the machine's.
+    pub fn install_platform(
+        &mut self,
+        input: Arc<dyn InputBackend>,
+        windows: Option<Arc<dyn WindowInspector>>,
+    ) {
+        self.platform = Some(PlatformSurfaces { input, windows });
+    }
+
     fn platform(&mut self) -> &PlatformSurfaces {
         let surfaces = select_loop_surfaces(self.controller.capabilities());
         self.platform.get_or_insert_with(|| {

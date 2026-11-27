@@ -209,6 +209,7 @@ impl Runtime {
     ///
     /// Returns whether the reset moved anything, which is what the caller repaints on.
     pub fn panic(&mut self) -> bool {
+        self.stop_loops("panic");
         self.stop_session();
         let changed = self.controller.panic_reset();
         self.binds.panic_requested = true;

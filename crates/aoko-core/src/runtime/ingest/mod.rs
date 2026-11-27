@@ -172,6 +172,27 @@ impl Ingest {
         report: LinkReport,
         commands: CommandSender,
     ) -> Self {
+        Self::spawn_at(
+            aoko_platform::BRIDGE_ADDRESS,
+            controller,
+            advertised,
+            report,
+            commands,
+        )
+    }
+
+    /// The same reader, dialling an explicit endpoint.
+    ///
+    /// The e2e suite binds its fake bridge on an ephemeral port, so this is the seam that lets
+    /// the socket path run without the fixed port. Production calls [`Ingest::spawn`].
+    #[must_use]
+    pub fn spawn_at(
+        address: std::net::SocketAddr,
+        controller: Arc<AppController>,
+        advertised: Arc<RwLock<BridgeCapabilities>>,
+        report: LinkReport,
+        commands: CommandSender,
+    ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let link = LinkGuard::default();
         if cfg!(test) {
@@ -185,7 +206,17 @@ impl Ingest {
         let reading = {
             let stop = Arc::clone(&stop);
             let link = link.clone();
-            move || serve(&controller, &advertised, &report, stop.as_ref(), &link, &commands)
+            move || {
+                serve(
+                    address,
+                    &controller,
+                    &advertised,
+                    &report,
+                    stop.as_ref(),
+                    &link,
+                    &commands,
+                )
+            }
         };
 
         Self::start("aoko-bridge-dial", stop, link, reading)

@@ -49,6 +49,16 @@ impl Runtime {
     /// while the new reader dials for it — which is what left the panel saying `connected` about a
     /// link the old reader no longer read.
     pub fn connect_bridge(&mut self) {
+        self.connect_bridge_at(aoko_platform::BRIDGE_ADDRESS);
+    }
+
+    /// [`Runtime::connect_bridge`] against an explicit endpoint.
+    ///
+    /// The shipped path dials [`aoko_platform::BRIDGE_ADDRESS`]. A test binds its fake bridge on
+    /// an ephemeral loopback port and dials that instead, so the socket path, the reader thread
+    /// and the config-frame write are exercised for real without taking the port a developer's
+    /// own game holds.
+    pub fn connect_bridge_at(&mut self, address: std::net::SocketAddr) {
         if self.controller.store().is_connected() || self.attempt_is_live() {
             return;
         }
@@ -65,7 +75,8 @@ impl Runtime {
 
         // The dial is the reader's, and a test build's reader does not dial: see
         // [`Ingest::spawn`] and `crate::ingest`'s header.
-        self.ingest = Some(Ingest::spawn(
+        self.ingest = Some(Ingest::spawn_at(
+            address,
             Arc::clone(&self.controller),
             self.advertised_handle(),
             self.link_report.clone(),
