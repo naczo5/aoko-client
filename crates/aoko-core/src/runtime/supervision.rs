@@ -315,10 +315,15 @@ impl Runtime {
             // the annotation to coerce, and there is nothing to coerce here.
             (Arc::clone(&platform.input), platform.windows.clone())
         };
+        // The activity cell first: the sense below reads it, and a sense cannot see a cell the
+        // bundle makes for itself. This is `Clicker._activity` (`Clicker.cs:249`), the fact
+        // `auto_left_clicking` is defined on.
+        let stream = self.controller.click_stream();
         let sense: Arc<dyn LoopSense> = Arc::new(
             ControllerSense::new(Arc::clone(&self.controller), windows)
                 .with_advertised(self.advertised_handle())
-                .with_input(Some(Arc::clone(&input))),
+                .with_input(Some(Arc::clone(&input)))
+                .with_click_stream(Arc::clone(&stream)),
         );
         // The one click feed: the sink the bodies record into, which is `StatsFeed`.
         let sink: Arc<dyn ClickSink> = self.stats.clone();
@@ -333,7 +338,7 @@ impl Runtime {
             )
         };
 
-        match ClickerLoops::start(sense, input, sink, make_runtime) {
+        match ClickerLoops::start_with_stream(stream, sense, input, sink, make_runtime) {
             Ok(loops) => {
                 tracing::info!(names = ?loops.names(), "automation loops started");
                 self.loops = Some(loops);

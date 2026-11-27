@@ -14,7 +14,6 @@ use crate::app::StateSnapshot;
 use crate::chest_stealer::ScreenRect;
 use crate::loops::ClickerLoopConfigs;
 use crate::loops::LoopSense;
-use crate::loops::AUTOCLICKER_MODULE;
 use crate::runtime::foreground::game_is_foreground;
 use crate::runtime::link::advertised_read;
 use crate::runtime::surfaces::NO_INJECTION;
@@ -46,6 +45,11 @@ pub(crate) struct ControllerSense {
     /// Pixel Party assist or the triggerbot, all three of which gate on it
     /// (`Clicker.cs:2665`, `:2727-2729`, `:2853`).
     advertised: Option<Arc<RwLock<BridgeCapabilities>>>,
+    /// The activity cell of the session's click bundle, when there is one.
+    ///
+    /// `Clicker._activity`: `None` for a sense built outside a session (the playtime timer's,
+    /// a test's), where no stream can be running.
+    click_stream: Option<Arc<crate::clicker::ClickStream>>,
     /// The platform input backend, shared with the loops.
     ///
     /// The click engines need it for one question: is the button held? In the managed client the
@@ -100,6 +104,7 @@ impl ControllerSense {
             controller,
             windows,
             advertised: None,
+            click_stream: None,
             input: None,
         }
     }
@@ -119,15 +124,26 @@ impl ControllerSense {
         self
     }
 
-    /// `Clicker.IsUsingLeftButton`, as far as this port models it: the left click engine's
-    /// switch (`EnabledFlag::LeftClick`, which the AutoClicker card toggles).
+    /// Hands the sense the session's activity cell, so `auto_left_clicking` is the live stream.
+    pub(crate) fn with_click_stream(mut self, stream: Arc<crate::clicker::ClickStream>) -> Self {
+        self.click_stream = Some(stream);
+        self
+    }
+
+    /// `Clicker.IsUsingLeftButton` (`Clicker.cs:249`): a left click stream is running.
     ///
-    /// Read here rather than inside the profile lock: `AppController::replace_profile` takes
-    /// `modules` and then `profile`, so anything that read `modules` while holding `profile`
-    /// could deadlock against a config load.
+    /// Not the AutoClicker card's switch. Managed kept the two apart on purpose:
+    /// `IsUsingLeftButton` is `Activity == Left`, the stream `StartClicking` raised on the mouse
+    /// press, and it is what licenses the aim assist to aim with no button held
+    /// (`Clicker.cs:2704-2709`). Reading the switch instead made this port aim while the
+    /// AutoClicker was merely armed and the mouse was idle — the divergence audit row 6 records.
+    ///
+    /// `None` is a sense with no bundle behind it (the playtime timer's, a test's), and it means
+    /// no stream, which is the refusing direction.
     pub(crate) fn left_clicking(&self) -> bool {
-        module_catalog::flag_for_id(AUTOCLICKER_MODULE)
-            .is_some_and(|flag| self.controller.is_module_enabled(flag))
+        self.click_stream
+            .as_ref()
+            .is_some_and(|stream| stream.activity() == crate::clicker::ClickActivity::Left)
     }
 }
 

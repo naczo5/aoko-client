@@ -420,6 +420,13 @@ impl LoopRuntime {
 /// module's body acting.
 pub struct ClickerLoops {
     handles: Vec<LoopHandle>,
+    /// The activity cell both click engines share.
+    ///
+    /// Kept here as well as handed to the bodies because it is the port's `Clicker.Activity`
+    /// (`Clicker.cs:249`), which the aim assist's `auto_left_clicking` reads: the question is
+    /// which stream is running, not which switch is on, and the switch alone aimed where the
+    /// managed host did not.
+    stream: Arc<crate::clicker::ClickStream>,
 }
 
 /// One configuration set for the seven bodies, as [`LoopSense::loop_configs`] hands it over.
@@ -630,13 +637,35 @@ impl ClickerLoops {
         sink: Arc<dyn ClickSink>,
         make_runtime: impl Fn(u64) -> LoopRuntime,
     ) -> Result<Self, ClickerStartError> {
+        Self::start_with_stream(
+            Arc::new(crate::clicker::ClickStream::new()),
+            sense,
+            input,
+            sink,
+            make_runtime,
+        )
+    }
+
+    /// The same start with the activity cell handed in.
+    ///
+    /// [`crate::runtime::Runtime`] builds the cell first, so the session's own
+    /// [`LoopSense`] can read it: `auto_left_clicking` is `IsUsingLeftButton`
+    /// (`Clicker.cs:249`), and a sense built before the bundle cannot see a cell the bundle
+    /// makes for itself. Every other caller — the tests, the bench — goes through [`Self::start`].
+    pub fn start_with_stream(
+        stream: Arc<crate::clicker::ClickStream>,
+        sense: Arc<dyn LoopSense>,
+        input: Arc<dyn aoko_platform::InputBackend>,
+        sink: Arc<dyn ClickSink>,
+        make_runtime: impl Fn(u64) -> LoopRuntime,
+    ) -> Result<Self, ClickerStartError> {
         let mut handles: Vec<LoopHandle> = Vec::with_capacity(7);
         // The started settings, resolved once: a `Profile::default()` clone per body would be
         // seven allocations of the same strings for the same values.
         let fallback = ClickerLoopConfigs::defaults();
         // One cell for both click engines: `Clicker`'s `_activity`, so the button pressed first
-        // keeps the mouse and the other engine's press is refused (`Clicker.cs:470`).
-        let stream = Arc::new(crate::clicker::ClickStream::new());
+        // keeps the mouse and the other engine's press is refused (`Clicker.cs:470`). Handed in
+        // by the caller, which is what lets the session's sense read it.
 
         for (index, left_button) in [(0_u64, true), (1, false)] {
             let runtime = make_runtime(index);
@@ -787,7 +816,16 @@ impl ClickerLoops {
             }
         }
 
-        Ok(Self { handles })
+        Ok(Self { handles, stream })
+    }
+
+    /// The activity cell the two click engines write.
+    ///
+    /// `Clicker.Activity`: [`crate::clicker::ClickActivity::Left`] exactly while the left
+    /// stream is clicking, which is the fact `aimassist`'s `auto_left_clicking` needs.
+    #[must_use]
+    pub fn stream(&self) -> &Arc<crate::clicker::ClickStream> {
+        &self.stream
     }
 
     /// How many bodies are running.

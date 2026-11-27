@@ -200,9 +200,48 @@ pub struct AppController {
     /// Bumped by [`AppController::request_mapping_reload`]; the frame carries it as
     /// `reloadMappingsNonce` so the bridge knows to re-read its mappings.
     mapping_reload_nonce: AtomicI32,
+    /// The two click engines' activity cell, `Clicker._activity`.
+    ///
+    /// Owned here rather than by the loop bundle because two readers outside the bundle need
+    /// it: the frame's `clicking` key, and the aim assist's `auto_left_clicking`
+    /// ([`AppController::is_clicking`]).
+    click_stream: Arc<crate::clicker::ClickStream>,
+    /// The GTB helper's last answer, as the frame ships it (`gtbHint`/`gtbCount`/`gtbPreview`).
+    ///
+    /// Published by the solver, which runs on the frame loop (`Runtime::poll_gtb`), and read by
+    /// the frame, which is built on the ingest thread. A cell is what keeps one answer for both.
+    gtb: RwLock<GtbFrame>,
+}
+
+/// The GTB helper's last answer, in the three keys the frame ships.
+///
+/// `Clicker.GtbCurrentHint` / `GtbMatchCount` / `GtbMatchesPreview`
+/// (`Clicker.cs:2650-2655`): an empty hint and an empty preview are both `-`, which is what the
+/// managed host showed for "nothing to say". Default is that empty answer, so a fresh
+/// controller's frame says `-`, `0`, `-` — the same payload defaults the key had before it had
+/// a source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GtbFrame {
+    /// `gtbHint`: the mask, e.g. `c_t`.
+    pub hint: String,
+    /// `gtbCount`: how many words the mask matched.
+    pub count: usize,
+    /// `gtbPreview`: the matches joined, or `No matches` when the mask matched none.
+    pub preview: String,
+}
+
+impl Default for GtbFrame {
+    fn default() -> Self {
+        Self {
+            hint: "-".to_owned(),
+            count: 0,
+            preview: "-".to_owned(),
+        }
+    }
 }
 
 /// The cached `config` frame and whether it still describes the controller.
+
 ///
 /// A freshness flag rather than an `Option<ConfigFrame>`: `config_frame` hands back a mapped
 /// guard over the frame, and mapping an `Option` needs an unwrap on the read path, which this
@@ -227,7 +266,14 @@ impl AppController {
         let profile = Profile::default();
         let modules = crate::config_map::profile_switches(&profile);
         let frame = ConfigFrame {
-            payload: crate::config_map::payload(&profile, &modules, false, 0),
+            payload: crate::config_map::payload(
+                &profile,
+                &modules,
+                false,
+                0,
+                false,
+                &GtbFrame::default(),
+            ),
             hud_layout: profile.to_hud_layout(),
         };
         Self {
@@ -238,6 +284,8 @@ impl AppController {
             frame_cache: RwLock::new(FrameCache { frame, fresh: true }),
             hud_editor: AtomicBool::new(false),
             mapping_reload_nonce: AtomicI32::new(0),
+            click_stream: Arc::new(crate::clicker::ClickStream::new()),
+            gtb: RwLock::new(GtbFrame::default()),
         }
     }
 
@@ -665,6 +713,8 @@ impl AppController {
                     modules.as_slice(),
                     self.hud_editor(),
                     self.mapping_reload_nonce(),
+                    self.is_clicking(),
+                    &self.gtb_frame(),
                 ),
                 hud_layout: profile.to_hud_layout(),
             };
@@ -682,8 +732,9 @@ impl AppController {
     /// `Clicker` property each key serialised and therefore the profile field behind it. Two
     /// runtime keys do not come from a field: `hudEditor` from [`hud_editor`](Self::hud_editor),
     /// and `reloadMappingsNonce` from
-    /// [`mapping_reload_nonce`](Self::mapping_reload_nonce). The five keys nothing owns yet are
-    /// listed in that module.
+    /// [`mapping_reload_nonce`](Self::mapping_reload_nonce), plus `clicking` and the three
+    /// `gtb*` keys from the cells this controller owns (`is_clicking`, `gtb_frame`). The one key
+    /// nothing owns yet is listed in that module.
     ///
     /// All of it is one direction: the profile is the owner of the truth, this copies it out,
     /// and nothing writes a payload field back. A module the profile has no bind for sends
@@ -700,7 +751,57 @@ impl AppController {
             modules.as_slice(),
             self.hud_editor(),
             self.mapping_reload_nonce(),
+            self.is_clicking(),
+            &self.gtb_frame(),
         )
+    }
+
+    /// The two click engines' activity cell.
+    ///
+    /// One allocation's `Arc`: the runtime's loop bundle and its sense share this cell with the
+    /// frame, so `clicking` and `auto_left_clicking` are one fact rather than two.
+    #[must_use]
+    pub fn click_stream(&self) -> Arc<crate::clicker::ClickStream> {
+        Arc::clone(&self.click_stream)
+    }
+
+    /// `Clicker.IsClicking` (`Clicker.cs:247`): `Activity != None`.
+    ///
+    /// The frame's `clicking` key, and the reason the key is not a switch: a stream runs only
+    /// while an engine owns the mouse, which needs a held button.
+    #[must_use]
+    pub fn is_clicking(&self) -> bool {
+        self.click_stream.activity() != crate::clicker::ClickActivity::None
+    }
+
+    /// The GTB helper's last answer, in the frame's own shape.
+    ///
+    /// A copy: three `String`s, read when a frame is built or a view asks, not per tick.
+    #[must_use]
+    pub fn gtb_frame(&self) -> GtbFrame {
+        self.gtb.read().clone()
+    }
+
+    /// Publishes the GTB answer the frame ships, returning whether it changed.
+    ///
+    /// `Clicker.SetGtbState` (`Clicker.cs:2650-2655`): an empty hint and an empty preview both
+    /// become `-`, and the count is whatever the solver found — `0` for a line it could not
+    /// mask. Dropping the cached frame is what makes the next ingest tick carry the new answer;
+    /// a solve that answered the same line twice moves nothing.
+    pub fn set_gtb_frame(&self, hint: &str, count: usize, preview: &str) -> bool {
+        let next = GtbFrame {
+            hint: if hint.is_empty() { "-".to_owned() } else { hint.to_owned() },
+            count,
+            preview: if preview.is_empty() { "-".to_owned() } else { preview.to_owned() },
+        };
+        let mut cache = self.frame_cache.write();
+        let mut gtb = self.gtb.write();
+        if *gtb == next {
+            return false;
+        }
+        *gtb = next;
+        cache.fresh = false;
+        true
     }
 
     /// The payload the profile and the switch set produce.
@@ -713,8 +814,10 @@ impl AppController {
         modules: &[EnabledFlag],
         hud_editor: bool,
         reload_nonce: i32,
+        clicking: bool,
+        gtb: &GtbFrame,
     ) -> ConfigPayload {
-        crate::config_map::payload(profile, modules, hud_editor, reload_nonce)
+        crate::config_map::payload(profile, modules, hud_editor, reload_nonce, clicking, gtb)
     }
 }
 

@@ -47,20 +47,27 @@
 //! * `reloadMappingsNonce` — the managed host bumped a counter when the user asked to reload
 //!   mappings (`MainWindow.xaml.cs:1397-1404`), and the bridge reloads when it sees a new
 //!   value. `AppController::request_mapping_reload` owns it.
+//! * `clicking` — `Clicker.IsClicking` (`Clicker.cs:247`), `Activity != None`.
+//!   `AppController::is_clicking` reads the shared activity cell the two click engines write,
+//!   so the key is a running stream and not a switch.
+//! * `gtbHint` / `gtbCount` / `gtbPreview` — `Clicker.SetGtbState` (`Clicker.cs:2650-2655`),
+//!   published by `Runtime::poll_gtb` into `AppController::set_gtb_frame`. The mask, the match
+//!   count and the joined preview are the solver's own answer, which used to stop at the
+//!   runtime and never reach the bridge.
 //!
 //! # Keys with no source at all
 //!
-//! Five keys are runtime state the managed host read from `Clicker` and this port has nowhere
-//! else to take them from yet: `perfDiagnostics`, `clicking`, `gtbHint`, `gtbCount`,
-//! `gtbPreview`. They keep the payload default, and the test pins that list in both directions
-//! so a key cannot quietly join it.
+//! `perfDiagnostics` is the one left: the managed host read a `Clicker` property for it, and
+//! this port carries neither a profile field nor a switch for the overlay, so the key keeps the
+//! payload default. The test pins the list in both directions, so a key cannot quietly join it
+//! and a key that gains a source has to leave it.
 //!
-//! A sixth, `supportsStatePatches`, is not a setting and never will be: `to_line` writes the
-//! literal `true` for every frame, as the managed host did (`GameStateClient.cs:1426`: the
-//! modern bridge only emits partial fast-state packets after this explicit opt-in, so an older
-//! loader that does not read the key keeps receiving complete V1-compatible state documents).
-//! The opt-in is the host's, not the user's, so a profile has nothing to say about it: a wired
-//! frame and `ConfigPayload::default()` carry the identical string.
+//! `supportsStatePatches` is not a setting and never will be: `to_line` writes the literal
+//! `true` for every frame, as the managed host did (`GameStateClient.cs:1426`: the modern
+//! bridge only emits partial fast-state packets after this explicit opt-in, so an older loader
+//! that does not read the key keeps receiving complete V1-compatible state documents). The
+//! opt-in is the host's, not the user's, so a profile has nothing to say about it: a wired frame
+//! and `ConfigPayload::default()` carry the identical string.
 
 use aoko_protocol::block_esp::{self, BlockEspTarget, BlockEspTargetData};
 use aoko_protocol::config_payload::{module_list_style_to_index, ConfigPayload};
@@ -256,6 +263,8 @@ pub(crate) fn payload(
     modules: &[EnabledFlag],
     hud_editor: bool,
     reload_nonce: i32,
+    clicking: bool,
+    gtb: &crate::app::GtbFrame,
 ) -> ConfigPayload {
     let enabled = |flag: EnabledFlag| modules.contains(&flag);
     let keybind = |module: &str| profile.module_keys.get(module).copied().unwrap_or(0);
@@ -266,7 +275,7 @@ pub(crate) fn payload(
     ConfigPayload {
         perf_diagnostics: false,
         armed: enabled(EnabledFlag::LeftClick),
-        clicking: false,
+        clicking,
         min_cps: profile.min_cps,
         max_cps: profile.max_cps,
         left: profile.left_click_enabled,
@@ -358,9 +367,9 @@ pub(crate) fn payload(
         pixel_party_scan_radius: profile.pixel_party_scan_radius,
         pixel_party_auto_look: profile.pixel_party_auto_look_enabled,
         pixel_party_auto_walk: profile.pixel_party_auto_walk_enabled,
-        gtb_hint: "-".to_owned(),
-        gtb_count: 0,
-        gtb_preview: "-".to_owned(),
+        gtb_hint: gtb.hint.clone(),
+        gtb_count: gtb.count as i32,
+        gtb_preview: gtb.preview.clone(),
         nametags: enabled(EnabledFlag::Nametags),
         nick_hider_enabled,
         nick_hider_alias: nick_hider_alias.clone(),
@@ -508,19 +517,35 @@ mod tests {
     use aoko_protocol::profile::load_profile_from_json;
     use serde_json::Value;
 
-    /// The keys with no source at all; see the module docs. `hudEditor` and
-    /// `reloadMappingsNonce` are not here: the controller owns both, and the fixture turns
-    /// them on. `supportsStatePatches` is here because it is a protocol constant rather than
-    /// a field — `to_line` writes `true` unconditionally — so the guard's "must move" arm can
-    /// never pass for it, and no field should be invented to make it pass.
-    const NO_PROFILE_SOURCE: [&str; 6] = [
-        "supportsStatePatches",
-        "perfDiagnostics",
-        "clicking",
-        "gtbHint",
-        "gtbCount",
-        "gtbPreview",
-    ];
+    /// The key with no source at all; see the module docs.
+    ///
+    /// `hudEditor`, `reloadMappingsNonce`, `clicking` and the three `gtb*` keys are no longer
+    /// here: the controller owns every one of them and the fixture turns each on. What is left
+    /// is `perfDiagnostics` — no profile field and no switch carries it, which is the one
+    /// remaining source-less key this phase did not wire — and `supportsStatePatches`, which is
+    /// a protocol constant rather than a field: `to_line` writes `true` unconditionally, so the
+    /// guard's "must move" arm can never pass for it and no field should be invented to make it.
+    const NO_PROFILE_SOURCE: [&str; 2] = ["supportsStatePatches", "perfDiagnostics"];
+
+    /// The payload with the four runtime keys off, for the tests that only move a setting.
+    ///
+    /// The same shape the frame has when nothing is clicking and the helper has not answered,
+    /// so a test that does not name those keys reads the payload defaults.
+    fn payload(
+        profile: &Profile,
+        modules: &[EnabledFlag],
+        hud_editor: bool,
+        reload_nonce: i32,
+    ) -> ConfigPayload {
+        super::payload(
+            profile,
+            modules,
+            hud_editor,
+            reload_nonce,
+            false,
+            &crate::app::GtbFrame::default(),
+        )
+    }
 
     /// A profile with every setting moved off the payload's default for that key.
     ///
@@ -585,10 +610,27 @@ mod tests {
     /// A key added to `ConfigPayload` and left at its default fails the first arm. A key wired
     /// to a profile field that the fixture does not move fails it too. A key that gains a
     /// source without leaving the no-source list fails the second.
+    /// A GTB answer no default can produce, so the three keys' "must move" arm is real.
+    fn fixture_gtb() -> crate::app::GtbFrame {
+        crate::app::GtbFrame {
+            hint: "c_t".to_owned(),
+            count: 3,
+            preview: "cat, cot, cut".to_owned(),
+        }
+    }
+
     #[test]
     fn every_payload_key_has_a_live_source() {
         let wired = keys(
-            &payload(&fixture_profile(), &fixture_modules(), true, 7).to_line(&HudLayout::new()),
+            &super::payload(
+                &fixture_profile(),
+                &fixture_modules(),
+                true,
+                7,
+                true,
+                &fixture_gtb(),
+            )
+            .to_line(&HudLayout::new()),
         );
         let defaults = keys(&ConfigPayload::default().to_line(&HudLayout::new()));
 

@@ -115,6 +115,9 @@ impl Runtime {
     pub fn poll_gtb(&mut self, now: Instant) {
         if !self.controller.is_module_enabled(GTB_FLAG) {
             self.gtb = None;
+            // `Clicker.cs:839`: switching the helper off clears the hint, so the frame cannot
+            // keep shipping the last round's answer.
+            self.controller.set_gtb_frame("", 0, "");
             return;
         }
 
@@ -145,6 +148,17 @@ impl Runtime {
         helper.mask = mask;
         helper.matches = matches;
         helper.solves += 1;
+
+        // `Clicker.UpdateGtbFromActionBar`'s tail (`Clicker.cs:2643-2655`): the preview is the
+        // joined matches, or `No matches` when the mask matched none, and an empty mask clears
+        // the three keys rather than answering with blank strings.
+        let preview = if helper.matches.is_empty() {
+            String::from("No matches")
+        } else {
+            helper.matches.join(", ")
+        };
+        let (hint, count) = (helper.mask.clone(), helper.matches.len());
+        self.controller.set_gtb_frame(&hint, count, &preview);
     }
 
     /// What the helper last answered, or `None` when there is nothing to show.
@@ -167,6 +181,17 @@ impl Runtime {
             matches: helper.matches.clone(),
             line: helper.last_line.clone(),
         })
+    }
+
+    /// The answer the frame carries, regardless of who asked.
+    ///
+    /// One source: [`AppController::set_gtb_frame`](crate::app::AppController::set_gtb_frame) is
+    /// what [`Self::poll_gtb`] writes and what the ingest thread reads for
+    /// `gtbHint`/`gtbCount`/`gtbPreview`. A view that wants the same text asks the controller,
+    /// not a second copy on the runtime.
+    #[must_use]
+    pub fn gtb_frame(&self) -> crate::app::GtbFrame {
+        self.controller.gtb_frame()
     }
 
     /// How many times the solver has run, `0` before the first line and while the module is

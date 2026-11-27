@@ -127,6 +127,45 @@ use crate::runtime::sense::ControllerSense;
         assert_eq!(sense.module_enabled("refill"), false);
     }
 
+    /// `auto_left_clicking` is the running stream, not the AutoClicker card (audit row 6).
+    ///
+    /// `Clicker.IsUsingLeftButton` is `Activity == Left` (`Clicker.cs:249`), and
+    /// `AimAssistLoop` acts on `leftHeld || autoLeftClicking` (`:2704-2709`). Reading the
+    /// module switch instead aimed while the clicker was armed and the mouse was idle, which is
+    /// a behaviour the managed host never had — so this pins the switch on, the stream off, and
+    /// then the stream running.
+    #[test]
+    fn auto_left_clicking_is_the_running_stream_not_the_auto_clicker_switch() {
+        let controller = Arc::new(AppController::default());
+        let stream = Arc::new(crate::clicker::ClickStream::new());
+        let sense = ControllerSense::new(Arc::clone(&controller), None)
+            .with_click_stream(Arc::clone(&stream));
+
+        controller.set_module_enabled(EnabledFlag::LeftClick, true);
+        assert!(
+            !sense.left_clicking(),
+            "an armed module with no button held runs no stream"
+        );
+        assert!(!sense
+            .loop_configs()
+            .expect("the controller holds a profile")
+            .aim
+            .auto_left_clicking);
+
+        assert!(stream.claim(true), "the press starts the left stream");
+        assert!(sense.left_clicking(), "the running stream is the fact");
+        assert!(
+            sense
+                .loop_configs()
+                .expect("the controller holds a profile")
+                .aim
+                .auto_left_clicking
+        );
+
+        stream.release(true);
+        assert!(!sense.left_clicking(), "the release ends it");
+    }
+
     /// The settings a body reads are the profile's, and they are re-read every tick.
     ///
     /// `Clicker`'s properties were read inside each managed `while`, so an edit reached the
@@ -149,8 +188,8 @@ use crate::runtime::sense::ControllerSense;
             "the profile default has the menu checks on"
         );
         assert!(
-            first.aim.auto_left_clicking,
-            "`IsUsingLeftButton` is the left engine's switch"
+            !first.aim.auto_left_clicking,
+            "no click stream is running, so `IsUsingLeftButton` is false however the card reads"
         );
 
         let changed = controller.update_profile(|profile| {
