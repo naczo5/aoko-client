@@ -158,16 +158,21 @@ impl LoopSense for StaticSense {
     fn framebuffer_size(&self) -> Option<(i32, i32)> {
         self.framebuffer
     }
-    fn module_enabled(&self, module: &str) -> Option<bool> {
+    /// The switches this fixture models: only the named modules are on. Built without
+    /// [`Self::with_switches`] it models every switch on, which is the "runs as its settings
+    /// say" case — said here because the trait no longer carries a default that means it.
+    fn module_enabled(&self, module: &str) -> bool {
         self.switches
             .as_ref()
-            .map(|switches| switches.contains(&module))
+            .is_none_or(|switches| switches.contains(&module))
     }
     fn loop_configs(&self) -> Option<super::ClickerLoopConfigs> {
         self.configs
     }
-    fn physical_mouse(&self) -> Option<MouseState> {
-        self.mouse.as_ref().map(|mouse| mouse.state())
+    fn physical_mouse(&self) -> MouseState {
+        self.mouse
+            .as_ref()
+            .map_or_else(MouseState::default, |mouse| mouse.state())
     }
 }
 
@@ -214,6 +219,17 @@ impl LoopSense for LiveSense {
     }
     fn framebuffer_size(&self) -> Option<(i32, i32)> {
         Some((1600, 900))
+    }
+    /// A live bridge with no switch table: every body this sense is handed runs as its
+    /// settings say, which is what these freshness tests are about.
+    fn module_enabled(&self, _module: &str) -> bool {
+        true
+    }
+    fn loop_configs(&self) -> Option<super::ClickerLoopConfigs> {
+        None
+    }
+    fn physical_mouse(&self) -> MouseState {
+        MouseState::default()
     }
 }
 
@@ -324,7 +340,10 @@ fn a_started_loop_reports_running_and_joins_on_stop() {
 fn the_click_loop_injects_exactly_until_it_is_cancelled() {
     let clock = Arc::new(VirtualClock::new());
     let input = Arc::new(FakeInput::new());
-    let sense = StaticSense::new(Some(clicking_state()));
+    // Held, because the hold gate is not optional: a fixture that models no button no
+    // longer clicks on its switch alone.
+    let sense = StaticSense::new(Some(clicking_state()))
+        .with_mouse(ScriptedMouse::always_held(true, false));
     let sink = Arc::new(CountingSink::default());
     let loop_runtime = runtime(&clock, clock.clone(), 3);
 
@@ -517,7 +536,8 @@ fn a_modelled_mouse_that_is_never_held_never_clicks_even_when_the_switch_flips_o
 fn the_right_click_engine_clicks_the_right_button() {
     let clock = Arc::new(VirtualClock::new());
     let input = Arc::new(FakeInput::new());
-    let sense = StaticSense::new(Some(clicking_state()));
+    let sense = StaticSense::new(Some(clicking_state()))
+        .with_mouse(ScriptedMouse::always_held(false, true));
     let sink = Arc::new(CountingSink::default());
     let loop_runtime = runtime(&clock, clock.clone(), 9);
     let token = loop_runtime.token().clone();
@@ -664,7 +684,8 @@ fn the_click_body_reads_its_settings_live() {
     let sense = StaticSense::new(Some(state))
         .with_cursor_visible()
         .with_switches(&["autoclicker"])
-        .with_configs(configs);
+        .with_configs(configs)
+        .with_mouse(ScriptedMouse::always_held(true, false));
     let input = FakeInput::new();
     let sink = CountingSink::default();
     let mut state_timing = timing();
@@ -737,7 +758,8 @@ fn the_hit_select_switch_reaches_the_click_guard() {
 
     let sense = StaticSense::new(Some(state))
         .with_switches(&["autoclicker", "hitselect"])
-        .with_configs(super::ClickerLoopConfigs::defaults());
+        .with_configs(super::ClickerLoopConfigs::defaults())
+        .with_mouse(ScriptedMouse::always_held(true, false));
     let input = FakeInput::new();
     let sink = CountingSink::default();
     let mut state_timing = timing();
@@ -763,7 +785,8 @@ fn cancelling_mid_sleep_does_not_inject_another_click() {
     let clock = Arc::new(VirtualClock::new());
     let gate = Arc::new(GateSleeper::new());
     let input = Arc::new(FakeInput::new());
-    let sense = StaticSense::new(Some(clicking_state()));
+    let sense = StaticSense::new(Some(clicking_state()))
+        .with_mouse(ScriptedMouse::always_held(true, false));
     let sink = Arc::new(CountingSink::default());
     let loop_runtime = runtime(&clock, gate.clone(), 5);
     let token = loop_runtime.token().clone();
@@ -805,7 +828,8 @@ fn stopping_a_blocked_loop_cancels_before_the_thread_joins() {
     let clock = Arc::new(VirtualClock::new());
     let gate = Arc::new(GateSleeper::new());
     let input = Arc::new(FakeInput::new());
-    let sense = StaticSense::new(Some(clicking_state()));
+    let sense = StaticSense::new(Some(clicking_state()))
+        .with_mouse(ScriptedMouse::always_held(true, false));
     let sink = Arc::new(CountingSink::default());
     let loop_runtime = runtime(&clock, gate.clone(), 13);
 
@@ -884,7 +908,8 @@ fn a_stopped_loop_never_touches_the_backend_again() {
     let clock = Arc::new(VirtualClock::new());
     let gate = Arc::new(GateSleeper::new());
     let input = Arc::new(FakeInput::new());
-    let sense = StaticSense::new(Some(clicking_state()));
+    let sense = StaticSense::new(Some(clicking_state()))
+        .with_mouse(ScriptedMouse::always_held(true, false));
     let sink = Arc::new(CountingSink::default());
     let loop_runtime = runtime(&clock, gate.clone(), 47);
 
@@ -927,7 +952,9 @@ fn the_click_loop_polls_at_one_hundred_milliseconds_while_not_connected() {
     let token = loop_runtime.token().clone();
     // Not connected *and* the OS cursor is visible: the only not-connected branch
     // that polls instead of clicking (`Clicker.cs:3175-3183`).
-    let sense = StaticSense::new(None).with_cursor_visible();
+    let sense = StaticSense::new(None)
+        .with_cursor_visible()
+        .with_mouse(ScriptedMouse::always_held(true, false));
     let input = FakeInput::new();
     let sink = CountingSink::default();
     let mut state = timing();
@@ -1365,7 +1392,7 @@ fn a_missing_snapshot_with_a_hidden_cursor_still_clicks() {
 
     // No snapshot at all, cursor hidden, window active: before the fix this parked
     // forever and standalone clicking was dead.
-    let sense = StaticSense::new(None);
+    let sense = StaticSense::new(None).with_mouse(ScriptedMouse::always_held(true, false));
     let input = FakeInput::new();
     let sink = CountingSink::default();
     let mut state = timing();

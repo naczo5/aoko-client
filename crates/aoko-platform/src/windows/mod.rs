@@ -8,6 +8,7 @@
 mod appdata;
 mod discord;
 mod handles;
+mod hooks;
 mod injector;
 mod input;
 mod open;
@@ -19,7 +20,8 @@ mod window;
 pub use appdata::app_data_directory;
 pub use discord::WindowsDiscordTransport;
 pub use injector::WindowsBridgeInjector;
-pub use input::{install_hooks, uninstall_hooks, HookGuard, WindowsInputBackend};
+pub use hooks::{install_hooks, uninstall_hooks};
+pub use input::{HookGuard, WindowsInputBackend};
 pub use open::{open_path, open_url, opener_available};
 pub use process::{read_command_line, WindowsProcessInspector};
 pub use window::{process_image_name, window_title, WindowsWindowInspector};

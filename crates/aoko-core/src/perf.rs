@@ -241,6 +241,22 @@ mod tests {
         fn framebuffer_size(&self) -> Option<(i32, i32)> {
             None
         }
+        /// The switch is what the body reads, and this fixture measures the tick cost of a body
+        /// that acts: it models every switch on.
+        fn module_enabled(&self, _module: &str) -> bool {
+            true
+        }
+        fn loop_configs(&self) -> Option<crate::loops::ClickerLoopConfigs> {
+            None
+        }
+        /// The left button is held: a click tick is only reached through the hold gate, and this
+        /// fixture exists to measure that tick.
+        fn physical_mouse(&self) -> aoko_platform::MouseState {
+            aoko_platform::MouseState {
+                left_down: true,
+                right_down: false,
+            }
+        }
     }
 
     /// An input backend that counts clicks and allocates nothing.

@@ -1769,4 +1769,24 @@ impl LoopSense for StoreSense {
     fn framebuffer_size(&self) -> Option<(i32, i32)> {
         *self.framebuffer.lock()
     }
+
+    /// This sense models no switch table: a body driven through it runs as its settings say,
+    /// which is the capture harness's contract. Said here rather than left to a trait default,
+    /// so the answer is this type's decision and not an absence.
+    fn module_enabled(&self, _module: &str) -> bool {
+        true
+    }
+
+    /// No profile behind a bare store, so the body keeps the settings it was started with.
+    fn loop_configs(&self) -> Option<crate::loops::ClickerLoopConfigs> {
+        None
+    }
+
+    /// A store sees no mouse. `MouseState::default()` — nothing held — keeps the click engines
+    /// parked: a harness that wants a held button runs over
+    /// [`ControllerSense`](crate::runtime::sense::ControllerSense), which owns an
+    /// [`InputBackend`](aoko_platform::InputBackend).
+    fn physical_mouse(&self) -> aoko_platform::MouseState {
+        aoko_platform::MouseState::default()
+    }
 }

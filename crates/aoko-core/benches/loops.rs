@@ -100,6 +100,15 @@ impl aoko_core::loops::LoopSense for Foreground {
     fn framebuffer_size(&self) -> Option<(i32, i32)> {
         None
     }
+    fn module_enabled(&self, _module: &str) -> bool {
+        true
+    }
+    fn loop_configs(&self) -> Option<aoko_core::loops::ClickerLoopConfigs> {
+        None
+    }
+    fn physical_mouse(&self) -> aoko_platform::MouseState {
+        aoko_platform::MouseState::default()
+    }
 }
 
 /// An input backend that injects clicks and cancels the loop after `stop_at` of

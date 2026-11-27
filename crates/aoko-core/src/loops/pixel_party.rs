@@ -190,7 +190,7 @@ pub fn run(
 
     while !runtime.is_cancelled() {
         // `PixelPartyAssistEnabled`, read fresh. See [`PixelPartyConfig`].
-        if sense.module_enabled(super::PIXEL_PARTY_MODULE) == Some(false) {
+        if !sense.module_enabled(super::PIXEL_PARTY_MODULE) {
             keys.release_all(input);
             memory.last_ms = 0;
             if !runtime.park(super::MODULE_OFF_POLL) {

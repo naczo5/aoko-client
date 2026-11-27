@@ -86,7 +86,7 @@ pub fn run(
     while !runtime.is_cancelled() {
         // `ChestStealerEnabled`, read fresh: the managed setter cancelled the controller
         // (`Clicker.cs:1076-1090`) instead of leaving it parked.
-        if sense.module_enabled(CHEST_STEALER_MODULE) == Some(false) {
+        if !sense.module_enabled(CHEST_STEALER_MODULE) {
             release_shift(input, &mut shift);
             tracker.reset(&mut blocked);
             if !runtime.park(MODULE_OFF_POLL) {

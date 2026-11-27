@@ -177,8 +177,7 @@ pub trait LoopSense: Send + Sync {
         None
     }
 
-    /// The switch behind one module, read fresh: `Some(on)` when this sense reads the same
-    /// switch set the UI writes, `None` when it models no switches at all.
+    /// The switch behind one module, read fresh: `true` when the body may act.
     ///
     /// The managed host never had to ask. A loop's existence *was* its switch: `Disarm`
     /// cancelled the click stream (`Clicker.cs:459`), `StartClicking` refused to start one
@@ -189,12 +188,13 @@ pub trait LoopSense: Send + Sync {
     /// when the bundle started is what let the left clicker keep clicking after its own module
     /// was switched off, and let aim assist start a click stream while the clicker was never on.
     ///
-    /// `None` is "this sense models no switches" — a test fixture or a capture harness — and
-    /// the body then runs as its settings say. It must not mean "off": that would make every
-    /// body dead on a sense that never had switches, which is the worse failure.
-    fn module_enabled(&self, _module: &str) -> Option<bool> {
-        None
-    }
+    /// **There is no third answer.** This used to return `Option<bool>`, whose `None` meant
+    /// "this sense models no switches" and let the body run as its settings said — so a sense
+    /// that forgot to answer skipped the switch guard entirely, and a test could not tell a
+    /// working guard from a missing one. A sense with no switch table of its own now says what
+    /// it models: [`ControllerSense`](crate::runtime::sense::ControllerSense) answers from the
+    /// live switch set, and a fixture answers what it was built with.
+    fn module_enabled(&self, module: &str) -> bool;
 
     /// The clicker settings, read fresh on every tick.
     ///
@@ -204,10 +204,11 @@ pub trait LoopSense: Send + Sync {
     /// a snapshot: every clicker setting a user changed in the GUI was ignored by the engine
     /// until the whole bundle restarted.
     ///
-    /// `None` keeps the settings the body was started with (tests, captures).
-    fn loop_configs(&self) -> Option<ClickerLoopConfigs> {
-        None
-    }
+    /// `None` keeps the settings the body was started with, which is the one honest answer for a
+    /// capture harness that has no profile behind it. It is **required** so that answer is a
+    /// decision: the default this used to carry meant a new sense silently lost the live
+    /// settings, and no body could tell.
+    fn loop_configs(&self) -> Option<ClickerLoopConfigs>;
 
     /// Which physical mouse buttons are down, sampled: `InputHooks.IsPhysicalLeftButtonDown`
     /// and its right-button twin (`Aoko/Core/InputHooks.cs:239`, `:541-542`).
@@ -219,14 +220,11 @@ pub trait LoopSense: Send + Sync {
     /// A body that clicks on its own switch alone clicks with nobody touching the mouse, which
     /// is the defect this method exists to close.
     ///
-    /// `None` means this sense does not model physical input at all (test fixtures, the capture
-    /// harness), and the bodies then keep the switch-only behaviour they had. It is not
-    /// "nothing is held": a real sense always answers, and answers `MouseState::default()` when
-    /// it cannot see the mouse — fail-closed, because a clicker without a hold signal is a
-    /// clicker that fires while the user is typing.
-    fn physical_mouse(&self) -> Option<aoko_platform::MouseState> {
-        None
-    }
+    /// A sense that cannot see the mouse answers [`MouseState::default`] — nothing held — and
+    /// the streams stay parked. The `Option` this used to return let such a sense say `None`
+    /// instead, and the click bodies read that as "keep switch-only clicking", which is the one
+    /// behaviour the hold gate exists to prevent.
+    fn physical_mouse(&self) -> aoko_platform::MouseState;
 
     /// Age of the current snapshot at `now`.
     fn state_age_ms(&self, now: Instant) -> Option<u64> {

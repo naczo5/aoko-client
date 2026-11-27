@@ -273,7 +273,7 @@ pub fn run_with_stream(
         // this gate the body kept clicking for as long as *any* loop-driving module held
         // the bundle up, so switching the AutoClicker off did nothing while aim assist was
         // on, and switching aim assist on started a click stream nobody asked for.
-        if sense.module_enabled(module) == Some(false) {
+        if !sense.module_enabled(module) {
             // Drop the phase. A managed restart began from `nextClickDeadline = 0`
             // (`:3119`), so re-arming must not resume a deadline from before the pause.
             next_deadline = None;
@@ -295,46 +295,45 @@ pub fn run_with_stream(
 
         // The hold gate: `StartClicking` on the press, `StopClicking` on the release. A button
         // that is not held does not click, however the module switch reads.
-        if let Some(mouse) = sense.physical_mouse() {
-            let down = if left {
-                mouse.left_down
-            } else {
-                mouse.right_down
-            };
-            if !down {
-                if owns {
-                    if let Some(stream) = stream {
-                        stream.release(left);
-                    }
-                    owns = stream.is_none();
-                }
-                pressed = false;
-                // The release cancels the stream; the next press starts a new one from a fresh
-                // deadline, which is what `StopClicking` + `StartClicking` did to
-                // `nextClickDeadline` (`:3119`, `:488-509`).
-                next_deadline = None;
-                if !runtime.park(HOLD_POLL) {
-                    break;
-                }
-                continue;
-            }
-
-            if !pressed {
-                pressed = true;
-                // `if (Activity != ClickerActivity.None) return;` (`:470`): the second button's
-                // press is refused while the first stream runs, and it stays refused until that
-                // stream stops, because no new press edge arrives while it is still held.
+        let mouse = sense.physical_mouse();
+        let down = if left {
+            mouse.left_down
+        } else {
+            mouse.right_down
+        };
+        if !down {
+            if owns {
                 if let Some(stream) = stream {
-                    owns = stream.claim(left);
+                    stream.release(left);
                 }
+                owns = stream.is_none();
             }
+            pressed = false;
+            // The release cancels the stream; the next press starts a new one from a fresh
+            // deadline, which is what `StopClicking` + `StartClicking` did to
+            // `nextClickDeadline` (`:3119`, `:488-509`).
+            next_deadline = None;
+            if !runtime.park(HOLD_POLL) {
+                break;
+            }
+            continue;
+        }
 
-            if !owns {
-                if !runtime.park(HOLD_POLL) {
-                    break;
-                }
-                continue;
+        if !pressed {
+            pressed = true;
+            // `if (Activity != ClickerActivity.None) return;` (`:470`): the second button's
+            // press is refused while the first stream runs, and it stays refused until that
+            // stream stops, because no new press edge arrives while it is still held.
+            if let Some(stream) = stream {
+                owns = stream.claim(left);
             }
+        }
+
+        if !owns {
+            if !runtime.park(HOLD_POLL) {
+                break;
+            }
+            continue;
         }
 
         // The managed loop read `Clicker`'s properties inside its `while`, so a CPS or guard
@@ -361,10 +360,8 @@ pub fn run_with_stream(
         // between a save and the next load (`config_map::SWITCH_PROFILE_KEYS`): the Hit Select
         // card's switch writes `EnabledFlag::HitSelect` and never the profile field this config
         // was built from. Read it live, the way the managed loop read the property inside its
-        // `while`; `None` keeps the started value, for a sense that models no switches.
-        if let Some(on) = sense.module_enabled(super::HIT_SELECT_MODULE) {
-            guards.hit_select_enabled = on;
-        }
+        // `while`.
+        guards.hit_select_enabled = sense.module_enabled(super::HIT_SELECT_MODULE);
         let context = TickContext {
             minecraft_active: sense.minecraft_active(),
             cursor_visible: sense.cursor_visible(),
@@ -446,15 +443,14 @@ fn wait_for_next_click(
             return ClickWait::Due;
         }
 
-        if let Some(mouse) = sense.physical_mouse() {
-            let down = if left {
-                mouse.left_down
-            } else {
-                mouse.right_down
-            };
-            if !down {
-                return ClickWait::Released;
-            }
+        let mouse = sense.physical_mouse();
+        let down = if left {
+            mouse.left_down
+        } else {
+            mouse.right_down
+        };
+        if !down {
+            return ClickWait::Released;
         }
 
         if !runtime.park(remaining.min(HOLD_POLL)) {

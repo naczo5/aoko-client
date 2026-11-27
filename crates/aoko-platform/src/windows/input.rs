@@ -47,6 +47,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::error::PlatformError;
 use crate::input::{InputBackend, InputEvent, Key, MouseButton, MouseState};
 
+use super::hooks::hooks_installed;
+
 /// Queue depth. A burst larger than this means the consumer stopped draining, and
 /// dropping the overflow is better than growing without bound.
 const EVENT_CAPACITY: usize = 4096;
@@ -63,7 +65,6 @@ const LLMHF_INJECTED: u32 = 0x0000_0001;
 const LLKHF_INJECTED: u32 = 0x0000_0010;
 
 static EVENTS: Mutex<Vec<InputEvent>> = Mutex::new(Vec::new());
-static HOOKS: Mutex<Option<HookGuard>> = Mutex::new(None);
 
 /// Whether a *physical* left button is down, as last reported by [`mouse_proc`].
 ///
@@ -168,52 +169,6 @@ impl Drop for HookGuard {
     }
 }
 
-/// Installs both low-level hooks into a process-global owner that keeps them for
-/// the life of the process.
-///
-/// Idempotent: the second call sees the existing guard and does nothing, and
-/// concurrent callers serialise on the mutex instead of both passing the empty
-/// check and leaking the handle that loses the race.
-pub fn install_hooks() -> Result<(), PlatformError> {
-    // A poisoned lock still owns the guard, so recover rather than refuse to install for the
-    // rest of the process - the same recovery `uninstall_hooks` and `hooks_installed` make.
-    let mut installed = match HOOKS.lock() {
-        Ok(slot) => slot,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    if installed.is_some() {
-        return Ok(());
-    }
-    let guard = HookGuard::install()?;
-    // A fresh observation window: nothing has been seen pressed through this hook yet. A flag
-    // left over from an earlier install would report a button the user is not holding, which is
-    // the direction that silently disables the clicker.
-    LEFT_DOWN.store(false, Ordering::Release);
-    RIGHT_DOWN.store(false, Ordering::Release);
-    *installed = Some(guard);
-    Ok(())
-}
-
-/// Removes both hooks. Safe to call when nothing is installed.
-pub fn uninstall_hooks() {
-    // A poisoned lock still holds the guard, so recover rather than leaking it.
-    let taken = match HOOKS.lock() {
-        Ok(mut slot) => slot.take(),
-        Err(poisoned) => poisoned.into_inner().take(),
-    };
-    drop(taken);
-}
-
-/// Whether the process-wide hook pair is installed, and so whether the observed button flags
-/// are being maintained.
-fn hooks_installed() -> bool {
-    match HOOKS.lock() {
-        Ok(slot) => slot.is_some(),
-        // A poisoned lock still owns the guard, so the hooks are still delivering.
-        Err(poisoned) => poisoned.into_inner().is_some(),
-    }
-}
-
 /// Queues one event, losing the thing the consumer can most afford to lose.
 ///
 /// Pointer motion is a *sample*, not a record: a newer position supersedes an older one and
@@ -293,6 +248,16 @@ fn note_button(message: u32) {
 
 /// The [`MouseButton`] one `WM_XBUTTONDOWN`/`WM_XBUTTONUP` names.
 ///
+/// Starts a fresh observation window for a newly installed hook pair.
+///
+/// Called by [`super::hooks::install_hooks`] once both hooks are live: nothing has been seen
+/// pressed through this hook yet, and a flag left over from an earlier install would report a
+/// button the user is not holding — the direction that silently disables the clicker.
+pub(super) fn reset_observation_window() {
+    LEFT_DOWN.store(false, Ordering::Release);
+    RIGHT_DOWN.store(false, Ordering::Release);
+}
+
 /// The high word of `MSLLHOOKSTRUCT.mouseData` is the `XBUTTON` identifier, which is the only
 /// thing that distinguishes the two side buttons: unlike the others they share a flag pair.
 fn xbutton(mouse_data: u32) -> Option<MouseButton> {
@@ -1001,19 +966,6 @@ mod tests {
         assert!(!RIGHT_DOWN.load(Ordering::Acquire));
     }
 
-    /// Serialises the tests that share the process-global hook slot, so they do not
-    /// observe each other's installs.
-    static HOOK_TEST_LOCK: Mutex<()> = Mutex::new(());
-
-    #[test]
-    fn uninstalling_twice_is_idempotent_and_never_underflows() {
-        let _serialised = HOOK_TEST_LOCK.lock().ok();
-        uninstall_hooks();
-        uninstall_hooks();
-        let slot = HOOKS.lock().map(|slot| slot.is_none());
-        assert!(slot.is_ok_and(|empty| empty));
-    }
-
     #[test]
     fn a_guard_without_handles_unhooks_nothing() {
         // A zero handle is what `install` leaves behind when the second hook fails,
@@ -1050,41 +1002,6 @@ mod tests {
             vec![0x11isize, 0x22],
             "a second pass must unhook nothing"
         );
-    }
-
-    #[test]
-    fn concurrent_installs_never_leave_more_than_one_pair() {
-        let _serialised = HOOK_TEST_LOCK.lock().ok();
-        let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
-        let workers: Vec<_> = (0..4)
-            .map(|_| {
-                let barrier = std::sync::Arc::clone(&barrier);
-                std::thread::spawn(move || {
-                    barrier.wait();
-                    install_hooks().is_ok()
-                })
-            })
-            .collect();
-
-        let installed: Vec<bool> = workers
-            .into_iter()
-            .map(|worker| worker.join().unwrap_or(false))
-            .collect();
-
-        // The guard is a single slot, so at most one pair can be owned however many
-        // callers raced; the losers either saw it filled or failed outright.
-        let count = match HOOKS.lock() {
-            Ok(slot) => usize::from(slot.is_some()),
-            Err(poisoned) => usize::from(poisoned.into_inner().is_some()),
-        };
-        assert!(count <= 1, "{count} hook pairs owned");
-        if installed.iter().all(|ok| *ok) {
-            assert_eq!(count, 1, "a successful install must be owned");
-        }
-
-        uninstall_hooks();
-        let slot = HOOKS.lock().map(|slot| slot.is_none());
-        assert!(slot.is_ok_and(|empty| empty));
     }
 
     #[test]

@@ -78,7 +78,7 @@ pub fn run(
     while !runtime.is_cancelled() {
         // `RefillEnabled`, read fresh: the managed setter cancelled the controller
         // (`Clicker.cs:1174-1188`) instead of leaving it parked.
-        if sense.module_enabled(REFILL_MODULE) == Some(false) {
+        if !sense.module_enabled(REFILL_MODULE) {
             release_shift(input, &mut shift);
             window.reset(&mut blocked);
             if !runtime.park(MODULE_OFF_POLL) {

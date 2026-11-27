@@ -209,7 +209,7 @@ pub fn run(
 
     while !runtime.is_cancelled() {
         // `TriggerbotEnabled`, read fresh. See [`TriggerbotConfig`].
-        if sense.module_enabled(super::TRIGGERBOT_MODULE) == Some(false) {
+        if !sense.module_enabled(super::TRIGGERBOT_MODULE) {
             timing.had_target = false;
             if !runtime.park(super::MODULE_OFF_POLL) {
                 break;

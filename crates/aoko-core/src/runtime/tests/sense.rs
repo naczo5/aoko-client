@@ -95,36 +95,36 @@ use crate::runtime::sense::ControllerSense;
 
         assert_eq!(
             sense.module_enabled("autoclicker"),
-            Some(false),
+            false,
             "off by default"
         );
 
         controller.set_module_enabled(EnabledFlag::LeftClick, true);
         assert_eq!(
             sense.module_enabled("autoclicker"),
-            Some(true),
+            true,
             "the same call each body makes, on the same tick"
         );
 
         controller.set_module_enabled(EnabledFlag::LeftClick, false);
-        assert_eq!(sense.module_enabled("autoclicker"), Some(false));
+        assert_eq!(sense.module_enabled("autoclicker"), false);
 
         assert_eq!(
             sense.module_enabled("nonsense"),
-            Some(false),
+            false,
             "an id the catalog does not carry is off, not ungoverned"
         );
         assert_eq!(
             sense.module_enabled("panic"),
-            Some(false),
+            false,
             "panic has no stored boolean, so it can gate nothing on"
         );
 
         // The two container modules the bundle used to have no arms for.
-        assert_eq!(sense.module_enabled("cheststealer"), Some(false));
+        assert_eq!(sense.module_enabled("cheststealer"), false);
         controller.set_module_enabled(EnabledFlag::ChestStealer, true);
-        assert_eq!(sense.module_enabled("cheststealer"), Some(true));
-        assert_eq!(sense.module_enabled("refill"), Some(false));
+        assert_eq!(sense.module_enabled("cheststealer"), true);
+        assert_eq!(sense.module_enabled("refill"), false);
     }
 
     /// The settings a body reads are the profile's, and they are re-read every tick.

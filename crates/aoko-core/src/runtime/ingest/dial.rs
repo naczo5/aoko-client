@@ -9,7 +9,6 @@ use std::net::TcpStream;
 use std::thread;
 use std::time::Duration;
 use std::time::Instant;
-use aoko_platform::BRIDGE_ADDRESS;
 use aoko_platform::TcpBridgeTransport;
 use aoko_protocol::codec::Decoder;
 use aoko_protocol::codec::TransportClient;
@@ -91,7 +90,7 @@ impl LinkGuard {
 /// runs on `READ_TICK` and not on the transport's default.
 /// The dial, at an explicit endpoint.
 ///
-/// The shipped path passes [`BRIDGE_ADDRESS`]; `crates/aoko-core/tests/runtime_e2e.rs` binds a
+/// The shipped path passes [`aoko_platform::BRIDGE_ADDRESS`]; `crates/aoko-core/tests/runtime_e2e.rs` binds a
 /// listener on an ephemeral port and points the reader at it, which is the only way to exercise
 /// the socket path without claiming the one port a developer's own game may hold.
 pub(super) fn dial_at(

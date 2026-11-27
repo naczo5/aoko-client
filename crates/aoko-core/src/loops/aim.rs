@@ -64,7 +64,7 @@ pub fn run(
     while !runtime.is_cancelled() {
         // `AimAssistEnabled`, read fresh. See [`AimLoopConfig`]: the managed switch owned this
         // loop's lifetime, so the ported body is the one that has to notice it went off.
-        if sense.module_enabled(super::AIM_ASSIST_MODULE) == Some(false) {
+        if !sense.module_enabled(super::AIM_ASSIST_MODULE) {
             controller.reset();
             if !runtime.park(super::MODULE_OFF_POLL) {
                 break;

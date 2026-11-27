@@ -156,10 +156,16 @@ impl LoopSense for ControllerSense {
     /// A backend that cannot answer is treated as "nothing held". That is fail-closed on
     /// purpose: the managed client had no way to click without its hook, and a clicker that
     /// cannot see the mouse must not spray clicks into whatever window has focus.
-    fn physical_mouse(&self) -> Option<MouseState> {
-        let input = self.input.as_deref()?;
+    ///
+    /// No session and no backend is the same answer, for the same reason: the previous
+    /// `Option` returned `None` here, which the click engines read as "no hold model" and
+    /// clicked anyway — the one shape of this method that could not be tested for.
+    fn physical_mouse(&self) -> MouseState {
+        let Some(input) = self.input.as_deref() else {
+            return MouseState::default();
+        };
         match input.probe_mouse_state() {
-            Some(state) => Some(state),
+            Some(state) => state,
             None => {
                 static WARNED: std::sync::Once = std::sync::Once::new();
                 WARNED.call_once(|| {
@@ -168,7 +174,7 @@ impl LoopSense for ControllerSense {
                          click until it can, because a click stream needs a held button"
                     );
                 });
-                Some(MouseState::default())
+                MouseState::default()
             }
         }
     }
@@ -235,13 +241,11 @@ impl LoopSense for ControllerSense {
     /// The catalog switch behind one loop-driving module, read live.
     ///
     /// This is the gate each body checks every tick. An id the catalog does not carry, or one
-    /// with no boolean behind it, answers `Some(false)` — off — rather than `None`, because
-    /// `None` means "this sense models no switches" and would let the body run ungoverned.
-    fn module_enabled(&self, module: &str) -> Option<bool> {
-        Some(
-            module_catalog::flag_for_id(module)
-                .is_some_and(|flag| self.controller.is_module_enabled(flag)),
-        )
+    /// with no boolean behind it, answers `false` — off — because a body this sense cannot
+    /// govern must not run ungoverned.
+    fn module_enabled(&self, module: &str) -> bool {
+        module_catalog::flag_for_id(module)
+            .is_some_and(|flag| self.controller.is_module_enabled(flag))
     }
 
     /// `Clicker`'s clicker settings, mapped from the controller's live profile on every read.
