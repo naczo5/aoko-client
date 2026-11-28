@@ -24,6 +24,22 @@ import { TargetPickerModal } from './views/Targets';
 
 const MODULE_TABS: readonly TabId[] = ['combat', 'render', 'utility', 'risky', 'beta'];
 
+/** The bar's reading order, which is the order a tab change moves in. */
+const TAB_ORDER: readonly TabId[] = [
+  'combat',
+  'render',
+  'utility',
+  'risky',
+  'beta',
+  'accounts',
+  'servers',
+  'stats',
+  'settings',
+];
+
+/** Which way the content of a tab should move in, from where the tab sits in the bar. */
+type Direction = 'forward' | 'back';
+
 export function App() {
   return (
     <HostProvider>
@@ -37,6 +53,7 @@ export function App() {
 function Shell() {
   const host = useHost();
   const [tab, setTab] = useState<TabId>('combat');
+  const [direction, setDirection] = useState<Direction>('forward');
   const [searching, setSearching] = useState(false);
   const [picking, setPicking] = useState(false);
   /** The first character type-to-search opened with, seeded into the search query. */
@@ -50,6 +67,21 @@ function Shell() {
     setSeed(seededWith);
     setSearching(true);
   }, []);
+
+  /**
+   * Every tab change goes through here, because the stage needs to know which side the new tab
+   * came from before it renders it. Pressing the tab that is already open is not a change: it
+   * must not replay the entrance.
+   */
+  const go = (next: TabId): void => {
+    if (next === tab) {
+      return;
+    }
+    setDirection(TAB_ORDER.indexOf(next) >= TAB_ORDER.indexOf(tab) ? 'forward' : 'back');
+    setTab(next);
+  };
+
+  const isPage = tab === 'servers' || tab === 'stats' || tab === 'settings';
 
   const palette = useMemo(() => {
     const name = host.bootstrap?.currentPalette ?? '';
@@ -126,19 +158,23 @@ function Shell() {
     <div className="app">
       <TitleBar
         tab={tab}
-        onTab={setTab}
+        onTab={go}
         onSearch={() => openSearch()}
         onTargets={() => setPicking(true)}
       />
       <Banner />
 
-      <main className="stage">
+      <main className="stage" data-dir={direction}>
         {MODULE_TABS.includes(tab) ? <ModuleTab key={tab} spec={tabSpec(tab)} /> : null}
-        {tab === 'servers' || tab === 'stats' || tab === 'settings' ? (
+        {isPage ? (
           <div className="page">
-            {tab === 'servers' ? <ServersTab /> : null}
-            {tab === 'stats' ? <StatsTab /> : null}
-            {tab === 'settings' ? <SettingsTab /> : null}
+            {/* Keyed by tab: the entrance is the mount, and the page's own scroll container
+                above it is left alone, so a tab's scroll position survives a re-render. */}
+            <div className="page__view" key={tab}>
+              {tab === 'servers' ? <ServersTab /> : null}
+              {tab === 'stats' ? <StatsTab /> : null}
+              {tab === 'settings' ? <SettingsTab /> : null}
+            </div>
           </div>
         ) : null}
       </main>
@@ -151,7 +187,7 @@ function Shell() {
             setSeed('');
           }}
           onJump={(next) => {
-            setTab(next);
+            go(next);
             setSearching(false);
             setSeed('');
           }}

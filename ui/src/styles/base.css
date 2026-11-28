@@ -34,8 +34,18 @@
 
   --radius: 8px;
   --radius-lg: 14px;
+
+  /* Motion. Three lengths, three curves, and nothing else: a control that answers a press uses
+   * `--fast`, something that moves across the window uses `--base`, a whole view arriving uses
+   * `--slow`. All of them are short enough that a click still feels answered instantly, and the
+   * only thing whose size is ever animated is the tab highlight, which floats over the bar and
+   * so re-flows nothing else. */
   --fast: 120ms;
+  --base: 170ms;
+  --slow: 220ms;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
 
   font-family: var(--font-sans);
   font-size: 14px;
@@ -118,9 +128,18 @@ code,
   background: var(--slider-bg);
 }
 
+/* One switch for the whole window. Everything below is decoration: the row that enters, the pill
+ * that slides, the thumb that travels. A reader who asked for less motion gets the resting state
+ * of each of them, never a slower version of the same movement.
+ *
+ * The pseudo-elements are named as well, because the module list paints its selection marker
+ * there and a rule that only matched the elements would leave that one still easing. */
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
     transition: none !important;
     animation: none !important;
+    scroll-behavior: auto !important;
   }
 }

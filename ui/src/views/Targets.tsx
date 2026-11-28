@@ -9,7 +9,7 @@
 // `api` and `run` — identities that never change — and not on `host`, which is replaced on every
 // 50 ms state tick.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 
 import { EmptyState } from '../components/Card';
 import { Button } from '../components/controls';
@@ -58,8 +58,13 @@ function TargetRows({ targets, onInjected }: { targets: Target[]; onInjected: ()
 
   return (
     <ul className="targets">
-      {targets.map((target) => (
-        <li key={target.pid} className="target" data-likely={target.likely}>
+      {targets.map((target, index) => (
+        <li
+          key={target.pid}
+          className="target"
+          data-likely={target.likely}
+          style={{ '--stagger': index } as CSSProperties}
+        >
           <span className="target__name">{target.label}</span>
           {target.version === null ? null : <span className="target__version">{target.version}</span>}
           <span className="target__confidence">{confidencePercent(target.confidence)}% match</span>

@@ -4,7 +4,7 @@
 // panel updates without asking. `stats_reset` is the only mutation, and it returns the zeroed
 // counter rather than making this tab guess what "reset" looks like.
 
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 
 import { Card, EmptyState } from '../components/Card';
 import { Button } from '../components/controls';
@@ -58,8 +58,12 @@ export function StatsTab() {
           <EmptyState title="No clicks recorded yet." />
         ) : (
           <div className="chart" role="img" aria-label={`CPS distribution across ${stats.buckets.length} buckets`}>
-            {stats.buckets.map((bucket) => (
-              <div key={bucket.label} className="chart__col">
+            {stats.buckets.map((bucket, index) => (
+              <div
+                key={bucket.label}
+                className="chart__col"
+                style={{ '--stagger': index } as CSSProperties}
+              >
                 <div
                   className="chart__bar"
                   style={{ height: `${Math.round((bucket.count / peak) * 100)}%` }}

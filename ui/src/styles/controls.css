@@ -10,7 +10,13 @@
   flex: none;
   border-radius: 999px;
   background: var(--slider-bg);
-  transition: background var(--fast);
+  transition: background var(--base) var(--ease), transform var(--fast) var(--ease);
+}
+
+/* The whole track gives way under the press, then settles: the one bit of feedback a switch can
+ * give before the host answers. */
+.switch:active:not(:disabled) {
+  transform: scale(0.94);
 }
 
 .switch[data-size='sm'] {
@@ -32,7 +38,10 @@
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 2px rgba(10, 30, 90, 0.35);
-  transition: transform var(--fast) var(--ease);
+  transform: translate3d(var(--thumb-x, 0), 0, 0);
+  transition:
+    transform var(--base) var(--ease),
+    box-shadow var(--base) var(--ease);
 }
 
 .switch[data-size='lg'] .switch__thumb {
@@ -45,11 +54,11 @@
 }
 
 .switch[data-size='sm'][data-on='true'] .switch__thumb {
-  transform: translateX(12px);
+  --thumb-x: 12px;
 }
 
 .switch[data-size='lg'][data-on='true'] .switch__thumb {
-  transform: translateX(20px);
+  --thumb-x: 20px;
 }
 
 .switch:disabled {
@@ -85,7 +94,14 @@
   height: 18px;
   border: 1.5px solid var(--dim-text);
   border-radius: 5px;
-  transition: background var(--fast), border-color var(--fast);
+  transition:
+    background var(--fast) var(--ease),
+    border-color var(--fast) var(--ease),
+    transform var(--fast) var(--ease);
+}
+
+.check:active .check__box {
+  transform: scale(0.9);
 }
 
 .check__tick {
@@ -97,6 +113,8 @@
   stroke-linecap: round;
   stroke-linejoin: round;
   opacity: 0;
+  transform: scale(0.4);
+  transition: opacity var(--fast) var(--ease), transform var(--fast) var(--ease);
 }
 
 .check input:checked + .check__box {
@@ -106,6 +124,7 @@
 
 .check input:checked + .check__box .check__tick {
   opacity: 1;
+  transform: scale(1);
 }
 
 .check input:focus-visible + .check__box {
@@ -175,11 +194,18 @@
   border-radius: 7px;
   color: var(--dim-text);
   font-weight: 500;
-  transition: background var(--fast), color var(--fast);
+  transition:
+    background var(--base) var(--ease),
+    color var(--base) var(--ease),
+    transform var(--fast) var(--ease);
 }
 
 .segmented button:hover:not(:disabled) {
   color: var(--text);
+}
+
+.segmented button:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .segmented button[aria-checked='true'] {
@@ -250,6 +276,19 @@
   box-shadow: 0 1px 4px rgba(20, 50, 140, 0.35);
   appearance: none;
   -webkit-appearance: none;
+  transition: transform var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
+}
+
+/* The thumb grows as the pointer nears the track and swells while it is held, the managed
+ * `DarkSlider`'s 1.4× grab at a web-sized scale. Scaling about the centre keeps the value under
+ * the pointer honest. */
+.slider input[type='range']:hover::-webkit-slider-thumb {
+  transform: scale(1.06);
+}
+
+.slider input[type='range']:active::-webkit-slider-thumb {
+  transform: scale(1.16);
+  box-shadow: 0 1px 4px rgba(20, 50, 140, 0.35), 0 0 0 6px var(--accent-soft);
 }
 
 .slider input[type='range']:disabled {
@@ -265,6 +304,7 @@
   border-radius: var(--radius);
   background: var(--inset);
   outline: none;
+  transition: border-color var(--base) var(--ease), box-shadow var(--base) var(--ease);
 }
 
 .field::placeholder {
@@ -273,6 +313,7 @@
 
 .field:focus {
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .field[data-mono='true'] {
@@ -294,6 +335,10 @@
   border-radius: var(--radius);
   color: var(--dim-text);
   font-weight: 500;
+  transition:
+    border-color var(--base) var(--ease),
+    color var(--base) var(--ease),
+    transform var(--fast) var(--ease);
 }
 
 .keybind[data-bound='true'] {
@@ -304,9 +349,26 @@
   border-color: var(--dim-text);
 }
 
+.keybind:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+/* Armed means the next key press is captured, so the button breathes while it waits. It is the
+ * only looping animation in the window and it stops the moment the capture ends. */
 .keybind[data-armed='true'] {
   border-color: var(--accent);
   color: var(--accent);
+  animation: keybind-armed 1.6s var(--ease-in-out) infinite;
+}
+
+@keyframes keybind-armed {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--accent-soft);
+  }
+  50% {
+    box-shadow: 0 0 0 4px var(--accent-soft);
+  }
 }
 
 /* ---------------------------------------------------------------- button */
@@ -317,15 +379,20 @@
   background: var(--inset);
   font-weight: 500;
   white-space: nowrap;
-  transition: filter var(--fast);
+  transition:
+    filter var(--fast) var(--ease),
+    transform var(--fast) var(--ease),
+    background var(--base) var(--ease);
 }
 
 .button:hover:not(:disabled) {
   filter: brightness(1.08);
+  transform: translateY(-1px);
 }
 
 .button:active:not(:disabled) {
   filter: brightness(0.95);
+  transform: translateY(0) scale(0.98);
 }
 
 .button[data-variant='primary'] {

@@ -103,6 +103,22 @@
   min-height: 2px;
   border-radius: 4px 4px 0 0;
   background: var(--accent);
+  transform-origin: bottom center;
+  /* The columns grow out of the baseline one after the other, which is what makes a histogram
+   * read as measured rather than as a printed picture. `--stagger` comes from the column. */
+  animation: bar-grow var(--slow) var(--ease) both;
+  animation-delay: min(calc(var(--stagger, 0) * 12ms), 140ms);
+}
+
+@keyframes bar-grow {
+  from {
+    opacity: 0;
+    transform: scaleY(0.2);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .chart__tick {
@@ -128,10 +144,19 @@
   border: 2px solid transparent;
   border-radius: 12px;
   text-align: left;
+  transition:
+    background var(--base) var(--ease),
+    border-color var(--base) var(--ease),
+    transform var(--fast) var(--ease);
 }
 
 .palette:hover {
   background: var(--wash);
+  transform: translateY(-1px);
+}
+
+.palette:active {
+  transform: translateY(0) scale(0.99);
 }
 
 .palette[aria-pressed='true'] {
@@ -180,6 +205,13 @@
   gap: 12px;
   min-height: 48px;
   padding: 6px 4px;
+  transition: background var(--base) var(--ease);
+  animation: row-in var(--base) var(--ease) both;
+  animation-delay: min(calc(var(--stagger, 0) * 18ms), 160ms);
+}
+
+.target:hover {
+  background: var(--wash);
 }
 
 .target + .target {
@@ -260,6 +292,16 @@
   height: 18px;
   border: 1px solid var(--border);
   border-radius: 5px;
+  transition: transform var(--fast) var(--ease), border-color var(--base) var(--ease);
+}
+
+.blocks__swatch:hover {
+  border-color: var(--accent);
+  transform: scale(1.06);
+}
+
+.blocks__swatch:active {
+  transform: scale(0.97);
 }
 
 .blocks__add {

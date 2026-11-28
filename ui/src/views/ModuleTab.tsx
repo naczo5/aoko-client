@@ -7,7 +7,7 @@
 // Discord Rich Presence is the one row that is not a catalog module: the managed tree also treated
 // it as a setting on the Utility tab rather than a module.
 
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 
 import { Switch } from '../components/controls';
 import { TABS, type CardSpec, type TabSpec } from '../data/tabs';
@@ -80,15 +80,17 @@ export function ModuleTab({ spec }: { spec: TabSpec }) {
       : (host.bootstrap?.catalog.entries.find((row) => row.id === card.id)?.displayName ?? card.id);
 
   let lastGroup: string | undefined;
-  const rows = cards.map((card) => {
+  const rows = cards.map((card, index) => {
     const heading = card.group !== undefined && card.group !== lastGroup ? card.group : null;
     lastGroup = card.group;
     const supported =
       card.id === 'discord' ||
       (host.bootstrap?.modules.find((row) => row.id === card.id)?.supported ?? true);
     const on = enabledOf(card);
+    // `--stagger` is the row's place in the list: the stylesheet turns it into the few
+    // milliseconds that make the list arrive as a stack.
     return (
-      <div key={card.id} className="list__entry">
+      <div key={card.id} className="list__entry" style={{ '--stagger': index } as CSSProperties}>
         {heading === null ? null : <div className="list__group">{heading}</div>}
         <div
           className="list__row"

@@ -5,7 +5,7 @@
 // pick a game window. There is no footer and no per-tab header: a tab's name is already highlighted
 // in the bar above it.
 
-import { useState, type MouseEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 
 import { useHost } from '../host/HostProvider';
 import type { WindowAction } from '../ipc/commands';
@@ -35,6 +35,76 @@ function statusLabel(connected: boolean, version: string | null, connecting: boo
     return 'Connect';
   }
   return version === null ? 'Connected' : `Minecraft ${version}`;
+}
+
+/** The box of the selected tab, in the bar's own coordinates. */
+interface Pill {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * The active tab's highlight, measured from the button that is actually selected.
+ *
+ * A bar the browser has not laid out yet has nothing to measure, which is why the pill starts
+ * transparent and is only shown once a box exists; the first measurement happens in a layout
+ * effect, so no frame is ever painted with the pill in the wrong place. A resize, a font swap and
+ * a palette change all re-measure. Nothing here assumes where the two tab groups sit, so the one
+ * that is pushed right by `margin-left: auto` needs no special case.
+ */
+function useActivePill(active: TabId) {
+  const bar = useRef<HTMLElement>(null);
+  const [pill, setPill] = useState<Pill | null>(null);
+
+  useLayoutEffect(() => {
+    const header = bar.current;
+    if (header === null) {
+      return;
+    }
+    let live = true;
+    const measure = (): void => {
+      const tab = header.querySelector<HTMLElement>('.tab[aria-selected="true"]');
+      if (tab === null) {
+        return;
+      }
+      const outer = header.getBoundingClientRect();
+      const inner = tab.getBoundingClientRect();
+      const next: Pill = {
+        x: inner.left - outer.left,
+        y: inner.top - outer.top,
+        width: inner.width,
+        height: inner.height,
+      };
+      // Same box, same object: `getBoundingClientRect` returns whole pixels, so an unchanged tab
+      // must not cost a render.
+      setPill((current) =>
+        current !== null &&
+        current.x === next.x &&
+        current.y === next.y &&
+        current.width === next.width &&
+        current.height === next.height
+          ? current
+          : next,
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    // The bundled sans is swapped in after the first paint; tab widths change with it.
+    void document.fonts.ready.then(() => {
+      if (live) {
+        measure();
+      }
+    });
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
+  }, [active]);
+
+  return { bar, pill };
 }
 
 /** Window controls, wired to `window_control`. */
@@ -79,6 +149,7 @@ export function TitleBar({
   const connected = host.state?.connected === true;
   const version = host.state?.version ?? null;
   const failure = host.state?.linkFailure?.message ?? null;
+
   const [connecting, setConnecting] = useState(false);
 
   /**
@@ -106,6 +177,7 @@ export function TitleBar({
       setConnecting(false);
     }
   };
+  const { bar, pill } = useActivePill(tab);
 
   /** Dragging the empty part of the bar moves the window; a double click maximises it. */
   const drag = (event: MouseEvent<HTMLElement>): void => {
@@ -116,7 +188,9 @@ export function TitleBar({
 
   return (
     <header
+      ref={bar}
       className="titlebar"
+      data-pill={pill !== null}
       onMouseDown={drag}
       onDoubleClick={(event) => {
         if (!onButton(event)) {
@@ -124,6 +198,20 @@ export function TitleBar({
         }
       }}
     >
+      <span
+        className="tabpill"
+        aria-hidden="true"
+        data-ready={pill !== null}
+        style={
+          pill === null
+            ? undefined
+            : {
+                transform: `translate3d(${pill.x}px, ${pill.y}px, 0)`,
+                width: `${pill.width}px`,
+                height: `${pill.height}px`,
+              }
+        }
+      />
       <div className="brand">
         <img className="brand__mark" src="/aoko-logo.svg" alt="" width={22} height={22} />
         aoko

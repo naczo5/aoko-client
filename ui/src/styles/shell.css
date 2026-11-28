@@ -14,6 +14,7 @@
 /* ---------------------------------------------------------------- top bar */
 
 .titlebar {
+  position: relative;
   display: flex;
   flex: none;
   align-items: center;
@@ -47,12 +48,43 @@
   gap: 2px;
 }
 
+/* The highlight is one element for the whole bar, not a background per tab: it is positioned over
+ * the selected button and travels to the next one, so the bar reads as a single control whose
+ * mark moves rather than nine buttons that each blink on. Its box is measured in `Chrome.tsx`
+ * and written as a transform, so a move repaints nothing but the pill itself. */
+.tabpill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: var(--radius);
+  background: var(--tab-selected);
+  box-shadow: var(--shadow-panel);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform;
+  transition:
+    transform var(--slow) var(--ease),
+    width var(--base) var(--ease),
+    height var(--base) var(--ease),
+    opacity var(--fast) linear;
+}
+
+.tabpill[data-ready='true'] {
+  opacity: 1;
+}
+
 .tab {
+  position: relative;
+  z-index: 1;
   padding: 7px 12px;
   border-radius: var(--radius);
   color: var(--dim-text);
   font-weight: 500;
-  transition: background var(--fast), color var(--fast);
+  transition:
+    background var(--base) var(--ease),
+    color var(--base) var(--ease),
+    transform var(--fast) var(--ease);
 }
 
 .tab:hover {
@@ -60,9 +92,18 @@
   color: var(--text);
 }
 
+.tab:active {
+  transform: scale(0.97);
+}
+
 .tab[aria-selected='true'] {
-  background: var(--tab-selected);
   color: var(--text);
+}
+
+/* Before the pill has been measured, and only then, the selected tab paints its own highlight:
+ * the bar is never a frame without an active tab, even if measurement never runs. */
+.titlebar[data-pill='false'] .tab[aria-selected='true'] {
+  background: var(--tab-selected);
   box-shadow: var(--shadow-panel);
 }
 
@@ -74,11 +115,19 @@
   margin-left: 8px;
   border-radius: var(--radius);
   color: var(--dim-text);
+  transition:
+    background var(--base) var(--ease),
+    color var(--base) var(--ease),
+    transform var(--fast) var(--ease);
 }
 
 .iconbtn:hover {
   background: var(--tab-hover);
   color: var(--text);
+}
+
+.iconbtn:active {
+  transform: scale(0.92);
 }
 
 .iconbtn svg {
@@ -99,11 +148,19 @@
   color: var(--dim-text);
   font-size: 13px;
   white-space: nowrap;
+  transition:
+    background var(--base) var(--ease),
+    color var(--base) var(--ease),
+    transform var(--fast) var(--ease);
 }
 
 .status:hover:not(:disabled) {
   background: var(--tab-hover);
   color: var(--text);
+}
+
+.status:active {
+  transform: scale(0.97);
 }
 
 .status__dot {
@@ -112,15 +169,22 @@
   border-radius: 50%;
   background: var(--dim-text);
   opacity: 0.6;
+  transition:
+    background var(--base) var(--ease),
+    opacity var(--base) var(--ease),
+    box-shadow var(--base) var(--ease);
 }
 
 .status[data-connected='true'] {
   color: var(--text);
 }
 
+/* The link coming up is one dot changing colour and picking up a halo, which is the smallest
+ * thing on the bar that can say it. */
 .status[data-connected='true'] .status__dot {
   background: var(--accent);
   opacity: 1;
+  box-shadow: 0 0 0 4px var(--accent-soft);
 }
 
 /* The link is down: the dot says so before the banner under the bar is read. */
@@ -151,6 +215,7 @@
   width: 44px;
   height: 52px;
   color: var(--dim-text);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
 }
 
 .winbtns button:hover {
@@ -182,6 +247,20 @@
   padding: 9px 14px;
   border-radius: var(--radius);
   background: color-mix(in srgb, var(--danger) 14%, var(--panel));
+  animation: banner-in var(--base) var(--ease) both;
+}
+
+/* A message drops the few pixels between the bar and the stage instead of pushing the content
+ * down in one frame: the strip mounts, so the motion is the mount. */
+@keyframes banner-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .banner[data-kind='link'] {
@@ -212,6 +291,45 @@
   flex: 1;
   min-height: 0;
   padding: 0 10px 10px;
+
+  /* How far a view travels on its way in. The top bar reads left to right, so a step to the right
+   * of the current tab comes in from the right and a step back comes in from the left. */
+  --nav-x: 10px;
+}
+
+.stage[data-dir='back'] {
+  --nav-x: -10px;
+}
+
+/* The view of a tab is a fresh element every time the tab changes, so the entrance is simply its
+ * animation. Two properties, both composited, and no layout work at any point of it. */
+.stage > .split,
+.page__view {
+  animation: view-in var(--slow) var(--ease) both;
+}
+
+@keyframes view-in {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--nav-x), 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* One row of a list arriving. Shared by the module list, the game window list and the search
+ * results, which is why it lives here next to `.list`. */
+@keyframes row-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .split {
@@ -246,7 +364,15 @@
   font-size: 13px;
 }
 
+.list__entry {
+  animation: row-in var(--base) var(--ease) both;
+  /* The list arrives as a stack rather than as one block: `--stagger` is the row's index, set
+   * where the row is rendered, and the cap keeps the last row of a long tab from waiting. */
+  animation-delay: min(calc(var(--stagger, 0) * 12ms), 140ms);
+}
+
 .list__row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -256,10 +382,36 @@
   color: var(--dim-text);
   font-weight: 500;
   cursor: pointer;
+  transition:
+    background var(--base) var(--ease),
+    color var(--base) var(--ease),
+    transform var(--fast) var(--ease);
+}
+
+/* Which module the pane on the right is showing, marked at the leading edge. The marker grows
+ * out of the centre, so the row reads as picked the moment it is clicked. */
+.list__row::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: 2px;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: 1px;
+  background: var(--accent);
+  opacity: 0;
+  transform: scaleY(0.2);
+  transition: opacity var(--base) var(--ease), transform var(--base) var(--ease);
 }
 
 .list__row:hover {
+  background: var(--wash);
   color: var(--text);
+}
+
+.list__row:active {
+  transform: scale(0.996);
 }
 
 .list__row[data-on='true'] {
@@ -271,6 +423,11 @@
   background: var(--panel);
   color: var(--text);
   box-shadow: var(--shadow-panel);
+}
+
+.list__row[aria-pressed='true']::before {
+  opacity: 1;
+  transform: scaleY(1);
 }
 
 .list__row[data-supported='false'] {
@@ -298,6 +455,42 @@
 }
 
 /* ---------------------------------------------------------------- module detail */
+
+/* Choosing a module replaces the pane's contents, so the pane enters again: the name and its
+ * switch first, then the groups under it a few milliseconds apart. Every delay is short enough
+ * that the whole pane has landed before a second click is likely. */
+.detail__head,
+.detail__note,
+.detail__body > * {
+  animation: detail-in var(--base) var(--ease) both;
+}
+
+.detail__body > *:nth-child(1) {
+  animation-delay: 20ms;
+}
+
+.detail__body > *:nth-child(2) {
+  animation-delay: 40ms;
+}
+
+.detail__body > *:nth-child(3) {
+  animation-delay: 60ms;
+}
+
+.detail__body > *:nth-child(n + 4) {
+  animation-delay: 80ms;
+}
+
+@keyframes detail-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
 
 .detail__head {
   display: flex;

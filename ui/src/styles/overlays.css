@@ -9,6 +9,16 @@
   justify-content: center;
   padding-top: 12vh;
   background: rgba(6, 12, 28, 0.5);
+  animation: scrim-in var(--base) var(--ease) both;
+}
+
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .sheet {
@@ -20,6 +30,20 @@
   border-radius: var(--radius-lg);
   background: var(--panel);
   box-shadow: var(--shadow-float);
+  animation: sheet-in var(--slow) var(--ease) both;
+}
+
+/* A sheet is lowered into place rather than popped: it starts a hair small and a few pixels high,
+ * which reads as coming from the bar it was opened from. The picker is the same sheet shape. */
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .sheet__head {
@@ -64,6 +88,14 @@
   padding: 0 10px;
   border-radius: var(--radius);
   cursor: pointer;
+  transition: background var(--fast) var(--ease);
+  /* Rows that a keystroke adds fade in where they land; rows that survive the keystroke keep
+   * their node, so typing does not make the whole list flicker. */
+  animation: row-in var(--fast) var(--ease) both;
+}
+
+.hit:hover {
+  background: var(--wash);
 }
 
 .hit[data-active='true'] {
@@ -113,6 +145,7 @@
   border-radius: var(--radius-lg);
   background: var(--panel);
   box-shadow: var(--shadow-float);
+  animation: sheet-in var(--slow) var(--ease) both;
 }
 
 .picker__head {
