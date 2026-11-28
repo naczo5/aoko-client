@@ -36,7 +36,7 @@ jobs:
           # never falls back to the cached release list.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          # The Astro project (with the landing page in src/landing.html) lives in website/.
+          # The Astro project (landing page in src/pages/index.astro) lives in website/.
           path: website
           node-version: 22
 

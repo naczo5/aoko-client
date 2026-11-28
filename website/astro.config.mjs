@@ -3,8 +3,7 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
 // The site is published to GitHub Pages at https://naczo5.github.io/aoko-client/
-// The hand-rolled landing page lives in `src/landing.html` and is served at the site
-// root ("/aoko-client/") by `src/pages/index.astro`.
+// The landing page is `src/pages/index.astro`, served at the site root ("/aoko-client/").
 // Starlight owns the documentation routes underneath it (e.g. /getting-started/, /modules/...).
 export default defineConfig({
   site: 'https://naczo5.github.io',
@@ -26,6 +25,7 @@ export default defineConfig({
       ],
       // A small link back to the marketing landing page served at the site root.
       components: {},
+      customCss: ['./src/styles/docs.css'],
       sidebar: [
         {
           label: 'Basics',

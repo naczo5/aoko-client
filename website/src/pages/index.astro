@@ -1,18 +1,185 @@
 ---
-import fs from 'node:fs';
-import path from 'node:path';
+import '../styles/landing.css';
 import { getReleases, latestVersionLabel } from '../lib/releases';
 
-const file = path.resolve('./src/landing.html');
-let html = fs.readFileSync(file, 'utf-8');
-
+// Astro's base ("/aoko-client") without the trailing slash, so links read `${base}/path/`.
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const version = latestVersionLabel(await getReleases());
-const versionPattern = /(<span>version<\/span><span class="v" id="release-version">)[^<]*(<\/span>)/;
-if (!versionPattern.test(html)) {
-	console.warn('[index] Could not find the release version placeholder in src/landing.html.');
-} else {
-	html = html.replace(versionPattern, `$1${version}$2`);
-}
+const released = /^v\d/.test(version);
+const repo = 'https://github.com/naczo5/aoko-client';
+
+const modules = [
+  {
+    name: 'Combat',
+    items: ['AutoClicker', 'Right Click', 'Aim Assist', 'Triggerbot', 'Auto Rod', 'Throwpot', 'AutoHeal', 'Hit Delay Fix'],
+  },
+  {
+    name: 'Render',
+    items: ['Nametags', 'Nick Hider', 'Fight Status', 'Chest ESP', 'Block ESP', 'BedPlates', 'Fireball Warning', 'Closest Player', 'HUD Editor', 'AntiDebuff'],
+  },
+  {
+    name: 'Utility',
+    items: ['SpeedBridge', 'GTB Helper', 'Pixel Party Assist', 'Chest Stealer', 'Refill', 'AutoTool', 'Panic'],
+  },
+  { name: 'Risky', items: ['Reach', 'Velocity', 'AutoTotem'] },
+  {
+    name: 'Beta',
+    items: ['Kill Aura', 'Jump Reset', 'Hit Select', 'WTap', 'Trajectories', 'Murder Mystery', 'Break Progress', 'No Hurt Cam', 'TNT Timer', 'Fast Place', 'Sprint'],
+  },
+];
+
+const versions = [
+  ['1.8.9', 'Forge or OptiFine'],
+  ['1.21.x', 'Fabric'],
+  ['26.1 to 26.3', 'Fabric, OpenGL or Vulkan'],
+];
+
+const steps = [
+  'Start Lunar Client or Minecraft and join a world.',
+  'Run Aoko.exe.',
+  'Pick your game window from the status at the top right.',
+  'Switch modules on and bind keys to them.',
+];
 ---
 
-<Fragment set:html={html} />
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#e6edf9" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0a0f1b" media="(prefers-color-scheme: dark)" />
+    <title>aoko, a free Minecraft utility client for Lunar and standalone</title>
+    <meta
+      name="description"
+      content="aoko is an open-source utility client for Lunar Client and standalone Minecraft: 1.8.9 Forge, 1.21.x, and 26.1 to 26.3 Fabric."
+    />
+    <link rel="canonical" href="https://naczo5.github.io/aoko-client/" />
+    <link rel="icon" type="image/x-icon" href={`${base}/favicon.ico`} />
+    <link rel="icon" type="image/png" sizes="32x32" href={`${base}/favicon-32x32.png`} />
+    <link rel="icon" type="image/png" sizes="16x16" href={`${base}/favicon-16x16.png`} />
+    <link rel="apple-touch-icon" sizes="180x180" href={`${base}/apple-touch-icon.png`} />
+    <link rel="manifest" href={`${base}/site.webmanifest`} />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="aoko client" />
+    <meta property="og:title" content="aoko, a free Minecraft utility client" />
+    <meta
+      property="og:description"
+      content="Works with Lunar Client and standalone Minecraft: 1.8.9 Forge, 1.21.x, and 26.1 to 26.3 Fabric."
+    />
+    <meta property="og:url" content="https://naczo5.github.io/aoko-client/" />
+    <meta property="og:image" content="https://naczo5.github.io/aoko-client/screenshots/gameplay.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="google-site-verification" content="ZZdr1FGTu6RYIZhQh-97Liqhwfw265ZZbpxIA8KkSCk" />
+  </head>
+  <body>
+    <header class="nav">
+      <a class="brand" href={`${base}/`}><span class="brand-moon" aria-hidden="true"></span>aoko</a>
+      <nav aria-label="Site">
+        <a href="#modules">Modules</a>
+        <a href={`${base}/getting-started/`}>Docs</a>
+        <a href={`${base}/changelog/`}>Changelog</a>
+        <a href={repo}>GitHub</a>
+        <a class="button button-dark" href={`${repo}/releases/latest`}>Download</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="hero-copy">
+          <h1>A free Minecraft utility client.</h1>
+          <p class="lede">
+            Open source. Works with Lunar Client and standalone Minecraft on 1.8.9 Forge, 1.21.x, and
+            26.1 to 26.3 Fabric.
+          </p>
+          <div class="actions">
+            <a class="button button-primary" href={`${repo}/releases/latest`}>Download for Windows</a>
+            <a class="button" href={`${base}/getting-started/`}>Docs</a>
+          </div>
+          <p class="meta">
+            {released ? <><span id="release-version">{version}</span>. </> : null}Windows x64. GPL-3.0.
+          </p>
+
+          <div class="code" id="scoop">
+            <pre id="scoop-text"><code>scoop bucket add aoko {repo}
+scoop install aoko</code></pre>
+            <button type="button" class="copy" id="scoop-copy">Copy</button>
+          </div>
+        </div>
+
+        <picture class="shot">
+          <source srcset={`${base}/screenshots/client-dark.webp`} media="(prefers-color-scheme: dark)" />
+          <img
+            src={`${base}/screenshots/client-light.webp`}
+            width="1020"
+            height="590"
+            alt="The aoko window on the Combat tab, with AutoClicker selected and its CPS sliders open."
+          />
+        </picture>
+      </section>
+
+      <section class="block" id="modules">
+        <h2>Modules</h2>
+        <div class="modules">
+          {
+            modules.map((group) => (
+              <div>
+                <h3>{group.name}</h3>
+                <ul>
+                  {group.items.map((item) => (
+                    <li>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            ))
+          }
+        </div>
+      </section>
+
+      <section class="block two">
+        <div>
+          <h2>Supported versions</h2>
+          <table>
+            <tbody>
+              {
+                versions.map(([name, loader]) => (
+                  <tr>
+                    <th scope="row">{name}</th>
+                    <td>{loader}</td>
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+        </div>
+        <div>
+          <h2>Get started</h2>
+          <ol class="steps">
+            {steps.map((step) => <li>{step}</li>)}
+          </ol>
+          <p class="more"><a href={`${base}/getting-started/`}>Full guide</a></p>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>Use at your own risk. Not affiliated with Mojang, Microsoft, or Lunar Client.</span>
+      <a href={repo}>Source on GitHub</a>
+    </footer>
+
+    <script is:inline>
+      const copy = document.getElementById('scoop-copy');
+      copy?.addEventListener('click', async () => {
+        const text = document.getElementById('scoop-text')?.textContent ?? '';
+        try {
+          await navigator.clipboard.writeText(text);
+          copy.textContent = 'Copied';
+        } catch {
+          copy.textContent = 'Press Ctrl+C';
+        }
+        setTimeout(() => (copy.textContent = 'Copy'), 1600);
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,52 @@
+/* The documentation theme: Starlight's variables set to the client's Frost palettes.
+ *
+ * Starlight switches `data-theme` between light and dark and starts from the system setting, so
+ * this follows the visitor's preference the same way the landing page does. */
+
+@import '@fontsource/instrument-sans/400.css';
+@import '@fontsource/instrument-sans/500.css';
+@import '@fontsource/instrument-sans/600.css';
+@import '@fontsource/instrument-sans/700.css';
+
+:root {
+  --sl-font: 'Instrument Sans', 'Segoe UI', system-ui, sans-serif;
+  --sl-text-body: 1rem;
+}
+
+/* Frost Night */
+:root,
+:root[data-theme='dark'] {
+  --sl-color-white: #e4ecfa;
+  --sl-color-gray-1: #cbd6ec;
+  --sl-color-gray-2: #a9b8d3;
+  --sl-color-gray-3: #8d9dbb;
+  --sl-color-gray-4: #5c6b88;
+  --sl-color-gray-5: #2b3855;
+  --sl-color-gray-6: #121a2b;
+  --sl-color-gray-7: #0e1523;
+  --sl-color-black: #0a0f1b;
+  --sl-color-accent-low: #1b2a55;
+  --sl-color-accent: #5b82f0;
+  --sl-color-accent-high: #a9c0ff;
+}
+
+/* Frost */
+:root[data-theme='light'] {
+  --sl-color-white: #0d1a35;
+  --sl-color-gray-1: #1e2e52;
+  --sl-color-gray-2: #3a4b6e;
+  --sl-color-gray-3: #5a6b88;
+  --sl-color-gray-4: #8493ae;
+  --sl-color-gray-5: #c5d1e6;
+  --sl-color-gray-6: #ffffff;
+  --sl-color-gray-7: #f1f5fc;
+  --sl-color-black: #e6edf9;
+  --sl-color-accent-low: #d5e0ff;
+  --sl-color-accent: #2c5bff;
+  --sl-color-accent-high: #1a3fbf;
+}
+
+.site-title {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
