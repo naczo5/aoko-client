@@ -1500,38 +1500,6 @@ static bool IsLikelyFontBinary(const std::string& path) {
     return false;
 }
 
-static void LoadMinecraftiaPrivateFont() {
-    if (g_privateMinecraftiaLoaded) return;
-
-    std::string bridgeDir = GetBridgeDir();
-    std::vector<std::string> candidates = {
-        bridgeDir + "\\minecraftia.ttf",
-        bridgeDir + "\\Minecraftia.ttf",
-        bridgeDir + "\\Data\\minecraftia.ttf",
-        bridgeDir + "\\Data\\Minecraftia.ttf",
-        "C:\\Windows\\Fonts\\minecraftia.ttf",
-        "C:\\Windows\\Fonts\\Minecraftia.ttf"
-    };
-
-    for (const std::string& path : candidates) {
-        if (!FileExistsLocal(path)) continue;
-        if (!IsLikelyFontBinary(path)) {
-            Log("Skipping invalid Minecraftia font candidate: " + path);
-            continue;
-        }
-
-        int loadedCount = AddFontResourceExA(path.c_str(), FR_PRIVATE, nullptr);
-        if (loadedCount > 0) {
-            g_privateMinecraftiaLoaded = true;
-            g_privateMinecraftiaPath = path;
-            Log("Loaded private Minecraftia font: " + path);
-            return;
-        }
-    }
-
-    Log("Minecraftia font file not found or failed to register privately; using system fallback.");
-}
-
 static void UnloadMinecraftiaPrivateFont() {
     if (!g_privateMinecraftiaLoaded || g_privateMinecraftiaPath.empty()) return;
     if (RemoveFontResourceExA(g_privateMinecraftiaPath.c_str(), FR_PRIVATE, nullptr)) {
@@ -5220,15 +5188,6 @@ static int KillAuraFindSlotLegacy(JNIEnv* env, jobject player, int current, bool
     }
     env->DeleteLocalRef(inv);
     return swordOnly ? -1 : (fallback >= 0 ? fallback : ((current + 8) % 9));
-}
-
-static void KillAuraSendClickLegacy() {
-    INPUT in[2] = {};
-    in[0].type = INPUT_MOUSE;
-    in[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-    in[1].type = INPUT_MOUSE;
-    in[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-    SendInput(2, in, sizeof(INPUT));
 }
 
 // OpenMyau performAttack packet order: C0A → sync → C02 → local hit (no attackEntity).
@@ -11698,11 +11657,6 @@ static float LegacyTextScale(float scale) {
     return LegacyTextPixelSize(scale) / fontSize;
 }
 
-void InitFont() {
-    // Font atlas creation is now owned by ImGui's OpenGL backend.
-    g_glInitialized = g_imguiInitialized;
-}
-
 void DrawRect(float x, float y, float w, float h, float r, float g, float b, float a) {
     if (!ImGui::GetCurrentContext() || w <= 0.0f || h <= 0.0f || a <= 0.0f) return;
     ImGui::GetForegroundDrawList()->AddRectFilled(
@@ -11725,12 +11679,6 @@ float TextWidth(const char* text, float scale = 1.0f) {
     if (!text || !*text) return 0.0f;
     if (!ImGui::GetCurrentContext()) return (float)strlen(text) * (float)CHAR_W * scale * 0.5f;
     return ImGui::CalcTextSize(text).x * LegacyTextScale(scale);
-}
-
-// Text with shadow for readability.
-void DrawTextShadow(float x, float y, const char* text, float r, float g, float b, float a, float scale = 1.0f) {
-    DrawText2D(x + 1, y + 1, text, 0, 0, 0, a * 0.65f, scale);
-    DrawText2D(x, y, text, r, g, b, a, scale);
 }
 
 struct Color3 {
@@ -11770,13 +11718,6 @@ Color3 HsvToRgb(float h, float s, float v) {
 
 Color3 AccentColor(float offset = 0.0f) {
     return HsvToRgb(g_uiState.accentHue + offset, g_uiState.accentSat, g_uiState.accentVal);
-}
-
-Color3 ChromaTextColor(float offset = 0.0f) {
-    if (!g_uiState.chromaText) return AccentColor(0.0f);
-    double t = (double)GetTickCount64() / 1000.0;
-    float hue = g_uiState.accentHue + (float)(t * g_uiState.chromaSpeed) + offset;
-    return HsvToRgb(hue, 0.70f, 0.95f);
 }
 
 std::string StripMinecraftFormatting(const std::string& in) {
@@ -12530,15 +12471,6 @@ static Color4 LerpColor4(const Color4& a, const Color4& b, float t) {
     return c;
 }
 
-static Color4 LerpColor4Tri(const Color4& a, const Color4& b, const Color4& c, float t) {
-    t = (std::max)(0.0f, (std::min)(1.0f, t));
-    if (t <= 0.5f) {
-        return LerpColor4(a, b, t * 2.0f);
-    } else {
-        return LerpColor4(b, c, (t - 0.5f) * 2.0f);
-    }
-}
-
 static OverlayTheme ResolveOverlayTheme(const std::string& guiTheme) {
     std::string key = ToLowerAscii(guiTheme);
 
@@ -12918,45 +12850,6 @@ std::string BuildCappedHeldText(const std::string& rawName, float swordDmg) {
     }
 
     return base + suffix;
-}
-
-void DrawHeldItemIcon(float x, float y, float size, const std::string& iconCode, float alpha) {
-    DrawRect(x - 0.8f, y - 0.8f, size + 1.6f, size + 1.6f, 0.0f, 0.0f, 0.0f, 0.55f * alpha);
-    DrawRect(x, y, size, size, 0.14f, 0.14f, 0.16f, 0.95f * alpha);
-    DrawRect(x, y, size, 1.0f, 0.72f, 0.90f, 1.0f, 0.90f * alpha);
-
-    if (iconCode == "SW") {
-        DrawRect(x + size * 0.58f, y + size * 0.12f, size * 0.10f, size * 0.58f, 0.85f, 0.87f, 0.91f, alpha);
-        DrawRect(x + size * 0.47f, y + size * 0.56f, size * 0.32f, size * 0.10f, 0.72f, 0.56f, 0.35f, alpha);
-        DrawRect(x + size * 0.59f, y + size * 0.67f, size * 0.08f, size * 0.20f, 0.62f, 0.44f, 0.26f, alpha);
-    }
-    else if (iconCode == "PK") {
-        DrawRect(x + size * 0.18f, y + size * 0.23f, size * 0.64f, size * 0.10f, 0.80f, 0.83f, 0.88f, alpha);
-        DrawRect(x + size * 0.46f, y + size * 0.30f, size * 0.10f, size * 0.48f, 0.68f, 0.50f, 0.31f, alpha);
-    }
-    else if (iconCode == "AX") {
-        DrawRect(x + size * 0.48f, y + size * 0.20f, size * 0.10f, size * 0.58f, 0.66f, 0.48f, 0.29f, alpha);
-        DrawRect(x + size * 0.30f, y + size * 0.22f, size * 0.26f, size * 0.20f, 0.80f, 0.84f, 0.89f, alpha);
-    }
-    else if (iconCode == "BW") {
-        DrawRect(x + size * 0.26f, y + size * 0.14f, size * 0.08f, size * 0.72f, 0.67f, 0.50f, 0.30f, alpha);
-        DrawRect(x + size * 0.62f, y + size * 0.18f, size * 0.04f, size * 0.64f, 0.84f, 0.86f, 0.90f, alpha);
-    }
-    else if (iconCode == "BL") {
-        DrawRect(x + size * 0.26f, y + size * 0.26f, size * 0.48f, size * 0.48f, 0.46f, 0.70f, 0.45f, alpha);
-        DrawRect(x + size * 0.30f, y + size * 0.30f, size * 0.40f, size * 0.40f, 0.34f, 0.56f, 0.34f, alpha);
-    }
-    else {
-        DrawRect(x + size * 0.33f, y + size * 0.33f, size * 0.34f, size * 0.34f, 0.78f, 0.80f, 0.86f, alpha);
-    }
-}
-
-bool DrawMinecraftHeldItemIcon(JNIEnv* env, jobject heldStack, float x, float y, float size, float alpha) {
-    // DISABLED: Calling Minecraft's renderItemAndEffectIntoGUI from SwapBuffers hook causes
-    // state corruption and crashes. Minecraft's item renderer expects to be called from
-    // within the normal render pipeline, not from an external overlay context.
-    // The GL state (framebuffers, textures, matrices) cannot be safely isolated.
-    return false;
 }
 
 std::string DetermineHeldIconCode(const std::string& lowerText, bool isBlock) {

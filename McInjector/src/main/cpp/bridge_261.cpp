@@ -64,7 +64,6 @@
 #include "mapping_probe_gate.h"
 #include "jni_core/scoped_env.h"
 #include "jni_core/local_frame.h"
-#include "jni_core/resolver.h"
 #include "jni_core/helper_bridge.h"
 #include "jni_core/account_command_router.h"
 #include "jni_core/class_hints.h"
@@ -880,15 +879,6 @@ static ImU32 LerpImU32(ImU32 c1, ImU32 c2, float t) {
     int a = (int)(a1 + (a2 - a1) * t);
 
     return IM_COL32(r, g, b, a);
-}
-
-static ImU32 LerpImU32Tri(ImU32 c1, ImU32 c2, ImU32 c3, float t) {
-    t = (std::max)(0.0f, (std::min)(1.0f, t));
-    if (t <= 0.5f) {
-        return LerpImU32(c1, c2, t * 2.0f);
-    } else {
-        return LerpImU32(c2, c3, (t - 0.5f) * 2.0f);
-    }
 }
 
 static inline ImU32 WithAlpha(ImU32 col, int a) {
@@ -3490,98 +3480,6 @@ static void UpdateHitDelayFix121(JNIEnv* env, bool enabled, bool guiOpen, bool i
     }
 }
 
-
-static bool IsJavaList(JNIEnv* env, jobject obj) {
-    if (!obj) return false;
-    jclass cList = env->FindClass("java/util/List");
-    if (!cList || env->ExceptionCheck()) { env->ExceptionClear(); return false; }
-    bool ok = env->IsInstanceOf(obj, cList) == JNI_TRUE;
-    env->DeleteLocalRef(cList);
-    return ok;
-}
-
-static jmethodID FindZeroArgMethodReturning(JNIEnv* env, jclass owner, const std::string& returnTypeName, const char* preferredName1, const char* preferredName2, const char* sig) {
-    if (!owner) return nullptr;
-
-    if (preferredName1) {
-        jmethodID mid = env->GetMethodID(owner, preferredName1, sig);
-        if (!env->ExceptionCheck() && mid) return mid;
-        env->ExceptionClear();
-    }
-    if (preferredName2) {
-        jmethodID mid = env->GetMethodID(owner, preferredName2, sig);
-        if (!env->ExceptionCheck() && mid) return mid;
-        env->ExceptionClear();
-    }
-
-    // Reflection scan fallback: find a 0-arg method with the expected return type.
-    jclass cClass = env->FindClass("java/lang/Class");
-    jmethodID mGetMethods = cClass ? env->GetMethodID(cClass, "getDeclaredMethods", "()[Ljava/lang/reflect/Method;") : nullptr;
-    if (env->ExceptionCheck()) { env->ExceptionClear(); mGetMethods = nullptr; }
-
-    jclass cMethod = env->FindClass("java/lang/reflect/Method");
-    jmethodID mParams = cMethod ? env->GetMethodID(cMethod, "getParameterTypes", "()[Ljava/lang/Class;") : nullptr;
-    jmethodID mRet    = cMethod ? env->GetMethodID(cMethod, "getReturnType", "()Ljava/lang/Class;") : nullptr;
-    jmethodID mName   = cMethod ? env->GetMethodID(cMethod, "getName", "()Ljava/lang/String;") : nullptr;
-    if (env->ExceptionCheck()) { env->ExceptionClear(); mParams = nullptr; mRet = nullptr; mName = nullptr; }
-
-    if (!cClass || !cMethod || !mGetMethods || !mParams || !mRet || !mName) {
-        env->ExceptionClear();
-        if (cClass) env->DeleteLocalRef(cClass);
-        if (cMethod) env->DeleteLocalRef(cMethod);
-        return nullptr;
-    }
-
-    jobjectArray methods = (jobjectArray)env->CallObjectMethod(owner, mGetMethods);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); methods = nullptr; }
-    if (!methods) {
-        env->DeleteLocalRef(cClass);
-        env->DeleteLocalRef(cMethod);
-        return nullptr;
-    }
-
-    jsize mc = env->GetArrayLength(methods);
-    for (int i = 0; i < mc; i++) {
-        jobject m = env->GetObjectArrayElement(methods, i);
-        if (!m) continue;
-        jobjectArray params = (jobjectArray)env->CallObjectMethod(m, mParams);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); params = nullptr; }
-        if (!params) { env->DeleteLocalRef(m); continue; }
-        if (env->GetArrayLength(params) != 0) { env->DeleteLocalRef(params); env->DeleteLocalRef(m); continue; }
-        env->DeleteLocalRef(params);
-
-        jclass rt = (jclass)env->CallObjectMethod(m, mRet);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); rt = nullptr; }
-        if (!rt) { env->DeleteLocalRef(m); continue; }
-        std::string rtn = GetClassNameFromClass(env, rt);
-        env->DeleteLocalRef(rt);
-        if (rtn != returnTypeName) { env->DeleteLocalRef(m); continue; }
-
-        jstring jmn = (jstring)env->CallObjectMethod(m, mName);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); jmn = nullptr; }
-        if (!jmn) { env->DeleteLocalRef(m); continue; }
-        const char* cmn = env->GetStringUTFChars(jmn, nullptr);
-        std::string name = cmn ? cmn : "";
-        if (cmn) env->ReleaseStringUTFChars(jmn, cmn);
-        env->DeleteLocalRef(jmn);
-
-        jmethodID mid = env->GetMethodID(owner, name.c_str(), sig);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); mid = nullptr; }
-        env->DeleteLocalRef(m);
-        if (mid) {
-            env->DeleteLocalRef(methods);
-            env->DeleteLocalRef(cClass);
-            env->DeleteLocalRef(cMethod);
-            return mid;
-        }
-    }
-
-    env->DeleteLocalRef(methods);
-    env->DeleteLocalRef(cClass);
-    env->DeleteLocalRef(cMethod);
-    return nullptr;
-}
-
 static jmethodID FindZeroArgMethodReturningClass(JNIEnv* env, jclass owner, jclass expectedRetClass, const char* preferredName1, const char* preferredName2, const char* sig) {
     if (!owner || !expectedRetClass) return nullptr;
 
@@ -4039,11 +3937,6 @@ static std::string NormalizeReachKey(const std::string& raw) {
         if (std::isalnum((unsigned char)ch)) out.push_back((char)std::tolower((unsigned char)ch));
     }
     return out;
-}
-
-static bool IsBlockReachKey(const std::string& raw) {
-    std::string normalized = NormalizeReachKey(raw);
-    return normalized.find("blockinteractionrange") != std::string::npos;
 }
 
 static int ScoreEntityReachKey(const std::string& raw) {
@@ -10890,15 +10783,6 @@ static float KillAuraRand01() {
 }
 static float KillAuraRandSigned01() {
     return KillAuraRand01() * 2.0f - 1.0f;
-}
-
-static void KillAuraSendClick() {
-    INPUT in[2] = {};
-    in[0].type = INPUT_MOUSE;
-    in[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-    in[1].type = INPUT_MOUSE;
-    in[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-    SendInput(2, in, sizeof(INPUT));
 }
 
 static void KillAuraResetState() {
@@ -21102,10 +20986,6 @@ bool Bridge_EnsureImGuiPlatform(HWND hwnd) {
     return EnsureImGuiContextNeutral(hwnd, /*forOpenGL=*/false);
 }
 
-bool Bridge_IsImGuiPlatformReady() {
-    return g_imguiPhase1Done;
-}
-
 // Build one overlay frame. MUST be called after the active renderer backend's NewFrame().
 // Runs platform NewFrame + ImGui::NewFrame + game-state update + panel draw + ImGui::Render().
 // Returns the finalized draw data, or nullptr when the frame should be skipped.
@@ -21151,21 +21031,6 @@ void Bridge_BeginOverlayImGuiFrame(int winW, int winH) {
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
     UpdateHudEditor(winW, winH);
-}
-
-void Bridge_RenderOverlayPanels(bool inWorld) {
-    Config cfg;
-    lc::HudLayout hudLayout;
-    {
-        LockGuard hudLock(g_hudEditorMutex);
-        LockGuard lk(g_configMutex);
-        cfg = g_config;
-        hudLayout = g_hudLayout;
-    }
-    OverlayTheme overlayTheme = ResolveOverlayTheme(cfg.guiTheme);
-    int winW = (int)ImGui::GetIO().DisplaySize.x;
-    int winH = (int)ImGui::GetIO().DisplaySize.y;
-    RenderOverlayPanels(inWorld, cfg, overlayTheme, hudLayout, winW, winH);
 }
 
 void Bridge_EndOverlayImGuiFrame_OpenGL() {

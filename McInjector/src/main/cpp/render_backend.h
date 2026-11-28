@@ -46,9 +46,6 @@ bool Bridge_OverlayRenderingDisabled();
 // Idempotent; renderer-neutral (performs no OpenGL/Vulkan calls). Returns true when ready.
 bool Bridge_EnsureImGuiPlatform(HWND hwnd);
 
-// True once Bridge_EnsureImGuiPlatform has completed successfully.
-bool Bridge_IsImGuiPlatformReady();
-
 // Build one overlay frame: platform NewFrame + ImGui::NewFrame + game-state update +
 // panel draw + ImGui::Render(). MUST be called AFTER the active renderer backend's own
 // NewFrame() for the frame. Returns the finalized ImDrawData, or nullptr when the frame
@@ -58,5 +55,4 @@ ImDrawData* Bridge_BuildOverlayDrawData(int winW, int winH);
 
 // Shared OpenGL overlay frame entry points (used by the wglSwapBuffers path).
 void Bridge_BeginOverlayImGuiFrame(int winW, int winH);
-void Bridge_RenderOverlayPanels(bool inWorld);
 void Bridge_EndOverlayImGuiFrame_OpenGL();
