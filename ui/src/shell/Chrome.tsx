@@ -82,7 +82,7 @@ export function TitleBar({
       }}
     >
       <div className="brand">
-        <span className="brand__moon" aria-hidden="true" />
+        <img className="brand__mark" src="/aoko-logo.svg" alt="" width={22} height={22} />
         aoko
       </div>
 

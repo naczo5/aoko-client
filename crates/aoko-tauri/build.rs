@@ -28,7 +28,23 @@ const RUN_TIME_FILES: [(&str, &str); 3] = [
 
 fn main() {
     stage_run_time_files();
+    watch_icons();
     tauri_build::build();
+}
+
+/// Makes a swapped icon rebuild the Windows resource instead of relinking the old one.
+///
+/// `tauri_build::build()` compiles the first `.ico` in `bundle.icon` into the executable's
+/// `RT_GROUP_ICON` - the icon Explorer draws, and the one `tauri::generate_context!()` reads back
+/// out of the resource at run time to set the window icon - and embeds `icon.png` for the same job
+/// on Unix. It emits no `rerun-if-changed` for either file, and `stage_run_time_files` has already
+/// turned off Cargo's "watch the whole package" default by printing one of its own, so replacing
+/// the artwork on its own would keep the previous icon until some other source file moved.
+fn watch_icons() {
+    let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("icons");
+    if icons.is_dir() {
+        println!("cargo:rerun-if-changed={}", icons.display());
+    }
 }
 
 /// Copies the bridge DLLs and the overlay font beside the built executable.
