@@ -192,8 +192,8 @@ pub trait LoopSense: Send + Sync {
     /// "this sense models no switches" and let the body run as its settings said — so a sense
     /// that forgot to answer skipped the switch guard entirely, and a test could not tell a
     /// working guard from a missing one. A sense with no switch table of its own now says what
-    /// it models: [`ControllerSense`](crate::runtime::sense::ControllerSense) answers from the
-    /// live switch set, and a fixture answers what it was built with.
+    /// it models: `ControllerSense` answers from the live switch set, and a fixture answers what
+    /// it was built with.
     fn module_enabled(&self, module: &str) -> bool;
 
     /// The clicker settings, read fresh on every tick.
@@ -220,7 +220,7 @@ pub trait LoopSense: Send + Sync {
     /// A body that clicks on its own switch alone clicks with nobody touching the mouse, which
     /// is the defect this method exists to close.
     ///
-    /// A sense that cannot see the mouse answers [`MouseState::default`] — nothing held — and
+    /// A sense that cannot see the mouse answers `MouseState::default()` — nothing held — and
     /// the streams stay parked. The `Option` this used to return let such a sense say `None`
     /// instead, and the click bodies read that as "keep switch-only clicking", which is the one
     /// behaviour the hold gate exists to prevent.

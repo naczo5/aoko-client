@@ -25,7 +25,6 @@
 //!   here. Dropping the bodies is what resets them; recreating them from the reset profile is
 //!   what starts a clean stream.
 
-
 use crate::auto_rod::{ActionGates, ActionStep, ActionTracker, AutoRodAction, AutoRodSettings};
 use crate::clicker::latch::PressLatch;
 use crate::runtime::foreground::any_game_screen_open;
@@ -89,9 +88,9 @@ impl Runtime {
     /// `down` is the physical state of the control; the latch inside each bind is what turns a
     /// repeat into a hold. Returns whether a frame reached the bridge.
     pub(crate) fn dispatch_action_key(&mut self, code: i32, down: bool) -> bool {
-        let (auto_rod_key, throw_pot_key) = self.controller.with_profile(|profile| {
-            (profile.auto_rod_action_key, profile.throwpot_action_key)
-        });
+        let (auto_rod_key, throw_pot_key) = self
+            .controller
+            .with_profile(|profile| (profile.auto_rod_action_key, profile.throwpot_action_key));
 
         if code == auto_rod_key && auto_rod_key > 0 {
             return self.dispatch_auto_rod(down);
@@ -140,7 +139,9 @@ impl Runtime {
     /// One frame per press and none on release: `SendThrowPotActionAsync` was a one-shot, and a
     /// release frame is not part of the protocol for `throwPot`.
     fn dispatch_throw_pot(&mut self, down: bool) -> bool {
-        let enabled = self.controller.with_profile(|profile| profile.throwpot_enabled);
+        let enabled = self
+            .controller
+            .with_profile(|profile| profile.throwpot_enabled);
         if !down {
             self.binds.throw_pot.end();
             return false;
@@ -270,5 +271,4 @@ impl Runtime {
     pub fn clear_pending_action(&mut self) {
         self.binds.tracker.clear();
     }
-
 }

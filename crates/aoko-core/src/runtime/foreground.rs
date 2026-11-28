@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use aoko_platform::InputBackend;
 use aoko_platform::InputEvent;
 use aoko_platform::Key;
@@ -6,6 +5,7 @@ use aoko_platform::MouseButton;
 use aoko_platform::MouseState;
 use aoko_platform::PlatformError;
 use aoko_platform::WindowInspector;
+use std::sync::Arc;
 
 /// Why a synthetic action is refused by the foreground gate.
 const GAME_NOT_FOREGROUND: &str = "the game is not the confirmed foreground window";

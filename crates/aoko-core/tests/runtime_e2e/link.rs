@@ -56,7 +56,8 @@ fn account_and_server_commands_reach_the_socket() {
     let (runtime, _input) = mounted(&bridge, FakeWindows::game());
     bridge.handshake(&["autoclicker"]);
 
-    let session = runtime.send_account_command(&aoko_protocol::commands::AccountCommand::get_session());
+    let session =
+        runtime.send_account_command(&aoko_protocol::commands::AccountCommand::get_session());
     assert!(session.is_some(), "a live link takes the command");
     let join = runtime.send_server_command("hypixel.net", 25565);
     assert!(join.is_some());
@@ -77,11 +78,9 @@ fn a_command_with_no_link_is_refused() {
         FakeInput::new() as Arc<dyn InputBackend>,
         Some(FakeWindows::game() as Arc<dyn WindowInspector>),
     );
-    assert!(
-        runtime
-            .send_account_command(&aoko_protocol::commands::AccountCommand::get_session())
-            .is_none()
-    );
+    assert!(runtime
+        .send_account_command(&aoko_protocol::commands::AccountCommand::get_session())
+        .is_none());
     assert!(runtime.send_server_command("hypixel.net", 25565).is_none());
 }
 
@@ -94,7 +93,9 @@ fn a_dropped_link_is_reported() {
     wait_until("a live link", || runtime.ingest_status().connected);
 
     bridge.drop_link();
-    wait_until("the reader to notice", || !runtime.ingest_status().connected);
+    wait_until("the reader to notice", || {
+        !runtime.ingest_status().connected
+    });
 }
 
 /// The dial deadline is the runtime's, so a listener that never answers is reported instead of
@@ -112,7 +113,10 @@ fn an_unanswered_dial_reports_its_reason() {
     wait_until("the failure report", || runtime.link_failure().is_some());
     let failure = runtime.link_failure().expect("a reason");
     assert!(
-        matches!(failure, aoko_core::runtime::ingest::LinkFailure::ConnectFailed { .. }),
+        matches!(
+            failure,
+            aoko_core::runtime::ingest::LinkFailure::ConnectFailed { .. }
+        ),
         "{failure:?}"
     );
     std::thread::sleep(Duration::from_millis(10));

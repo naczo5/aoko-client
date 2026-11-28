@@ -1900,7 +1900,7 @@ impl LoopSense for StoreSense {
 
     /// A store sees no mouse. `MouseState::default()` — nothing held — keeps the click engines
     /// parked: a harness that wants a held button runs over
-    /// [`ControllerSense`](crate::runtime::sense::ControllerSense), which owns an
+    /// `ControllerSense`, which owns an
     /// [`InputBackend`](aoko_platform::InputBackend).
     fn physical_mouse(&self) -> aoko_platform::MouseState {
         aoko_platform::MouseState::default()

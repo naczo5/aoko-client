@@ -8,10 +8,10 @@
 //!
 //! Two channels exist:
 //!
-//! * [`crate::runtime::ingest::SocketChannel`] — a `try_clone` of the dialled socket, so a
+//! * `SocketChannel` — a `try_clone` of the dialled socket, so a
 //!   `moduleAction` frame reaches the bridge the instant the key is pressed rather than on the
 //!   reader's next tick. `TcpBridgeTransport::try_clone_writer` is the platform half.
-//! * [`crate::runtime::ingest::QueueChannel`] — a queue the reader drains before each read,
+//! * `QueueChannel` — a queue the reader drains before each read,
 //!   which is what a transport that cannot be cloned (every in-memory test transport) gets.
 //!   Its latency is bounded by the reader's read timeout, which is why the shipped TCP path
 //!   does not use it.
@@ -138,7 +138,10 @@ impl crate::runtime::Runtime {
     /// when the bridge did not advertise `account.getSession` and friends — and the reply is a
     /// `commandResult` carrying the id this returns. `None` means no link was up, so nothing was
     /// written; the caller paints the same disabled state it paints for a missing capability.
-    pub fn send_account_command(&self, command: &aoko_protocol::commands::AccountCommand) -> Option<i32> {
+    pub fn send_account_command(
+        &self,
+        command: &aoko_protocol::commands::AccountCommand,
+    ) -> Option<i32> {
         let request_id = self.next_request_id();
         let line = aoko_protocol::commands::build_account_command_line(request_id, command);
         self.send_command(&line).then_some(request_id)

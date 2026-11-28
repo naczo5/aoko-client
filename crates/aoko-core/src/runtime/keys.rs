@@ -1,10 +1,10 @@
-use std::sync::Arc;
+use crate::runtime::foreground::any_game_screen_open;
+use crate::runtime::foreground::game_is_foreground;
+use crate::runtime::Runtime;
 use aoko_platform::InputEvent;
 use aoko_platform::MouseButton;
 use aoko_protocol::module_catalog::{self as module_catalog};
-use crate::runtime::Runtime;
-use crate::runtime::foreground::any_game_screen_open;
-use crate::runtime::foreground::game_is_foreground;
+use std::sync::Arc;
 
 /// How many keys and mouse buttons [`Runtime::poll_module_keys`] will believe are held at once.
 ///
@@ -84,8 +84,8 @@ impl Runtime {
     ///   through `keys_held` rather than flipping the switch dozens of times a
     ///   second. The managed host repeated, because it had no latch either; a module that
     ///   flickers is the bug a user reports, not the behaviour to match.
-    /// * **The comparison is a virtual key**, through [`Key::virtual_key`] for a keystroke and
-    ///   `mouse_virtual_key` for a button, because a [`Key`] is a spelling: the Windows hook
+    /// * **The comparison is a virtual key**, through `Key::virtual_key` for a keystroke and
+    ///   `mouse_virtual_key` for a button, because a `Key` is a spelling: the Windows hook
     ///   says `Key::Other(0x41)`, evdev says `Key::Char('a')` and a capture stores `0x41`.
     ///   Comparing the values made a letter bind fire on neither observer.
     /// * **The managed guard comes first.** `ShouldBlockModuleKeybinds` (`:340-352`) blocks

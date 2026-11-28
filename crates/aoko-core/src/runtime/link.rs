@@ -1,16 +1,16 @@
+use crate::app::StateSnapshot;
+use crate::chest_stealer::FRESH_STATE_MS;
+use crate::runtime::ingest::Ingest;
+use crate::runtime::ingest::IngestStatus;
+use crate::runtime::ingest::LinkFailure;
+use crate::runtime::Runtime;
+use crate::runtime::CONNECT_DEADLINE_MS;
+use aoko_protocol::capabilities::BridgeCapabilities;
 use std::sync::Arc;
 use std::sync::PoisonError;
 use std::sync::RwLock;
 use std::sync::RwLockReadGuard;
 use std::time::Instant;
-use aoko_protocol::capabilities::BridgeCapabilities;
-use crate::app::StateSnapshot;
-use crate::chest_stealer::FRESH_STATE_MS;
-use crate::runtime::CONNECT_DEADLINE_MS;
-use crate::runtime::Runtime;
-use crate::runtime::ingest::Ingest;
-use crate::runtime::ingest::IngestStatus;
-use crate::runtime::ingest::LinkFailure;
 
 /// The advertised-module cell's read guard, with a poisoned lock recovered rather than skipped.
 ///
@@ -19,7 +19,9 @@ use crate::runtime::ingest::LinkFailure;
 /// supported" instead would be worse than the stale table: every module gate in the app reads this
 /// cell, so a panicked reader would switch off every capability-gated control and refuse every
 /// module keybind for the rest of the session. `crate::ingest` recovers the write side the same way.
-pub(crate) fn advertised_read(cell: &RwLock<BridgeCapabilities>) -> RwLockReadGuard<'_, BridgeCapabilities> {
+pub(crate) fn advertised_read(
+    cell: &RwLock<BridgeCapabilities>,
+) -> RwLockReadGuard<'_, BridgeCapabilities> {
     cell.read().unwrap_or_else(PoisonError::into_inner)
 }
 

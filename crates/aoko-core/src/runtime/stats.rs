@@ -1,10 +1,10 @@
+use crate::loops::ClickSink;
+use crate::runtime::Runtime;
+use aoko_protocol::stats::StatsTracker;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::PoisonError;
-use aoko_protocol::stats::StatsTracker;
-use crate::loops::ClickSink;
-use crate::runtime::Runtime;
 
 /// The click feed the loop supervisor writes and the Stats tab reads.
 ///

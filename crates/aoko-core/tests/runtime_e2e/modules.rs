@@ -125,7 +125,10 @@ fn panic_stops_every_body_and_clears_the_switches() {
     assert!(runtime.panic(), "the panic moved state");
     assert!(runtime.take_panic_request());
     assert_eq!(runtime.loop_names().len(), 0, "the bundle stopped");
-    assert!(!runtime.module_enabled("aimassist"), "the panic disarmed it");
+    assert!(
+        !runtime.module_enabled("aimassist"),
+        "the panic disarmed it"
+    );
 
     settle();
     let stopped = input.click_count();

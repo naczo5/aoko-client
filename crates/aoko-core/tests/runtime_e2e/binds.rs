@@ -14,12 +14,10 @@ fn a_bound_key_toggles_its_module_over_the_wire() {
     wait_until("the bridge to advertise autototem", || {
         runtime.module_supported("autototem")
     });
-    runtime
-        .controller()
-        .update_profile(|profile| {
-            profile.module_keys.insert("autototem".to_owned(), 0x4B);
-            true
-        });
+    runtime.controller().update_profile(|profile| {
+        profile.module_keys.insert("autototem".to_owned(), 0x4B);
+        true
+    });
 
     input.press(Key::Char('k'));
     assert_eq!(runtime.poll_module_keys(), 1, "one press, one toggle");
@@ -27,7 +25,11 @@ fn a_bound_key_toggles_its_module_over_the_wire() {
     bridge.wait_for("\"autoTotemEnabled\":true");
 
     input.press(Key::Char('k'));
-    assert_eq!(runtime.poll_module_keys(), 1, "the second press toggles back");
+    assert_eq!(
+        runtime.poll_module_keys(),
+        1,
+        "the second press toggles back"
+    );
     assert!(!runtime.module_enabled("autototem"));
 }
 
@@ -51,13 +53,11 @@ fn the_auto_rod_action_key_reaches_the_socket() {
             .snapshot()
             .is_some_and(|snapshot| snapshot.state.in_world)
     });
-    runtime
-        .controller()
-        .update_profile(|profile| {
-            profile.auto_rod_action_key = 0x52;
-            profile.auto_rod_enabled = true;
-            true
-        });
+    runtime.controller().update_profile(|profile| {
+        profile.auto_rod_action_key = 0x52;
+        profile.auto_rod_enabled = true;
+        true
+    });
 
     input.push(InputEvent::KeyDown(Key::Char('r')));
     runtime.poll_module_keys();
@@ -77,12 +77,10 @@ fn the_panic_key_stops_the_session() {
     let (mut runtime, input) = mounted(&bridge, FakeWindows::game());
     bridge.handshake(&["autoclicker"]);
     bridge.state(20.0, true, false);
-    runtime
-        .controller()
-        .update_profile(|profile| {
-            profile.module_keys.insert("panic".to_owned(), 0x50);
-            true
-        });
+    runtime.controller().update_profile(|profile| {
+        profile.module_keys.insert("panic".to_owned(), 0x50);
+        true
+    });
     runtime.set_module_enabled("autoclicker", true);
 
     input.press(Key::Char('p'));

@@ -4,8 +4,8 @@
 
 use std::sync::Mutex;
 
-use aoko_protocol::transport::TransportError;
 use aoko_platform::TcpBridgeWriter;
+use aoko_protocol::transport::TransportError;
 use crossbeam_channel::{Receiver, Sender};
 
 use crate::runtime::commands::CommandChannel;

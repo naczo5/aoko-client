@@ -35,22 +35,10 @@
 //! assert!(runtime.controller().is_module_enabled(EnabledFlag::AutoTotem));
 //! ```
 
-use std::sync::Arc;
-use crate::runtime::actions::ActionBinds;
-use crate::runtime::commands::CommandSender;
-use aoko_protocol::commands::BridgeRequestIdSource;
-use std::sync::RwLock;
-use std::time::Instant;
-use aoko_platform::InputEvent;
-use aoko_protocol::capabilities::BridgeCapabilities;
-use aoko_protocol::module_catalog::{self as module_catalog};
-use aoko_protocol::module_catalog::EnabledFlag;
 use crate::app::AppController;
 use crate::loops::ClickerLoops;
-use crate::Clock;
-use crate::Sleeper;
-use crate::SystemClock;
-use crate::ThreadSleeper;
+use crate::runtime::actions::ActionBinds;
+use crate::runtime::commands::CommandSender;
 use crate::runtime::gtb::GtbHelper;
 use crate::runtime::ingest::Ingest;
 use crate::runtime::ingest::LinkReport;
@@ -58,6 +46,18 @@ use crate::runtime::link::advertised_read;
 use crate::runtime::stats::StatsFeed;
 use crate::runtime::supervision::PlatformSurfaces;
 use crate::runtime::supervision::SessionTimer;
+use crate::Clock;
+use crate::Sleeper;
+use crate::SystemClock;
+use crate::ThreadSleeper;
+use aoko_platform::InputEvent;
+use aoko_protocol::capabilities::BridgeCapabilities;
+use aoko_protocol::commands::BridgeRequestIdSource;
+use aoko_protocol::module_catalog::EnabledFlag;
+use aoko_protocol::module_catalog::{self as module_catalog};
+use std::sync::Arc;
+use std::sync::RwLock;
+use std::time::Instant;
 
 pub mod actions;
 pub mod commands;
@@ -75,7 +75,6 @@ mod tests;
 
 /// What a pending keybind capture is for, re-exported from [`keys`].
 pub use keys::KeyCapture;
-
 
 /// How long a bridge dial may stay unanswered before the port calls it failed.
 ///
@@ -270,7 +269,7 @@ impl Runtime {
 
     /// A runtime over the real capability report.
     ///
-    /// Only [`crate::shell::Shell::from_system`] calls this: it is the one path where a
+    /// Only `Shell::from_system` calls this: it is the one path where a
     /// window exists and the probe's answer is meaningful.
     #[must_use]
     pub fn probed() -> Self {
@@ -457,7 +456,6 @@ impl Runtime {
             .count()
     }
 }
-
 
 /// A clock and sleeper that move only when a body parks, or when a test says so.
 ///

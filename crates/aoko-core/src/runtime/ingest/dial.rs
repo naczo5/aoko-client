@@ -1,14 +1,5 @@
-use std::sync::Arc;
-use std::sync::Mutex;
-use std::sync::MutexGuard;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
-use std::net::Shutdown;
-use std::net::TcpStream;
-use std::thread;
-use std::time::Duration;
-use std::time::Instant;
+use super::DIAGNOSTICS_TICKS_PER_SECOND;
+use super::READ_TICK;
 use aoko_platform::TcpBridgeTransport;
 use aoko_protocol::codec::Decoder;
 use aoko_protocol::codec::TransportClient;
@@ -17,8 +8,17 @@ use aoko_protocol::transport::LineBuf;
 use aoko_protocol::transport::RecvOutcome;
 use aoko_protocol::transport::Transport;
 use aoko_protocol::transport::TransportError;
-use super::DIAGNOSTICS_TICKS_PER_SECOND;
-use super::READ_TICK;
+use std::net::Shutdown;
+use std::net::TcpStream;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::MutexGuard;
+use std::thread;
+use std::time::Duration;
+use std::time::Instant;
 
 /// How many dials one reader makes before it reports the failure.
 ///

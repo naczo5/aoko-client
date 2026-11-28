@@ -1,11 +1,11 @@
 //! The three action binds, end to end over a memory link.
 
 use super::*;
-use std::time::Duration;
-use std::time::Instant;
 use aoko_protocol::commands::AccountCommand;
 use aoko_protocol::state::GameState;
 use aoko_protocol::transport::memory;
+use std::time::Duration;
+use std::time::Instant;
 
 /// A runtime whose reader is attached to a memory duplex, so every frame an action bind
 /// writes is observable, plus the scripted hook and the peer to read.
@@ -100,7 +100,11 @@ fn the_auto_rod_key_sends_a_press_and_a_release_frame() {
     arm_auto_rod(&mut runtime, 0x52);
 
     scripted.press(Key::Char('r'));
-    assert_eq!(runtime.poll_module_keys(), 2, "a press and a release, two frames");
+    assert_eq!(
+        runtime.poll_module_keys(),
+        2,
+        "a press and a release, two frames"
+    );
 
     let press = wait_for_line(&peer, "\"phase\":\"press\"");
     assert!(press.contains("\"action\":\"autoRod\""), "{press}");
@@ -207,7 +211,10 @@ fn the_panic_key_resets_the_modules_and_asks_the_shell_to_close() {
     let flipped = runtime.poll_module_keys();
 
     assert_eq!(flipped, 1, "the panic press moved state");
-    assert!(!runtime.module_enabled("autototem"), "the panic disarmed it");
+    assert!(
+        !runtime.module_enabled("autototem"),
+        "the panic disarmed it"
+    );
     assert_eq!(
         runtime.controller().profile().randomization_mode(),
         crate::clicker::ClickRandomizationMode::Basic,
@@ -234,7 +241,11 @@ fn the_hud_editor_switch_writes_the_mode_the_frame_reads() {
     assert!(runtime.module_enabled("hudeditor"));
     assert!(runtime.controller().hud_editor());
     assert!(
-        runtime.controller().config_frame().to_line().contains("\"hudEditor\":true"),
+        runtime
+            .controller()
+            .config_frame()
+            .to_line()
+            .contains("\"hudEditor\":true"),
         "the frame the bridge receives carries the mode"
     );
 

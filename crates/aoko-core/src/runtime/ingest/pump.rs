@@ -1,9 +1,22 @@
-use std::sync::Arc;
-use std::sync::RwLock;
-use std::sync::RwLockWriteGuard;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
-use std::time::Instant;
+use super::dial::client;
+use super::dial::dial_at;
+use super::dial::dial_with_retries;
+use super::dial::is_read_timeout;
+use super::dial::log_transport_diagnostics;
+use super::dial::sleep_unless_stopped;
+use super::dial::ByteCount;
+use super::dial::Counted;
+use super::dial::LinkGuard;
+use super::dial::DIAL_ATTEMPTS;
+use super::dial::DIAL_RETRY;
+use super::dial::RECONNECT_DELAY;
+use crate::app::AppController;
+use crate::app::ConfigFrame;
+use crate::runtime::commands::CommandSender;
+use crate::runtime::ingest::channels::QueueChannel;
+use crate::runtime::ingest::channels::SocketChannel;
+use crate::runtime::ingest::LinkFailure;
+use crate::runtime::ingest::LinkReport;
 use aoko_protocol::capabilities::BridgeCapabilities;
 use aoko_protocol::codec::Inbound;
 use aoko_protocol::codec::Pump;
@@ -12,25 +25,12 @@ use aoko_protocol::hud::HudLayout;
 use aoko_protocol::profile::Profile;
 use aoko_protocol::transport::Transport;
 use aoko_protocol::transport::TransportError;
-use crate::app::AppController;
-use crate::app::ConfigFrame;
-use crate::runtime::commands::CommandSender;
-use crate::runtime::ingest::channels::QueueChannel;
-use crate::runtime::ingest::channels::SocketChannel;
-use crate::runtime::ingest::LinkFailure;
-use crate::runtime::ingest::LinkReport;
-use super::dial::ByteCount;
-use super::dial::Counted;
-use super::dial::LinkGuard;
-use super::dial::client;
-use super::dial::dial_at;
-use super::dial::dial_with_retries;
-use super::dial::is_read_timeout;
-use super::dial::log_transport_diagnostics;
-use super::dial::sleep_unless_stopped;
-use super::dial::DIAL_ATTEMPTS;
-use super::dial::DIAL_RETRY;
-use super::dial::RECONNECT_DELAY;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::RwLock;
+use std::sync::RwLockWriteGuard;
+use std::time::Instant;
 
 /// Dials the loopback bridge and reads it, and re-dials for as long as this reader is the live one.
 ///
@@ -104,7 +104,9 @@ pub(super) fn serve(
                 }
                 let (reader, counts) = client(transport);
                 let (_, queued) = QueueChannel::pair();
-                pump(reader, counts, controller, advertised, report, stop, &queued);
+                pump(
+                    reader, counts, controller, advertised, report, stop, &queued,
+                );
                 commands.detach();
                 // The pump owns the transport, so its return is the end of this connection:
                 // releasing the duplicate keeps one handle per link rather than one per reader.
@@ -336,7 +338,9 @@ pub(super) fn pump<T: Transport>(
 /// session, and every surface that gates a control on `module_supported` would keep the last frame's
 /// answer while the bridge advertised something else. The readers in `crate::runtime` recover the
 /// same way, so the two sides of the cell agree about what a poisoned lock means.
-pub(super) fn advertised_write(cell: &RwLock<BridgeCapabilities>) -> RwLockWriteGuard<'_, BridgeCapabilities> {
+pub(super) fn advertised_write(
+    cell: &RwLock<BridgeCapabilities>,
+) -> RwLockWriteGuard<'_, BridgeCapabilities> {
     cell.write()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }

@@ -1,9 +1,9 @@
+use crate::runtime::Runtime;
+use aoko_protocol::gtb::parse_wordlist_js;
+use aoko_protocol::gtb::GtbWordSolver;
+use aoko_protocol::module_catalog::EnabledFlag;
 use std::sync::OnceLock;
 use std::time::Instant;
-use aoko_protocol::gtb::GtbWordSolver;
-use aoko_protocol::gtb::parse_wordlist_js;
-use aoko_protocol::module_catalog::EnabledFlag;
-use crate::runtime::Runtime;
 
 /// The catalog flag the GTB helper is gated on.
 ///

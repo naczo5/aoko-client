@@ -1,19 +1,19 @@
-use std::sync::Arc;
-use std::time::Duration;
-use std::time::Instant;
-use aoko_platform::InputBackend;
-use aoko_platform::WindowInspector;
-use aoko_protocol::module_catalog::{self as module_catalog};
-use aoko_protocol::module_catalog::EnabledFlag;
 use crate::loops::ClickSink;
 use crate::loops::ClickerLoops;
 use crate::loops::LoopRuntime;
 use crate::loops::LoopSense;
-use crate::SplitMix64;
-use crate::runtime::Runtime;
 use crate::runtime::sense::ControllerSense;
 use crate::runtime::surfaces::platform_surfaces;
 use crate::runtime::surfaces::select_loop_surfaces;
+use crate::runtime::Runtime;
+use crate::SplitMix64;
+use aoko_platform::InputBackend;
+use aoko_platform::WindowInspector;
+use aoko_protocol::module_catalog::EnabledFlag;
+use aoko_protocol::module_catalog::{self as module_catalog};
+use std::sync::Arc;
+use std::time::Duration;
+use std::time::Instant;
 
 /// Seed the seven loop bodies start from.
 ///
@@ -115,7 +115,7 @@ impl Runtime {
     /// long they live.
     ///
     /// The sense is built over the same window surface the loops get, so playtime is only
-    /// counted while [`game_is_foreground`] confirms the game — the same strict rule that gates
+    /// counted while `game_is_foreground` confirms the game — the same strict rule that gates
     /// injection. A session that cannot inspect windows has no sense that says "foreground",
     /// and therefore accrues no playtime.
     pub fn start_session(&mut self) {
@@ -282,7 +282,7 @@ impl Runtime {
     /// never calls this, which is why no test and no capture touches the platform.
     /// Installs the platform surfaces the loop bodies, the session and the key path read.
     ///
-    /// Production builds them from the capability report ([`Runtime::platform`]). This is the
+    /// Production builds them from the capability report (`Runtime::platform`). This is the
     /// seam for an integration test and the capture harness: the same code paths run, with a
     /// scripted `InputBackend` and `WindowInspector` instead of the machine's.
     pub fn install_platform(

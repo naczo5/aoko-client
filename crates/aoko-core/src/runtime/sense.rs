@@ -1,5 +1,11 @@
-use std::sync::Arc;
-use std::sync::RwLock;
+use crate::app::AppController;
+use crate::app::StateSnapshot;
+use crate::chest_stealer::ScreenRect;
+use crate::loops::ClickerLoopConfigs;
+use crate::loops::LoopSense;
+use crate::runtime::foreground::game_is_foreground;
+use crate::runtime::link::advertised_read;
+use crate::runtime::surfaces::NO_INJECTION;
 use aoko_platform::InputBackend;
 use aoko_platform::InputEvent;
 use aoko_platform::Key;
@@ -9,14 +15,8 @@ use aoko_platform::PlatformError;
 use aoko_platform::WindowInspector;
 use aoko_protocol::capabilities::BridgeCapabilities;
 use aoko_protocol::module_catalog::{self as module_catalog};
-use crate::app::AppController;
-use crate::app::StateSnapshot;
-use crate::chest_stealer::ScreenRect;
-use crate::loops::ClickerLoopConfigs;
-use crate::loops::LoopSense;
-use crate::runtime::foreground::game_is_foreground;
-use crate::runtime::link::advertised_read;
-use crate::runtime::surfaces::NO_INJECTION;
+use std::sync::Arc;
+use std::sync::RwLock;
 
 /// The read side of a loop body, over the controller's store, its switches and profile, and,
 /// when the capability report allows it, the platform's window surface.
@@ -99,7 +99,10 @@ impl InputBackend for NoInjection {
 }
 
 impl ControllerSense {
-    pub(crate) fn new(controller: Arc<AppController>, windows: Option<Arc<dyn WindowInspector>>) -> Self {
+    pub(crate) fn new(
+        controller: Arc<AppController>,
+        windows: Option<Arc<dyn WindowInspector>>,
+    ) -> Self {
         Self {
             controller,
             windows,

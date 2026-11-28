@@ -2078,10 +2078,24 @@ mod keybind_tests {
         profile.module_keys.insert("autoclicker".to_owned(), 0x41);
         profile.auto_rod_action_key = 0x52;
 
-        assert_eq!(profile.keybind_owner(0x41).as_deref(), Some("module:autoclicker"));
-        assert_eq!(profile.keybind_owner(0x52).as_deref(), Some("action:autoRod"));
-        assert_eq!(profile.keybind_owner(0x99), None, "an unbound key owns nothing");
-        assert_eq!(profile.keybind_owner(0), None, "zero is the unbind sentinel");
+        assert_eq!(
+            profile.keybind_owner(0x41).as_deref(),
+            Some("module:autoclicker")
+        );
+        assert_eq!(
+            profile.keybind_owner(0x52).as_deref(),
+            Some("action:autoRod")
+        );
+        assert_eq!(
+            profile.keybind_owner(0x99),
+            None,
+            "an unbound key owns nothing"
+        );
+        assert_eq!(
+            profile.keybind_owner(0),
+            None,
+            "zero is the unbind sentinel"
+        );
         assert_eq!(profile.keybind_owner(-1), None);
     }
 
@@ -2091,7 +2105,10 @@ mod keybind_tests {
         // for a code that is a button as well as a keystroke.
         let mut profile = Profile::default();
         profile.module_keys.insert("triggerbot".to_owned(), 0x05);
-        assert_eq!(profile.keybind_owner(0x05).as_deref(), Some("module:triggerbot"));
+        assert_eq!(
+            profile.keybind_owner(0x05).as_deref(),
+            Some("module:triggerbot")
+        );
     }
 }
 
@@ -2106,11 +2123,21 @@ mod apply_patch_tests {
         let applied = apply_patch(&current, &patch);
         let profile = applied.profile.expect("a known key applies");
         assert!(applied.problems.is_empty());
-        assert_eq!(profile.auto_rod_extension_ticks(), 40, "clamped to the maximum");
-
-        let under = apply_patch(&current, &serde_json::json!({ "autoRodExtensionTicks": -5 }));
         assert_eq!(
-            under.profile.expect("a known key applies").auto_rod_extension_ticks(),
+            profile.auto_rod_extension_ticks(),
+            40,
+            "clamped to the maximum"
+        );
+
+        let under = apply_patch(
+            &current,
+            &serde_json::json!({ "autoRodExtensionTicks": -5 }),
+        );
+        assert_eq!(
+            under
+                .profile
+                .expect("a known key applies")
+                .auto_rod_extension_ticks(),
             1,
             "clamped to the minimum"
         );
@@ -2126,7 +2153,11 @@ mod apply_patch_tests {
         );
         assert!(applied.profile.is_none(), "nothing is applied");
         assert_eq!(applied.unknown, vec!["notAProfileKey".to_owned()]);
-        assert_eq!(to_profile_json(&current), before, "the current profile is untouched");
+        assert_eq!(
+            to_profile_json(&current),
+            before,
+            "the current profile is untouched"
+        );
     }
 
     #[test]
@@ -2139,8 +2170,16 @@ mod apply_patch_tests {
     #[test]
     fn the_patch_keys_are_the_document_keys_and_cover_the_settings_cards() {
         let keys = patch_keys();
-        for key in ["guiTheme", "moduleKeys", "autoRodActionKey", "throwpotActionKey"] {
-            assert!(keys.iter().any(|existing| existing == key), "{key} must be patchable");
+        for key in [
+            "guiTheme",
+            "moduleKeys",
+            "autoRodActionKey",
+            "throwpotActionKey",
+        ] {
+            assert!(
+                keys.iter().any(|existing| existing == key),
+                "{key} must be patchable"
+            );
         }
         // Every catalog setting's frame key is a document key, which is what lets a settings
         // card patch its own value without a per-field table in the host. The catalog's

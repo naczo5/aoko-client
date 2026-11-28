@@ -1,9 +1,9 @@
-use std::sync::Arc;
+use crate::runtime::foreground::ForegroundGated;
+use crate::runtime::sense::NoInjection;
 use aoko_platform::CapabilityReport;
 use aoko_platform::InputBackend;
 use aoko_platform::WindowInspector;
-use crate::runtime::foreground::ForegroundGated;
-use crate::runtime::sense::NoInjection;
+use std::sync::Arc;
 
 /// Why a synthetic action is refused when this session has no platform input backend.
 ///
@@ -77,7 +77,7 @@ pub struct LoopSurfaces {
 ///
 /// Injection needs three capabilities. `input_synthesis` is what moves and clicks,
 /// `pointer_state_sampling` is what a hold guard reads before it treats a trigger as down, and
-/// `window_inspection` is what [`game_is_foreground`] reads before every acting call. A backend
+/// `window_inspection` is what `game_is_foreground` reads before every acting call. A backend
 /// that can click and cannot see the button is worse than one that refuses, because the loop
 /// cannot tell "held" from "not held"; and a backend that can click without confirming the
 /// foreground is worse than both, because the click can land in an editor.
