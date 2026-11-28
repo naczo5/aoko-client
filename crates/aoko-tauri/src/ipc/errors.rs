@@ -27,10 +27,9 @@ impl CommandError {
     /// virtual-key code, a bind that collides with one already stored.
     pub const INVALID: &'static str = "invalid";
 
-    /// The command is real and refused because this build cannot serve it yet. Phase 2
-    /// answers the account, server and custom-palette store commands this way, because the
-    /// file layer behind them still lives in `crates/aoko-app`, which Phase 4 deletes.
-    /// Writing a second copy here would be the defect, not the gap.
+    /// The command is real and refused because this build cannot serve it. The account,
+    /// server and custom-palette store commands answer this way: their file layer was deleted
+    /// with the GPUI host (`crates/aoko-app`) and nothing replaces it yet.
     pub const NOT_BACKED: &'static str = "notBacked";
 
     /// The platform cannot do it: no injector on this OS, no `xdg-open` on `PATH`, no
@@ -124,7 +123,8 @@ mod tests {
         let json = serde_json::to_value(CommandError::not_backed("a", "b")).expect("serializes");
         assert_eq!(json["code"], "notBacked");
         assert_eq!(
-            json.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()),
+            json.as_object()
+                .map(|o| o.keys().cloned().collect::<Vec<_>>()),
             Some(vec!["code".to_owned(), "message".to_owned()])
         );
     }

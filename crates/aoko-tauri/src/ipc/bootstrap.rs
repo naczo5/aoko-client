@@ -156,9 +156,8 @@ pub struct ConfigsDto {
 
 /// A family of rows this build cannot serve yet.
 ///
-/// `supported` is the only honest answer when the file layer behind the rows still lives in
-/// `crates/aoko-app`, which Phase 4 deletes: the UI renders the reason instead of an empty
-/// list that looks like "you have no accounts".
+/// `supported` is the only honest answer when nothing behind the rows can be read or written:
+/// the UI renders the reason instead of an empty list that looks like "you have no accounts".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CollectionStatusDto {
@@ -333,12 +332,12 @@ mod tests {
 
     #[test]
     fn an_unsupported_family_says_why_rather_than_showing_an_empty_list() {
-        let status = CollectionStatusDto::unsupported("the store lives in aoko-app");
+        let status = CollectionStatusDto::unsupported("the store does not exist in this build");
         assert!(!status.supported);
         assert_eq!(status.count, 0);
         assert!(status
             .reason
             .as_deref()
-            .is_some_and(|reason| reason.contains("aoko-app")));
+            .is_some_and(|reason| reason.contains("does not exist")));
     }
 }

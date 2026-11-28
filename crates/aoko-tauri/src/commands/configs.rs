@@ -40,10 +40,7 @@ pub fn profile_save(host: State<'_, Host>, name: String) -> Result<String, Comma
 /// # Errors
 /// A miss for a name that is not on disk, else the store's error.
 #[tauri::command(rename_all = "camelCase")]
-pub fn profile_delete(
-    host: State<'_, Host>,
-    name: String,
-) -> Result<Vec<String>, CommandError> {
+pub fn profile_delete(host: State<'_, Host>, name: String) -> Result<Vec<String>, CommandError> {
     host.update(move |core| core.delete_config(&name))
 }
 

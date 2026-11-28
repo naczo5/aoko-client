@@ -26,12 +26,12 @@ use crate::ipc::state::{
 /// Why the account and server rows are not served by this build.
 ///
 /// Named once, quoted by `bootstrap` and by every refusal, because the reason is the same
-/// reason: the JSON file layer behind those tabs is `views::file_store` in `crates/aoko-app`,
-/// which Phase 4 deletes. Writing a second copy in the host would create two writers of
-/// `accounts.json`; refusing keeps one.
-pub const UNBACKED_STORES: &str = "the accounts and servers file layer still lives in \
-     crates/aoko-app, which the Tauri migration deletes in Phase 4; this host refuses rather \
-     than writing a second copy of accounts.json or servers.json";
+/// reason: the JSON file layer behind those tabs was `views::file_store` in `crates/aoko-app`,
+/// and the Tauri migration deleted that crate rather than copying it. Nothing writes
+/// `accounts.json` or `servers.json` here, and the row is read-only until a store lands.
+pub const UNBACKED_STORES: &str = "the accounts and servers file layer was deleted with the \
+     GPUI host (crates/aoko-app) in the Tauri migration, and this build has no replacement; it \
+     reads and writes neither accounts.json nor servers.json";
 
 impl Core {
     /// The startup payload.
@@ -41,7 +41,7 @@ impl Core {
         let profile = self.profile();
         let configs = self.configs().status();
         let capabilities = self.runtime().controller().capabilities().clone();
-    
+
         BootstrapDto {
             catalog: CatalogDto::from_catalog(),
             profile: serde_json::to_value(&profile).unwrap_or(serde_json::Value::Null),
@@ -217,7 +217,9 @@ pub fn bridge_status(
         settings: advertised.settings().map(str::to_owned).collect(),
         state_fields: advertised.state_fields().map(str::to_owned).collect(),
         actions: advertised.actions().map(str::to_owned).collect(),
-        failure: runtime.link_failure().map(|failure| link_failure(failure).message),
+        failure: runtime
+            .link_failure()
+            .map(|failure| link_failure(failure).message),
     }
 }
 
@@ -314,14 +316,26 @@ mod tests {
         let states = module_states(&runtime);
         assert_eq!(states.len(), module_catalog::ALL.len());
         assert_eq!(
-            states.iter().map(|state| state.id.as_str()).collect::<Vec<_>>(),
-            module_catalog::ALL.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            states
+                .iter()
+                .map(|state| state.id.as_str())
+                .collect::<Vec<_>>(),
+            module_catalog::ALL
+                .iter()
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>(),
             "the order is the catalog's"
         );
         for state in &states {
             assert!(!state.enabled, "a fresh controller has every switch off");
             assert!(
-                stored_flag(module_catalog::ALL.iter().find(|entry| entry.id == state.id).expect("row")).is_some()
+                stored_flag(
+                    module_catalog::ALL
+                        .iter()
+                        .find(|entry| entry.id == state.id)
+                        .expect("row")
+                )
+                .is_some()
                     || state.enabled_flag == "never",
                 "{}: a flag or never",
                 state.id

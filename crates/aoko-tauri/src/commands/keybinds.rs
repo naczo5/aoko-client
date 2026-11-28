@@ -3,9 +3,9 @@
 use tauri::State;
 
 use crate::host::Host;
+use crate::ipc::bootstrap::KeybindsDto;
 use crate::ipc::errors::CommandError;
 use crate::ipc::ModuleStateDto;
-use crate::ipc::bootstrap::KeybindsDto;
 
 /// Binds a module key, or clears it with `vk: 0`.
 ///

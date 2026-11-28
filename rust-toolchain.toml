@@ -1,5 +1,7 @@
 [toolchain]
-# Matches zed-industries/zed's pin, which the vendored GPUI revision expects.
+# The workspace's pin. It was chosen to match the zed revision the GPUI host was
+# built against; that host is gone, the pin stays because every gate and release
+# artifact must be built by the same compiler.
 channel = "1.100.0"
 profile = "minimal"
 components = ["rustfmt", "clippy"]

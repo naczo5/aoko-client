@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-use aoko_platform::{ProfileStore, PlatformError};
+use aoko_platform::{PlatformError, ProfileStore};
 use aoko_protocol::profile::AUTO_SAVE_CONFIG_NAME;
 
 use crate::ipc::errors::CommandError;
@@ -272,10 +272,7 @@ impl Drop for AutoSaver {
 }
 
 /// Blocks until there is a document to write, or the writer is told to stop.
-fn take_pending(
-    slot: &Arc<(Mutex<Option<String>>, Condvar)>,
-    stop: &AtomicBool,
-) -> Option<String> {
+fn take_pending(slot: &Arc<(Mutex<Option<String>>, Condvar)>, stop: &AtomicBool) -> Option<String> {
     let (lock, condvar) = &**slot;
     let mut pending = lock.lock().ok()?;
     loop {
@@ -358,7 +355,9 @@ mod tests {
         saver.queue("{\"name\":\"last\"}".to_owned());
         let (lock, _) = &*saver.slot;
         assert_eq!(
-            lock.lock().map(|pending| pending.clone()).unwrap_or_default(),
+            lock.lock()
+                .map(|pending| pending.clone())
+                .unwrap_or_default(),
             Some("{\"name\":\"last\"}".to_owned()),
             "a drag writes once, with the value it ended on"
         );

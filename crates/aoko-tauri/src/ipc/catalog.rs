@@ -142,7 +142,11 @@ mod tests {
         let before = ids.len();
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), before, "a duplicated catalog id would double a card");
+        assert_eq!(
+            ids.len(),
+            before,
+            "a duplicated catalog id would double a card"
+        );
     }
 
     #[test]
@@ -198,7 +202,10 @@ mod tests {
     #[test]
     fn a_flag_name_is_camel_cased_with_a_lowercase_first_letter() {
         assert_eq!(flag_name(module_catalog::EnabledFlag::Never), "never");
-        assert_eq!(flag_name(module_catalog::EnabledFlag::GtbHelper), "gtbHelper");
+        assert_eq!(
+            flag_name(module_catalog::EnabledFlag::GtbHelper),
+            "gtbHelper"
+        );
         assert_eq!(
             flag_name(module_catalog::EnabledFlag::HudEditorActive),
             "hudEditorActive"

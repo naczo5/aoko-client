@@ -1,8 +1,9 @@
 //! The Servers tab: `server.join` is wired, the row store is not.
 //!
 //! Joining needs only the parsed address and the link, so it is real. The saved server list is
-//! `servers.json`, whose only writer is `views::file_store` in `crates/aoko-app`, so the row
-//! commands refuse by name — the same reason the account rows do.
+//! `servers.json`, whose only writer was `views::file_store` in `crates/aoko-app` — a crate the
+//! Tauri migration deleted — so the row commands refuse by name, the same reason the account
+//! rows do.
 
 use tauri::State;
 
@@ -15,14 +16,18 @@ use crate::ipc::errors::CommandError;
 /// [`CommandError::INVALID`] for an address that does not parse,
 /// [`CommandError::UNAVAILABLE`] when no link is up.
 #[tauri::command(rename_all = "camelCase")]
-pub fn server_join(host: State<'_, Host>, host_name: String, port: u16) -> Result<i32, CommandError> {
+pub fn server_join(
+    host: State<'_, Host>,
+    host_name: String,
+    port: u16,
+) -> Result<i32, CommandError> {
     host.read(|core| core.join_server(&host_name, port))
 }
 
 /// The saved servers.
 ///
 /// # Errors
-/// Always [`CommandError::NOT_BACKED`] until the `servers.json` layer leaves `crates/aoko-app`.
+/// Always [`CommandError::NOT_BACKED`]: this build has no `servers.json` store.
 #[tauri::command]
 pub fn server_list() -> Result<Vec<serde_json::Value>, CommandError> {
     Err(refusal("the server list"))
@@ -58,7 +63,7 @@ pub fn server_remove(id: String) -> Result<Vec<serde_json::Value>, CommandError>
 fn refusal(what: &str) -> CommandError {
     CommandError::not_backed(
         what,
-        "servers.json is written by views::file_store in crates/aoko-app, which Phase 4 \
-         deletes; this host refuses rather than writing a second copy",
+        "servers.json has no store in this build: its only writer went with the GPUI host \
+         (crates/aoko-app) in the Tauri migration, so nothing here writes it",
     )
 }

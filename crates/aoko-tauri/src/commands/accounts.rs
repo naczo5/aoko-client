@@ -1,10 +1,9 @@
 //! The Accounts tab: the live-session commands are wired, the row store is not.
 //!
 //! The two `account.*` commands need nothing but the link, so they are real. Listing, adding,
-//! removing and switching accounts needs `accounts.json`, whose only writer is
-//! `views::file_store` inside `crates/aoko-app` — the crate Phase 4 deletes. A second writer
-//! here would be two implementations of one file, so those four refuse by name and the UI
-//! renders the reason.
+//! removing and switching accounts needs `accounts.json`, whose only writer was
+//! `views::file_store` inside `crates/aoko-app` — a crate the Tauri migration deleted. Nothing
+//! writes that file in this build, so those four refuse by name and the UI renders the reason.
 
 use tauri::State;
 
@@ -32,7 +31,7 @@ pub fn account_restore_session(host: State<'_, Host>) -> Result<i32, CommandErro
 /// The saved accounts.
 ///
 /// # Errors
-/// Always [`CommandError::NOT_BACKED`] until the `accounts.json` layer leaves `crates/aoko-app`.
+/// Always [`CommandError::NOT_BACKED`]: this build has no `accounts.json` store.
 #[tauri::command]
 pub fn account_list() -> Result<Vec<serde_json::Value>, CommandError> {
     Err(refusal("the account list"))
@@ -81,7 +80,7 @@ pub fn account_use(id: String) -> Result<i32, CommandError> {
 fn refusal(what: &str) -> CommandError {
     CommandError::not_backed(
         what,
-        "accounts.json is written by views::file_store in crates/aoko-app, which Phase 4 \
-         deletes; this host refuses rather than writing a second copy",
+        "accounts.json has no store in this build: its only writer went with the GPUI host \
+         (crates/aoko-app) in the Tauri migration, so nothing here writes it",
     )
 }

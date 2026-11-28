@@ -18,9 +18,7 @@ pub use bootstrap::{
 };
 pub use catalog::{CatalogDto, CatalogEntryDto, SettingSpecDto};
 pub use errors::CommandError;
-pub use state::{
-    CaptureDto, GtbDto, LinkFailureDto, StateEventDto, StatsBucketDto, StatsDto,
-};
+pub use state::{CaptureDto, GtbDto, LinkFailureDto, StateEventDto, StatsBucketDto, StatsDto};
 
 /// The event name the throttled snapshot is emitted on.
 ///

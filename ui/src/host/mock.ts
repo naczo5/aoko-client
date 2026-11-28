@@ -22,22 +22,22 @@ import { MOCK_CATALOG, MOCK_PALETTES, MOCK_PROFILE, MOCK_TARGETS } from './mock-
 // `host/ops.rs::custom_palette_refusal`). The mock repeats them rather than paraphrasing, so a
 // mocked capture and a live capture of the same refusal cannot disagree.
 const NOT_BACKED_ACCOUNTS =
-  'the accounts and servers file layer still lives in crates/aoko-app, which the Tauri migration ' +
-  'deletes in Phase 4; this host refuses rather than writing a second copy of accounts.json or ' +
-  'servers.json';
+  'the accounts and servers file layer was deleted with the GPUI host (crates/aoko-app) in the ' +
+  'Tauri migration, and this build has no replacement; it reads and writes neither accounts.json ' +
+  'nor servers.json';
 
 const NOT_BACKED_SERVERS = NOT_BACKED_ACCOUNTS;
 
 const NOT_BACKED_PALETTES =
-  'user palettes are stored by views::palette_store in crates/aoko-app; this host serves the 18 ' +
-  'built-in palettes until that file layer moves';
+  'user palettes have no store in this build: their only writer went with the GPUI host ' +
+  '(crates/aoko-app) in the Tauri migration, so this host serves the 18 built-in palettes';
 
 // The `why` half of the two store refusals (`commands/accounts.rs::refusal`,
 // `commands/servers.rs::refusal`). `bootstrap` carries the shorter `UNBACKED_STORES` sentence
-// above; the commands name the file they will not write.
+// above; the commands name the file nothing writes.
 const STORE_WHY_ACCOUNTS =
-  'accounts.json is written by views::file_store in crates/aoko-app, which Phase 4 deletes; this ' +
-  'host refuses rather than writing a second copy';
+  'accounts.json has no store in this build: its only writer went with the GPUI host ' +
+  '(crates/aoko-app) in the Tauri migration, so nothing here writes it';
 
 const STORE_WHY_SERVERS = STORE_WHY_ACCOUNTS.replace('accounts.json', 'servers.json');
 

@@ -147,8 +147,8 @@ export function captureValue(capture: Capture): number {
 }
 
 // The five store commands, wrapped so the surface is complete. Nothing in this window calls them:
-// the host answers `notBacked` for every store write (`accounts.json`, `servers.json` still have
-// their only writer in `crates/aoko-app`), and the tabs render that refusal — carried in
+// the host answers `notBacked` for every store write (the `accounts.json` / `servers.json` file
+// layer was deleted with the GPUI host), and the tabs render that refusal — carried in
 // `bootstrap.accounts` / `bootstrap.servers` — where the control would be, rather than sending a
 // command whose only possible outcome is an error.
 export const accountSave = (row: Record<string, unknown>): Promise<unknown[]> =>

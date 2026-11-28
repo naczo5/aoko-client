@@ -99,8 +99,7 @@ fn the_committed_snapshot_matches_the_compiled_contract() {
     let current = contract::snapshot();
     let committed = committed_snapshot();
     assert_eq!(
-        committed,
-        current,
+        committed, current,
         "ui/src/ipc/contract.snapshot.json is stale; regenerate it with \
          `npm --prefix ui run contract:snapshot`"
     );
@@ -255,7 +254,10 @@ fn the_state_event_shape_is_a_subset_of_what_the_ui_reads_per_frame() {
     ] {
         assert!(keys.contains(required), "the event lost {required}");
     }
-    assert!(keys.len() <= 24, "the event is growing into a second bootstrap");
+    assert!(
+        keys.len() <= 24,
+        "the event is growing into a second bootstrap"
+    );
 }
 
 /// Every path `tauri::generate_handler![...]` registers, in registration order.
@@ -326,7 +328,10 @@ fn the_registered_handlers_are_exactly_the_commands_the_ui_calls() {
 
     let mut registered = BTreeSet::new();
     for name in &handlers {
-        assert!(registered.insert(name.clone()), "`{name}` is registered twice");
+        assert!(
+            registered.insert(name.clone()),
+            "`{name}` is registered twice"
+        );
     }
     let mut called = BTreeSet::new();
     for name in &from_ui {

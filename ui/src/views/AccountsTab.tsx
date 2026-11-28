@@ -1,7 +1,7 @@
 // Accounts.
 //
-// The host refuses the row store: `accounts.json` still has its only writer in `crates/aoko-app`,
-// which Phase 4 deletes. So this tab does what the surface can honestly do — ask the bridge for
+// The host refuses the row store: the `accounts.json` file layer was deleted with `crates/aoko-app`
+// and nothing replaces it. So this tab does what the surface can honestly do — ask the bridge for
 // the live session and restore the launcher's one — and renders the refusal for everything that
 // needs the file, with the host's own sentence and the command code it came with.
 //

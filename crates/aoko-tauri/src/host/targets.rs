@@ -3,7 +3,9 @@
 //! The three calls the Loader screen makes. Discovery and injection are the platform's: this
 //! module chooses the implementation for the OS and converts the report, nothing more.
 
-use aoko_platform::{host_executable_dir, inject_bridge, sort_targets, DiscoveryTarget, ProcessInspector};
+use aoko_platform::{
+    host_executable_dir, inject_bridge, sort_targets, DiscoveryTarget, ProcessInspector,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::host::core::Core;

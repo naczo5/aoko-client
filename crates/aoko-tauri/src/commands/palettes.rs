@@ -2,8 +2,8 @@
 //!
 //! `palette_apply` is real, and it goes through `update_profile` rather than writing the
 //! profile itself: one validator, one auto-save slot, one path to the bridge. Selecting or
-//! saving a *user* palette needs `views::palette_store` in `crates/aoko-app` (Phase 4 deletes
-//! that crate), so those two refuse by name rather than writing a second copy of the file.
+//! saving a *user* palette needed `views::palette_store` in `crates/aoko-app`, which the Tauri
+//! migration deleted, so those two refuse by name: this build serves the built-in table only.
 //!
 //! The name is checked against `aoko_protocol::palettes`, never against a list kept here: the
 //! eighteen rows live in the protocol crate so the table is one table for Rust, the contract

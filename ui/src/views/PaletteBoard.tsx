@@ -6,7 +6,7 @@
 // reaches the bridge by the same path as every other setting.
 //
 // The studio edits the ten roles live as a *preview* and refuses to save, because `palette_save`
-// has no store to write to: user palettes live in `views::palette_store` in `crates/aoko-app`.
+// has no store to write to: the user-palette file layer went with `crates/aoko-app`.
 // The refusal is rendered where the button is, so the button is never a silent no-op.
 
 import { useEffect, useState } from 'react';
