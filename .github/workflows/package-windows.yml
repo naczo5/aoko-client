@@ -1,8 +1,8 @@
 name: package windows
 
-# Builds the Windows binary and a zip that can be run: `aoko.exe` plus the two
-# native bridges, which have to sit beside it because the loader picks between
-# them from the detected Minecraft version.
+# Builds the Windows bundle and a zip that can be run: `Aoko.exe` plus the two native
+# bridges, which have to sit beside it because the host picks between them from the
+# detected Minecraft version, plus the overlay face the bridges load by name.
 #
 # This is deliberately its own workflow rather than `release.yml`'s publish step.
 # That file also builds the C++ bridges with a JDK and a hand-unpacked MinGW, and
@@ -10,15 +10,17 @@ name: package windows
 # package an artifact nothing built. Here the bridges are compiled by the steps
 # below: `*.dll` is in `.gitignore`, so a checkout has none.
 #
-# The GUI fonts and the GTB wordlist are `include_bytes!`/`include_str!` in
-# `aoko-app`, so the zip carries no `Data/` directory. The one exception is the
-# in-game overlay face: the C++ bridge rasterises its own ImGui atlas at runtime
-# and can only read a file, so `Manrope-Medium.ttf` ships beside the DLLs.
+# The staging itself is `scripts/package-windows.mjs`, the same script a human runs
+# locally, so a released zip and a local one cannot drift: it copies the six files,
+# refuses to stage a folder without both bridges, and writes the zip.
+#
+# The UI is compiled into the executable (`tauri.conf.json`'s `frontendDist` plus the
+# `custom-protocol` feature), which is why the zip carries no `Data/` directory.
 
 # `workflow_dispatch` is only registered once this file is on the default branch,
-# so the push trigger is what makes it runnable from `rust` today. It fires only
-# when this file itself changes, which during the migration is the only reason to
-# re-run it; the dispatch path is for a ref that wants a zip without an edit.
+# so the push trigger is what makes it runnable from a migration branch today. It
+# fires only when this file itself changes, which is the only reason to re-run it;
+# the dispatch path is for a ref that wants a zip without an edit.
 on:
   push:
     paths:
@@ -32,7 +34,7 @@ on:
       ref:
         description: 'Git ref to build'
         required: false
-        default: rust
+        default: main
         type: string
 
 permissions:
@@ -89,7 +91,20 @@ jobs:
         shell: cmd
         run: .\build_dll.bat
 
-      # Registry and git caches only: a `target` cache for gpui is several
+      - name: set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: install and build the window
+        shell: pwsh
+        run: |
+          npm --prefix ui ci --no-audit --no-fund
+          npm --prefix ui run build
+
+      # Registry and git caches only: a `target` cache for a WebView host is several
       # gigabytes and would be evicted between runs anyway, so the one cold build
       # per package is cheaper than a cache that never hits.
       - name: cache cargo caches
@@ -105,59 +120,27 @@ jobs:
       - name: toolchain
         run: rustup show
 
-      - name: build
-        run: cargo build -p aoko-app --release --bin aoko
+      # `custom-protocol` is the feature `tauri build` would pass: without it the
+      # binary fetches `devUrl` at runtime and the bundle needs a dev server.
+      - name: build the host
+        run: cargo build -p aoko-tauri --release --features custom-protocol
 
       - name: stage the runnable directory
         shell: pwsh
         run: |
-          $stage = Join-Path $env:RUNNER_TEMP 'stage'
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-
-          Copy-Item 'target\release\aoko.exe' $stage
-          # Both bridges ship: the loader selects `bridge_261.dll` for a 26.x or
-          # 1.21 client and `bridge.dll` for everything else, and a game that
-          # names no version falls back to the legacy one. Removing either would
-          # break injection for half the supported versions.
-          Copy-Item 'McInjector\bridge.dll' $stage
-          Copy-Item 'McInjector\bridge_261.dll' $stage
-
-          # The overlay face. Both bridges look for `Manrope-Medium.ttf` beside the
-          # DLL before falling back to ImGui's built-in bitmap font, and without it
-          # the in-game HUD, nametags and module list render in that 13 px fallback:
-          # `bridge_debug.log` said "No overlay font found (Manrope/Minecraftia),
-          # using default ImGui font." The OFL requires the licence to travel with
-          # the font, so `Manrope-OFL.md` ships too.
-          Copy-Item 'McInjector\assets\Manrope-Medium.ttf' $stage
-          Copy-Item 'McInjector\assets\Manrope-OFL.md' $stage
-
-          $readme = @'
-          aoko — Rust/GPUI host
-
-          Run aoko.exe. Keep bridge.dll and bridge_261.dll beside it: they are the
-          native bridges, and which one loads is decided by the Minecraft version
-          detected in the client's command line.
-
-          Keep Manrope-Medium.ttf beside them too. The in-game overlay loads it by
-          name from the bridge's own folder; without it the HUD, nametags and module
-          list fall back to ImGui's small bitmap face. Manrope-OFL.md is its licence
-          and has to travel with it.
-
-          The first launch writes its profile under %APPDATA%\Aoko. No installer, no
-          runtime to install: the GUI fonts and the word list are compiled into the
-          exe.
-          '@
-          Set-Content -LiteralPath (Join-Path $stage 'README.txt') -Value $readme -Encoding utf8
-
-          Get-ChildItem $stage | Format-Table Name, Length
-
-      - name: zip
-        shell: pwsh
-        run: |
           $label = if ('${{ inputs.tag }}') { '${{ inputs.tag }}' } else { 'dev' }
+          $stage = Join-Path $env:RUNNER_TEMP 'Aoko'
           $zip = Join-Path $env:GITHUB_WORKSPACE "aoko-$label-windows.zip"
-          Compress-Archive -Path (Join-Path $env:RUNNER_TEMP 'stage\*') -DestinationPath $zip
-          Get-Item $zip | Format-Table Name, Length
+          node scripts/package-windows.mjs --out $stage --zip $zip
+          if ($LASTEXITCODE -ne 0) { throw "staging failed (exit $LASTEXITCODE)" }
+
+          # The bundle is exactly these six names; a seventh means the staging rotted,
+          # a missing one means it cannot run or cannot inject.
+          $expected = 'Aoko.exe', 'bridge.dll', 'bridge_261.dll', 'Manrope-Medium.ttf', 'Manrope-OFL.md', 'README.txt'
+          foreach ($name in $expected) {
+            if (-not (Test-Path (Join-Path $stage $name))) { throw "the bundle is missing $name" }
+          }
+          Get-ChildItem $stage | Format-Table Name, Length
           "AOKO_ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: upload the artifact

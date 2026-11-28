@@ -15,6 +15,13 @@ path = "src/main.rs"
 name = "aoko_tauri"
 path = "src/lib.rs"
 
+[features]
+# The packaged build. `tauri build` compiles this crate with `--features custom-protocol`
+# and fails if the feature does not exist; without it the binary loads `devUrl` at
+# runtime instead of the `ui/dist` bytes compiled into the executable, which is the
+# difference between a window that needs `vite` running and one that ships alone.
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

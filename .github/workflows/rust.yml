@@ -1,14 +1,13 @@
 name: rust
 
-# Gates for the Rust workspace. The toolchain is pinned by rust-toolchain.toml
-# (1.100.0, rustfmt + clippy), which matches the revision the vendored GPUI
-# expects, so no step here selects a version.
+# Gates for the Rust workspace and the window it serves. The toolchain is pinned by
+# rust-toolchain.toml (1.100.0, rustfmt + clippy), so no step here selects a version.
 #
-# Every command in this file has been run by hand against this tree; see section
-# 10 of MIGRATION_ARCHITECTURE.md for what each gate means and which exceptions
-# are permitted. The one thing CI deliberately does not do is assert timings:
-# shared runners are too noisy for that, so performance work is measured out of
-# band and CI only compiles the benchmarks.
+# Every command in this file has been run by hand against this tree; see section 10 of
+# MIGRATION_ARCHITECTURE.md for what each gate means and which exceptions are permitted.
+# The one thing CI deliberately does not do is assert timings: shared runners are too
+# noisy for it, so performance work is measured out of band and CI only compiles the
+# benchmarks.
 
 on:
   push:
@@ -43,18 +42,29 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
-      # gpui_linux links X11, Wayland, fontconfig/freetype, EGL and Vulkan, and
-      # the workspace probes them through pkg-config.
+      # The host is a Tauri window: wry/tao link GTK 3 and WebKitGTK, and the
+      # protocol crate needs nothing else. `ui/dist` is built by the step below so a
+      # `custom-protocol` build has assets to embed; the plain `cargo test` does not
+      # need them.
       - name: system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev \
-            libfontconfig1-dev libfreetype6-dev \
-            libegl1-mesa-dev libvulkan-dev \
+            pkg-config build-essential \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
             libssl-dev
+
+      - name: set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: install and build the window
+        run: |
+          npm --prefix ui ci --no-audit --no-fund
+          npm --prefix ui run build
 
       - name: toolchain
         run: rustup show
@@ -72,6 +82,57 @@ jobs:
 
       - name: tests
         run: cargo test --workspace
+
+  ui:
+    name: window and IPC contract
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config build-essential \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
+            libssl-dev
+
+      - name: toolchain
+        run: rustup show
+
+      - name: install
+        run: npm --prefix ui ci --no-audit --no-fund
+
+      - name: types
+        run: npm --prefix ui run typecheck
+
+      - name: bundle
+        run: npm --prefix ui run build
+
+      - name: the window's IPC contract, from Rust
+        run: cargo test -p aoko-tauri --test ipc_contract
+
+      - name: the window's IPC contract, from TypeScript
+        run: npm --prefix ui run test:contract
+
+      # The two halves above compare the committed snapshot; this is what proves the
+      # snapshot still describes the Rust DTOs.
+      - name: snapshot currency
+        run: |
+          cargo run -q -p aoko-tauri --bin ipc_snapshot > /tmp/contract.snapshot.json
+          diff -q /tmp/contract.snapshot.json ui/src/ipc/contract.snapshot.json
+
+      # The packaged path: `frontendDist` is resolved relative to tauri.conf.json,
+      # which is the defect Phase 4 fixed. `generate_context!` is where a wrong path
+      # fails, so a `cargo check` with the feature is enough to keep it fixed.
+      - name: the packaged asset path resolves
+        run: cargo check -p aoko-tauri --features custom-protocol
 
   windows-suite:
     name: windows suite under wine
@@ -138,68 +199,3 @@ jobs:
         env:
           CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER: wine
         run: cargo test -p aoko-platform --target x86_64-pc-windows-gnu
-
-  capture:
-    name: headless capture smoke
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: cache cargo and target
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-capture-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-capture-cargo-
-
-      - name: system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev \
-            libfontconfig1-dev libfreetype6-dev \
-            libegl1-mesa-dev libvulkan-dev \
-            libssl-dev \
-            mesa-vulkan-drivers
-
-      # The harness renders through the headless path, so it needs a software
-      # Vulkan driver rather than a display. Verified locally with DISPLAY and
-      # WAYLAND_DISPLAY unset: nine PNGs, no window.
-      - name: render nine screens
-        run: |
-          cargo run -p aoko-app --features capture -- \
-            --capture-screenshots "$RUNNER_TEMP/capture"
-          count=$(find "$RUNNER_TEMP/capture" -name '*.png' | wc -l)
-          test "$count" -eq 9 || { echo "expected 9 screens, got $count"; exit 1; }
-
-      # The same nine screens in a handful of the eighteen built-in palettes, so a
-      # theme can be reviewed without a local build. The list is a shell loop rather
-      # than a job matrix on purpose: the job's name is what the branch protection
-      # and the PR's checks list are keyed on, and a matrix would rename it once per
-      # theme. Six palettes is enough to see the range — the default, three dark
-      # neutrals, and two with a strong accent.
-      - name: render the same screens in six palettes
-        run: |
-          for theme in "Slate" "Ink" "Steel" "Nord" "Cherry" "Aubergine"; do
-            out="$RUNNER_TEMP/themes/$theme"
-            mkdir -p "$out"
-            cargo run -p aoko-app --features capture -- \
-              --capture-screenshots "$out" --theme "$theme"
-            count=$(find "$out" -name '*.png' | wc -l)
-            test "$count" -eq 9 || { echo "expected 9 screens for $theme, got $count"; exit 1; }
-          done
-
-      - name: upload screenshots
-        uses: actions/upload-artifact@v4
-        with:
-          name: screens
-          path: |
-            ${{ runner.temp }}/capture/*.png
-            ${{ runner.temp }}/themes/**/*.png
-          if-no-files-found: error

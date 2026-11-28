@@ -52,6 +52,8 @@ Desktop.ini
 
 # ── Rust build outputs ───────────────────────────────────────────
 target/
+# `scripts/package-windows.mjs` stages the runnable Windows folder here.
+/dist/
 
 # Internal gate reviews are kept locally as evidence and are not published.
 GATE*.md

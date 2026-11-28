@@ -129,17 +129,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           throw @"
-          Rust release packaging is not implemented yet, so this job stops here instead of
-          publishing an artifact nothing built.
+          This job stops before publishing, on purpose: the artifact now exists, but the live
+          Windows smoke gate has not been run against it.
+
+          Building and packaging the Rust + Tauri app is implemented: run the
+          `package windows` workflow with the tag and it builds the bridges, the window and the
+          host, stages the bundle through scripts/package-windows.mjs, and attaches the zip. The
+          steps here stop short of that so a tag cannot publish an artifact nobody has launched.
+
+          What has to happen first: docs/rust/WINDOWS_SMOKE.md, rows 1 to 8, on Windows with
+          Lunar Client and both bridges, recorded in the release notes.
 
           What this job used to do, and where it went: build_exe.bat published the C# host,
           build_release.bat packaged that publish output, and scripts/New-GitHubRelease.ps1
-          zipped and released it. All three went with Aoko/ in 42d4072. Note also that
-          McInjector/build.bat still copies its DLLs into ..\Aoko\bin\..., so the native step
-          above leaves them in McInjector/.
+          zipped and released it. All three went with Aoko/ in 42d4072, and the Rust + Tauri
+          replacement is package-windows.yml. Note also that McInjector/build.bat still copies
+          its DLLs into ..\Aoko\bin\..., so the native step above leaves them in McInjector/.
 
-          See MIGRATION_ARCHITECTURE.md §9 trade-off 3. Until a Rust packaging step replaces
-          this, a release tag must not be pushed.
+          See MIGRATION_ARCHITECTURE.md §9 trade-off 3.
           "@
 
       - name: Refresh docs and Scoop manifest
