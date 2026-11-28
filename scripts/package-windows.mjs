@@ -32,10 +32,20 @@ const BRIDGES = ['bridge.dll', 'bridge_261.dll'];
 /** The overlay face and its licence; both bridges read the TTF by name from their own folder. */
 const ASSETS = ['Manrope-Medium.ttf', 'Manrope-OFL.md'];
 
+/**
+ * The WebView2 loader. A MinGW (`*-windows-gnu`) build imports it as a DLL, while an MSVC build
+ * links it in statically. Cargo drops the DLL beside the executable, so it is copied from there;
+ * an executable that imports it without one beside it dies at launch with "WebView2Loader.dll
+ * was not found".
+ */
+const WEBVIEW_LOADER = 'WebView2Loader.dll';
+
 const README = `aoko — Rust + Tauri host
 
 Run Aoko.exe. There is no installer and nothing to install first: the window, its fonts and
 the word list are compiled into the executable.
+
+Keep WebView2Loader.dll beside it when the bundle has one. Aoko.exe fails to start without it.
 
 Keep bridge.dll and bridge_261.dll beside it. Which one is injected is decided by the
 Minecraft version detected in the client's command line: bridge_261.dll for 26.x and 1.21.x,
@@ -222,6 +232,16 @@ function main() {
   const staged = [];
   copyFileSync(executable, join(options.out, 'Aoko.exe'));
   staged.push({ name: 'Aoko.exe', path: join(options.out, 'Aoko.exe'), from: executable });
+
+  if (readFileSync(executable).includes(Buffer.from(WEBVIEW_LOADER))) {
+    const loader = join(dirname(executable), WEBVIEW_LOADER);
+    if (!existsSync(loader)) {
+      console.error(`${executable} imports ${WEBVIEW_LOADER}, but none sits beside it; rebuild the target so cargo emits it`);
+      process.exit(1);
+    }
+    copyFileSync(loader, join(options.out, WEBVIEW_LOADER));
+    staged.push({ name: WEBVIEW_LOADER, path: join(options.out, WEBVIEW_LOADER), from: loader });
+  }
 
   const missing = [];
   for (const bridge of BRIDGES) {
