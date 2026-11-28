@@ -11,10 +11,9 @@ Operating guide for coding agents working in `aoko-client` (`legoclickerC`). Bui
    - `java-to-jni-port`: Translate in-JVM Java (event buses, Mixins, mapping wrappers) into JNI/C#; unwrap to vanilla APIs.
    - `add-client-module`: `ModuleCatalog` first, then UI / Profile / TCP / string-list capabilities / bridges.
    - `diagnose-bridge-crash`: Root-cause runbook for JVM `hs_err` crash dumps and bridge debug logs.
-   - `release-verification`: PR compile gate vs `New-GitHubRelease.ps1` on `main` (stable) or `dev` with `-Beta`.
-   - `gui-media-showcase`: Regenerate external GUI screenshots, smooth MP4 video tours, and animated GIFs using `scripts\New-GuiScreenshots.ps1`.
+   - `release-verification`: PR compile gate and the release runbook — the tagged `package windows` workflow builds and uploads the release zip.
    - `write-docs`: README, website/docs site, AGENTS.md, and skills stay aligned with current modules; silent on removals.
-   - `design-aesthetic`: Visual design, typography, color palettes, and UI/UX aesthetic rules across website, docs, WPF GUI, and overlays (Mahoyo / Tsukihime blue glass style).
+   - `design-aesthetic`: Visual design, typography, color palettes, and UI/UX aesthetic rules across website, docs, app GUI, and overlays (Mahoyo / Tsukihime blue glass style).
    - `karpathy-guidelines`: Behavioral guidelines for simpler, surgical code changes.
    - `unslop`: Cut AI tells and promotional puffery from any writing, docs, and communication.
 2. `README.md` — user-facing feature list and quick start.
@@ -94,16 +93,14 @@ Run from repository root. Prefer PowerShell for compound commands.
 - Build 1.8.9 bridge only: `McInjector\build.bat`
 - Build 26.1 bridge only: `McInjector\build_261.bat`
 
-Bridge build scripts auto-copy output to `McInjector/` and to the stale `Aoko\bin\...` folders; only
-`McInjector\bridge.dll` / `bridge_261.dll` are read by the packaging script.
+Bridge build scripts write output to `McInjector\bridge.dll` / `bridge_261.dll`; those are
+the files the packaging script reads.
 
 ### Releases
 
 - The working path is the workflow: **Actions → package windows**
   (`.github/workflows/package-windows.yml`), run with the tag to attach the zip to. It builds the
   bridges, the window and the host, then stages and zips through `scripts/package-windows.mjs`.
-- `scripts/New-GitHubRelease.ps1` still calls `build_release.bat`, which went with the C# host; it
-  throws at its first check. Do not run it until it is ported to the packaging script.
 - `release.yml` builds the bridges and then stops before publishing, on purpose: publishing waits on
   the live Windows smoke gate in `docs/rust/WINDOWS_SMOKE.md`.
 - Release notes: short 4–6 bullet diff from the previous release; list new modules explicitly, omit
@@ -166,16 +163,16 @@ Bridge build scripts auto-copy output to `McInjector/` and to the stale `Aoko\bi
 
 ## Configuration Sync
 
-When adding or modifying a module or setting, start in `crates/aoko-protocol/src/module_catalog.rs`, then update every surface that entry requires (see `add-client-module` skill for the managed-era list). In this workspace the layers are:
+When adding or modifying a module or setting, start in `crates/aoko-protocol/src/module_catalog.rs`, then update every surface that entry requires (see `add-client-module` skill). In this workspace the layers are:
 1. `module_catalog` registration in `crates/aoko-protocol/src/module_catalog.rs` (id, surfaces, overlay probe, DevOnly/ManagedOnly)
 2. The controller property and its switch in `crates/aoko-core/src/app.rs`
 3. Profile save/load and the patch key list in `crates/aoko-protocol/src/profile.rs` (`apply_patch`, `patch_keys`)
 4. The TCP **config** payload in `crates/aoko-core/src/config_map.rs` — its test asserts every key has a live source, in both directions
-5. `bridge_capabilities.h` plus `crates/aoko-platform`'s capability tables **string lists** (not bitflags) if gating changes
+5. `bridge_capabilities.h` plus the capability name lists in `crates/aoko-protocol/src/capabilities.rs` **string lists** (not bitflags) if gating changes
 6. Keybind dispatch in `crates/aoko-core/src/runtime/keys.rs` if the module is keybindable
 7. Bridge `ParseConfig` / logic / overlay `pushMod` in `bridge.cpp` / `bridge_261.cpp`
 8. Inbound JVM fields: bridge JSON → the game-state types in `crates/aoko-protocol`, plus the capabilities `state` list
-9. The card and its controls in `ui/src/data/tabs.ts` and `ui/src/views/ModuleCard.tsx`
+9. The card and its controls in `ui/src/data/tabs.ts` and `ui/src/views/ModuleTab.tsx`
 
 Hotbar, use-item, attack, or inventory modules must follow `packet-and-call-hygiene` (AutoRod/AutoTool exclusive slot lockouts). Overlay drawing stays draw-only unless the module owns mutation.
 
@@ -191,7 +188,6 @@ Hotbar, use-item, attack, or inventory modules must follow `packet-and-call-hygi
 - `JNIEnv*` is thread-local. Never use across threads. Always call `AttachCurrentThread` from non-render worker threads.
 - Module JNI cadences are independent wall-clock intervals in `telemetry_schedule.h`. Never `Sleep(moduleA || moduleB ? 5 : 50)` and never tick modules from `wglSwapBuffers` / present. Enabling SpeedBridge must not accelerate overlay scans or `ReadGameState`.
 - `bridge_261.cpp` fallback-array parsing: Yarn names MUST be checked first, then Mojmap.
-- `build_release.bat` already runs `build_dll.bat` and copies DLLs from `McInjector\`. Everyday PRs do not need it. Publishing a GitHub release uses `scripts\New-GitHubRelease.ps1`, which calls `build_release.bat` itself.
 
 ## Git & Branch Policy
 

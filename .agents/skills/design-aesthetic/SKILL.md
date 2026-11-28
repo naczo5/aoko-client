@@ -5,7 +5,7 @@ description: >-
   aesthetic rules for Aoko. Covers TYPE-MOON inspired visual novel aesthetics
   (Witch on the Holy Night / Mahoyo, Tsukihime: A piece of blue glass moon),
   deep midnight backdrops, luminous cyan/blue glass, crimson/coral accents,
-  editorial typography, and cinematic motion across the website, docs, WPF GUI,
+  editorial typography, and cinematic motion across the website, docs, app GUI,
   and overlays.
 ---
 
@@ -16,7 +16,7 @@ description: >-
 A control panel is read in a glance while a game runs in another window. Every element has to earn its place. These rules win over every aesthetic rule below.
 
 1. **Ask of every line: does the user want to see this, is it worth knowing, does it need a description?** If any answer is no, delete it.
-2. **No subtitles by default.** Tab headers, cards and settings get a label and nothing under it. A description is allowed only when the name cannot say what the control does or when a wrong setting is costly (a risk warning, a destructive action). Aim for fewer than one in ten controls having one. The WPF client had almost none, and that is the bar.
+2. **No subtitles by default.** Tab headers, cards and settings get a label and nothing under it. A description is allowed only when the name cannot say what the control does or when a wrong setting is costly (a risk warning, a destructive action). Aim for fewer than one in ten controls having one. The deleted WPF client had almost none, and that is the bar.
 3. **No eyebrows.** No small label above a title that repeats the title or its category ("CLICKING" over "Combat", "AUTOCLICKER" over "AutoClicker").
 4. **No stat chips or pills.** Do not show module counts, "N on", "42 modules", version strings, addresses, sequence numbers or state age. The connection state to the game appears once, as plain text with a dot, and nowhere else.
 5. **No developer copy in user text.** Never expose implementation facts ("writes one bit of the config frame", "deleted with the GPUI host", "mocked host", "read by the click loop"). A feature that does not exist yet is hidden, not shown with an explanation.
@@ -185,19 +185,10 @@ Layer web pages and visual presentations using depth planes:
   - Mac/terminal header bar with subtle red/yellow/green starlight dots.
   - Background `rgba(8, 20, 31, 0.92)` with crisp hairline border and starlight prompt markers (`PS C:\>`).
 
-### B. Desktop GUI (WPF `Aoko/MainWindow.xaml`, Tauri `ui/`)
+### B. Desktop GUI (Tauri `ui/`)
 
-- **Root Window:** `#0A0B0F` solid background with `#12141A` inner card panels.
 - **Accent Theme:** Blue by default (`#7F9EFF` family on slate-indigo fills). Coral (`#C7625A`) is an optional palette only.
 - **Tauri GUI (`ui/`), the "Frost" direction:** top bar with the nine tab names, no sidebar and no footer. Module tabs are a list (name and switch per row) beside a detail pane for the selected module. One sans family (Instrument Sans), sentence case, large slider readouts, segmented controls for three options or fewer. Default palette is `Frost Night` (dark blue); `Frost` is the light one. Every built-in palette goes through the same tokens, so any of them works. The connection status in the bar is also the way to pick a game window.
-- **Sliders (`DarkSlider`):**
-  - Track: Thin, rounded `#181B22` bar.
-  - Active fill: Accent brush (`#C7625A` or `#7F9EFF`).
-  - Thumb: Sleek vertical pill with subtle drop shadow that scales smoothly on hover/drag (`ScaleX=1.4, ScaleY=1.15`).
-- **Module Switches (`ModuleSwitch`):**
-  - Pill track with smooth spring animation on toggle.
-  - Thumb transitions smoothly to white on active state with accent glow.
-- **Scrollbars:** Ultra-thin (4px) minimalist track with glowing accent thumb (`CornerRadius="2"`, subtle drop shadow).
 
 ### C. In-Game Overlay & ImGui HUD (`McInjector/`)
 
@@ -253,4 +244,4 @@ When building or reviewing any visual surface in Aoko:
 - [ ] **Contrast & Legibility:** Text is effortlessly legible on dark surfaces without harsh blinding white glare.
 - [ ] **Micro-Interactions:** Hover states and transitions are smooth, tactile, and fast (<250ms).
 - [ ] **Atmospheric Depth:** Backgrounds possess depth (radial light, subtle starlight, moonlight haze).
-- [ ] **Platform Consistency:** Visual identity feels unified across website, docs, WPF GUI, and overlays.
+- [ ] **Platform Consistency:** Visual identity feels unified across website, docs, app GUI, and overlays.

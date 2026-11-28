@@ -10,8 +10,8 @@ description: >-
 # Writing Aoko Documentation
 
 Docs describe the **current** product. Source of truth is the running client:
-`ModuleCatalog`, `Clicker` properties, WPF labels, and bridge capabilities — not
-older markdown.
+the module catalog, the module controllers' properties, the card labels, and
+bridge capabilities — not older markdown.
 
 Then follow **add-client-module** if the code is also changing.
 
@@ -40,10 +40,10 @@ README only if it is a headline feature).
 
 Before writing, read the implementation, not the previous sentence in the docs.
 
-* **Modules:** `Aoko/Core/ModuleCatalog.cs` is the registry. Public docs cover
+* **Modules:** `crates/aoko-protocol/src/module_catalog.rs` is the registry. Public docs cover
   user-visible modules. Skip `DevOnly` entries unless they are shown in the GUI.
 * **Settings:** names, ranges, and defaults from `Clicker` / Profile setters and
-  the XAML card — not from memory. Version gates from capabilities, not from an
+  the card spec — not from memory. Version gates from capabilities, not from an
   old “1.8.9 only” line.
 * **Behavior:** document what the module does now. If getting-started and the GUI disagree,
   fix the page.
@@ -79,7 +79,7 @@ Good: `dotnet test` passes.
 Bad: listing every JSON key in a user guide  
 Good: the setting label the GUI shows, plus what it does.
 
-Agent skills may cite files agents must edit (`ModuleCatalog.cs`, `ParseConfig`).
+Agent skills may cite files agents must edit (`module_catalog.rs`, bridge `ParseConfig`).
 They still should not sprinkle unrelated test class names into checklists.
 
 ### Tone and shape

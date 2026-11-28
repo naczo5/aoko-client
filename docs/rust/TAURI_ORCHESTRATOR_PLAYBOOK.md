@@ -44,7 +44,7 @@ Never infer how a module works from docstrings or migration summaries. Always re
    - `git show dev:Aoko/MainWindow.xaml.cs`
 2. **Bridge wire ground truth:** `McInjector/src/main/cpp/bridge.cpp`, `McInjector/src/main/cpp/bridge_261.cpp`, and `docs/rust/WIRE_CONTRACT.md`.
 3. **Visual ground truth:**
-   - Layout density, spacing, and control grouping: `screenshots/121_gui.png` and `git show dev:Aoko/MainWindow.xaml`.
+   - Layout density, spacing, and control grouping: `git show dev:Aoko/MainWindow.xaml`.
    - Palette, typography, glass surfaces, and borders: `.agents/skills/design-aesthetic/SKILL.md`.
    - Complete control inventory: `docs/rust/UI_INVENTORY.md`.
 

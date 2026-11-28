@@ -550,8 +550,7 @@ deliberately not smuggled into this phase. The code is recoverable from
 - **Inherited debt, unchanged and still open:** the eight `CORE_AUDIT.md` §5 symbols with no
   production caller; `perfDiagnostics` with no config-frame key; the aim-assist/triggerbot/chest
   stealer/refill/pixel-party e2e gap; the `actions::account_and_server_commands_reach_the_link`
-  flake; `window_control` with no test; `scripts/New-GitHubRelease.ps1` still calling the deleted
-  `build_release.bat`.
+  flake; `window_control` with no test.
 - **The 500-line cap now holds in `aoko-tauri` too.** `host/ops.rs` was 573 lines at `0478aad` and
   595 after this phase's string edits; its `#[cfg(test)] mod tests` moved to
   `crates/aoko-tauri/src/host/ops/tests.rs`, leaving `ops.rs` at 419 and the test module at 175. The

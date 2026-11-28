@@ -22,7 +22,7 @@ pnpm-debug.log*
 # macOS
 .DS_Store
 
-# The repository root .gitignore ignores all *.md files; the docs content
-# under this project must be tracked, so re-include it here.
+# Docs content under this project must stay tracked, so re-include it in case
+# markdown ends up ignored globally.
 !src/content/docs/**/*.md
 

@@ -221,7 +221,7 @@ first, and `Vec::clear` keeps the allocation, so no count in this document moved
   governs allocation behaviour; a slower allocation-free path would still satisfy it.
   The managed host was not measured on this machine.
 - **They do not prove a wire-format or behaviour change was safe.** The parity evidence
-  is `MIGRATION_PARITY.md`, `docs/rust/WIRE_CONTRACT.md` and the test suite. Four
+  is `docs/rust/WIRE_CONTRACT.md` and the test suite. Four
   behavioural paths changed shape here — the GTB memo, the codec's merge, the
   complete-frame decode and the loop's default state — and every one of them is
   covered by tests that predate this phase.

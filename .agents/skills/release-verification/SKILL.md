@@ -7,87 +7,40 @@ description: >-
 
 # Release & Build Verification
 
-Run from the repository root. Close Minecraft and `Aoko.exe` first so DLLs are
-not locked.
+Run from the repository root. Close Minecraft and any running `Aoko.exe` first so
+files are not locked.
 
 ---
 
 ## 1. Default gate (PRs and everyday verification)
 
 ```
-[1. Native tests] ──> [2. C# tests] ──> [3. Native compile]
+[cargo fmt] ──> [cargo clippy] ──> [cargo test] ──> [ui gates] ──> [ipc contract]
 ```
 
-```powershell
-.\McInjector\run_tests.bat
-dotnet test .\Aoko.Tests\Aoko.Tests.csproj
-.\build_dll.bat
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+npm --prefix ui run typecheck && npm --prefix ui run build && npm --prefix ui run test:contract
+cargo test -p aoko-tauri --test ipc_contract
 ```
 
-`build_dll.bat` builds `bridge.dll` and `bridge_261.dll` and copies them into
-`Aoko\bin\Debug\`, `Release\`, and related output folders. Confirm the copies
-are newer than the source change.
-
-Do **not** run `build_release.bat` or the GitHub release script for ordinary PRs.
+Everyday PRs stop at the gates above; do not package a release.
 
 ---
 
-## 2. Publish a GitHub release
+## 2. Publish a release
 
-`scripts\New-GitHubRelease.ps1` is the shared build/publish path: it
-checks the release branch is clean and matches origin, runs
-`build_release.bat` (which already builds both bridges then publishes), zips
-`Aoko_Release` as `Aoko.zip`, and creates the GitHub release with `gh`.
+The working path is the workflow: **Actions → package windows**
+(`.github/workflows/package-windows.yml`), run with the tag to attach the zip to.
+It builds the bridges, the window and the host, then stages and zips through
+`scripts/package-windows.mjs`. `release.yml` stops before publishing on purpose:
+publishing waits on the live Windows smoke gate in `docs/rust/WINDOWS_SMOKE.md`.
 
-```powershell
-.\McInjector\run_tests.bat
-dotnet test .\Aoko.Tests\Aoko.Tests.csproj
-.\scripts\New-GitHubRelease.ps1 -Version 0.x.y
-```
-
-Optional: `-Draft` for a draft release. Requires `gh` authenticated, and a
-stable **must run on `main`**. Do not create stable releases from `dev`. Do not
-merge or push `main` unless the user explicitly asked.
-
-### Beta releases from `dev`
-
-Use `-Beta` to publish the current `dev` branch as an opt-in pre-release:
-
-```powershell
-.\scripts\New-GitHubRelease.ps1 -Version 0.x.y -Beta
-```
-
-The script requires `dev` to be clean and match `origin/dev`, tags the release
-`v0.x.y-beta`, sets the GitHub prerelease flag, and targets `dev`. The Scoop
-workflow skips prereleases, so the stable channel is unaffected. Bump `-Version`
-for each new beta; an existing tag fails the release.
-
-### CI release workflow
-
-`.github/workflows/release.yml` builds on `windows-latest`, runs the native and
-C# tests, then calls `New-GitHubRelease.ps1`. Prefer it for releases so the
-artifacts are built and tested on Windows.
-
-- Manual: **Actions → Build and publish release**, choose `beta` (builds `dev`)
-  or `stable` (builds `main`), version, draft, and optional notes.
-- Tag: create an **annotated** tag whose message is the release body, then push
-  it. The workflow uses the tag message as the notes; a lightweight tag falls
-  back to generated notes. Tag `v<version>-beta` on `dev` or `v<version>` on
-  `main`. The tag must contain the workflow file; the script accepts detached
-  CI tag checkouts when the commit is reachable from the release branch. Tag
-  pushes publish immediately; set the repository variable
-  `RELEASE_DRAFT_OVERRIDE=true` (then delete it) to create the release as a
-  draft instead.
-
-  ```powershell
-  git tag -a v0.x.y-beta -F notes.md
-  git push origin v0.x.y-beta
-  ```
-- `workflow_dispatch` only appears after the workflow exists on the default
-  branch. Tag pushes work from `dev` immediately.
-- Releases created with the default `GITHUB_TOKEN` do not emit a `release`
-  event, so the workflow explicitly dispatches `docs.yml` and `scoop.yml` after
-  publishing. Scoop skips prereleases.
+- Manual: **Actions → package windows**, run with the tag.
+- Releases go out from clean `main`; betas from `dev` (tag `v<version>-beta`).
+- Do not merge or push `main` unless the user explicitly asked.
 
 ### Release notes style
 
@@ -103,36 +56,19 @@ Write the diff from the previous release, not a changelog of every commit.
 - No marketing language. Plain, factual wording.
 - End with a single `**Full Changelog**: https://github.com/naczo5/aoko-client/compare/<previous>...<tag>` line.
 
-Example:
-
-```markdown
-- New modules: Fast Place, No Hurt Cam, Sprint, TNT Timer, WTap, Jump Reset, Hit Select, Trajectories, Murder Mystery, Break Progress
-- New Beta tab for untested modules; use at your own risk. Kill Aura moved there (still requires Dev Mode)
-- HUD rendering refresh: shared ImGui layer, live latency/brand/FPS watermark, glass module rows, restyled player/GTB/Pixel Party/Block ESP/HUD editor panels, bundled Manrope font
-- HUD layout: module rows sort by full width including tags; right-anchored lists stay put when resizing
-- Overlay stability: lower driver risk and a no-overlay safe mode
-
-**Full Changelog**: https://github.com/naczo5/aoko-client/compare/v11.6...v11.7-beta
-```
-
-Pass notes to the script with `-NotesFile <path>`; otherwise GitHub generates
-them.
-
-Do not call `build_release.bat` yourself when using this script; the script
-already invokes it.
-
-The published `Aoko.zip` is enough. The release workflow dispatches the docs
-and Scoop workflows after publishing (bot-created releases do not emit release
-events). Do not run bucket/manifest scripts as part of the release.
+The published zip is enough. The Scoop manifest updates on release publish
+(`scoop.yml` listens for the `published` event); docs deploy on push. Do not run
+bucket/manifest scripts as part of the release.
 
 ---
 
 ## 3. Checklist
 
-- [ ] Native tests exit 0
-- [ ] `dotnet test` passes (includes `ModuleRegistrationTests`)
-- [ ] Everyday PRs: `build_dll.bat` only
-- [ ] Shipping: `release.yml` CI workflow, or `New-GitHubRelease.ps1` on clean `main` matching origin
-- [ ] Beta shipping: `release.yml` beta/tag, or `New-GitHubRelease.ps1 -Beta` on clean `dev` matching origin (tag `v<version>-beta`)
+- [ ] `cargo fmt --all -- --check` exits 0
+- [ ] `cargo clippy --workspace --all-targets -- -D warnings` passes
+- [ ] `cargo test --workspace` passes (includes the IPC contract)
+- [ ] `npm --prefix ui run typecheck` / `build` / `test:contract` pass
+- [ ] Native bridge harness exits 0: `McInjector\run_tests.bat`
+- [ ] Shipping: the tagged `package windows` workflow run
 - [ ] Release body: short bullet list in the existing style, with Full Changelog last
-- [ ] No locked `Aoko.exe` / Minecraft holding the DLLs
+- [ ] No locked `Aoko.exe` / Minecraft holding the files

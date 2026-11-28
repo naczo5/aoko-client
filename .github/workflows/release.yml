@@ -140,11 +140,11 @@ jobs:
           What has to happen first: docs/rust/WINDOWS_SMOKE.md, rows 1 to 8, on Windows with
           Lunar Client and both bridges, recorded in the release notes.
 
-          What this job used to do, and where it went: build_exe.bat published the C# host,
-          build_release.bat packaged that publish output, and scripts/New-GitHubRelease.ps1
-          zipped and released it. All three went with Aoko/ in 42d4072, and the Rust + Tauri
-          replacement is package-windows.yml. Note also that McInjector/build.bat still copies
-          its DLLs into ..\Aoko\bin\..., so the native step above leaves them in McInjector/.
+          What this job used to do, and where it went: build_exe.bat published the C# host and
+          build_release.bat packaged that publish output; both went with Aoko/ in 42d4072, and
+          scripts/New-GitHubRelease.ps1 — which zipped and released it — is deleted; its checks
+          cannot run against the Rust host. McInjector/build.bat writes its DLLs to McInjector/
+          and copies nowhere else, so the native step above leaves them in McInjector/.
 
           See MIGRATION_ARCHITECTURE.md §9 trade-off 3.
           "@

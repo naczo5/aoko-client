@@ -11,7 +11,7 @@ does not give an equivalent.
 
 Read `MIGRATION_ARCHITECTURE.md` §2 (crate map, line 34; placement rule, line 36), §6 (UI performance
 rules, line 196), §7 (pinning) and §8 (arbitrations, line 218) before acting on anything here.
-`GPUI_API_NOTES.md` is the API contract for the pinned revision; every GPUI claim below was
+Every GPUI claim below was
 re-verified against the local checkout at
 `~/.cargo/git/checkouts/zed-a70e2ad075855582/5526444/` and carries a `crates/...` path.
 
@@ -48,7 +48,7 @@ referenced nowhere, and every one of the 13 `<ComboBox` openings carries `DarkCo
 | --- | --- | --- | --- | --- | --- |
 | 1 | App shell, two-state (loader ↔ control panel) | `Aoko/MainWindow.xaml:306` (`LoaderPanel`), `:344` (`ControlPanel`) | Two siblings in one `Grid`, `Visibility` swapped in code (`MainWindow.xaml.cs:469-492`) | Two branches in `Render`. `Render::render` returns one concrete `impl IntoElement`, so both branches must produce the same type — `.into_any_element()` at the top level, or two root entities | medium |
 | 2 | Tab bar (left rail) | `Aoko/MainWindow.xaml:186` (rail `Border`), `:298` (items host) | `TabControl` with `ControlCenterTabControlStyle` (`:176`) + `ItemContainerStyle` (`ControlCenterTabItemStyle`, `:66`). Rail 176 px + 10 px gap + content (`:181-183`); each item 150 wide, `MinHeight=50`, radius 10 (`:82-86`) | No `TabControl`. A `flex_col` of `.id(..)` divs, selected state in the entity, `hover()`/`group_hover()` for the wash. See §5.2 | medium |
-| 3 | Rail search button | `Aoko/MainWindow.xaml:199` (`ModuleSearchButton`) | Inline `Button` `Style` with `ControlTemplate`, search glyph as `Path` geometry (`:242-244`), `ctrl k` hint | `div()` + an SVG asset for the glyph (`svg().path(..)`, `GPUI_API_NOTES.md` §7) + text. No `Path`-geometry element is documented at the pin — `needs verification`. Ghost hover is `hover()` | low |
+| 3 | Rail search button | `Aoko/MainWindow.xaml:199` (`ModuleSearchButton`) | Inline `Button` `Style` with `ControlTemplate`, search glyph as `Path` geometry (`:242-244`), `ctrl k` hint | `div()` + an SVG asset for the glyph (`svg().path(..)`) + text. No `Path`-geometry element is documented at the pin — `needs verification`. Ghost hover is `hover()` | low |
 | 4 | Update status button | `Aoko/MainWindow.xaml:265` (`UpdateStatusButton`), text at `:272`, `:278` | `Button` with two stacked `TextBlock`s, filled by `SetUpdateStatus` | Same shape; copy is dynamic, see §4 | low |
 | 5 | Module card | `Aoko/MainWindow.xaml:356` (`AutoClickerCard`) | `Border` + `ControlCardStyle` (`:53`): `PanelBrush`, radius 6, padding 12, 1 px `SliderBgBrush` border, hover border → `SliderFgBrush` | `div()` with `bg`/`rounded`/`border_1`/`p_3` + `hover(\|style\| ..)` (`gpui/src/elements/div.rs:866`) for the border lift. No template needed | low |
 | 6 | Module toggle switch (46×24, 18 px thumb) | `Aoko/MainWindow.xaml:360` | `CheckBox` + `ModuleSwitch` style (`Aoko/App.xaml:152`). Track 46×24 (`:164`), thumb `Ellipse` 18×18 (`:169`), thumb translate 0→22 over 0.2 s quadratic ease-out (`:183-186`), accent overlay opacity 0→1 (`:187-188`), thumb fill → `TextBrush` when checked (`:204`). Second, deliberately un-animated variant for overlay rows: `Aoko/Views/CommandSearchOverlay.xaml:46-89` | `div()` track + inner thumb div; animate with `Animation::new(Duration).with_easing(..)` (`gpui/src/elements/animation.rs:36,64`) + `AnimationExt::with_animation` (`:98`). Quadratic ease-out is a closure, not a named easing | medium |
@@ -59,8 +59,8 @@ referenced nowhere, and every one of the 13 `<ComboBox` openings carries `DarkCo
 | 11 | Buttons — 5 shared variants + inline ones | `Aoko/App.xaml:329` (`DarkButton`) first used at `MainWindow.xaml:318` (`InjectButton`) | `DarkButton`: radius 8, hover accent overlay opacity 0→1 over 0.15 s, press opacity (`App.xaml:337-360`). `PreviewCardButtonStyle` (`MainWindow.xaml:21`) for palette/style previews. `TabPrimaryButton` / `TabSecondaryButton` / `TabDangerButton` (`Aoko/Views/TabStyles.xaml:29`, `:68`, `:114`) with defined rest/hover/pressed/disabled opacities. `EscChipStyle` (`CommandSearchOverlay.xaml:22`). A per-instance inline style at `MainWindow.xaml:207-236` | One component with a `Variant` enum; hover/pressed via `hover()` and `on_mouse_down`/`on_mouse_up` | low |
 | 12 | Tooltip | `Aoko/MainWindow.xaml:205` (`Search modules and tabs (Ctrl+K)`); 55 occurrences in `MainWindow.xaml`, 10 in `Aoko/Views/AccountsView.xaml`, 6 in `ServersView.xaml` | `ToolTip` attached property; `ToolTipService.ShowOnDisabled` is set explicitly so a disabled action still explains itself (`TabStyles.xaml:37`, `:76`, `:122`; `AccountsView.xaml:498`) | `.tooltip(\|window, cx\| AnyView)` (`gpui/src/elements/div.rs:722`) and `.tooltip_show_delay(Duration)` (`:759`). GPUI has no disabled state, so "tooltip on a refused action" must keep the element interactive and gate the click instead | medium |
 | 13 | Context menu | **does not exist** — zero `ContextMenu` in `Aoko/**/*.xaml` or `*.cs` | none used; destructive actions are explicit buttons (`Delete`, `✕` at `MainWindow.xaml:699`, `:1920`) | Nothing to port. A menu would be a new dependency (`context_menu`/`popover_menu` live in zed's `ui` crate, not in `gpui`) | none |
-| 14 | List / scroll container | `Aoko/MainWindow.xaml:354` (first tab `ScrollViewer`); list-shaped: `Aoko/Views/AccountsView.xaml:381` (`CardsControl`), `Aoko/Views/ServersView.xaml:240` (`ServersList`) | `ScrollViewer` per tab; `ListBox` for accounts (`AccountsView.xaml:76-95` template, `:97` `DataTemplate`); `ItemsControl` + `ScrollViewer` for servers (`ServersView.xaml:238-330`). Global 4 px scrollbar with 2 px track and 4 px accent thumb (`Aoko/App.xaml:390-439`) | `overflow_y_scroll()` requires `.id()` first (`GPUI_API_NOTES.md` §5). Rows: `uniform_list(id, len, ..)` (`gpui/src/elements/uniform_list.rs:22`). No scrollbar styling API in the notes — `needs verification` | medium |
-| 15 | Image / bitmap | **none in the UI** | No `<Image>`, no PNG/ICO/DrawingImage in any XAML (grep over `Aoko/**/*.xaml`). The only image asset is `logo.ico` as `ApplicationIcon` (`Aoko/Aoko.csproj:8`), i.e. window/taskbar icon. In-UI glyphs are `Path` geometry (`App.xaml:48`, `MainWindow.xaml:242`) and text glyphs (`✓` `App.xaml:131`, `✕` `MainWindow.xaml:699`) | `img()`/`svg()` exist (`GPUI_API_NOTES.md` §7) but there is nothing to port. Window icon is a platform concern, `needs verification` for Linux | low |
+| 14 | List / scroll container | `Aoko/MainWindow.xaml:354` (first tab `ScrollViewer`); list-shaped: `Aoko/Views/AccountsView.xaml:381` (`CardsControl`), `Aoko/Views/ServersView.xaml:240` (`ServersList`) | `ScrollViewer` per tab; `ListBox` for accounts (`AccountsView.xaml:76-95` template, `:97` `DataTemplate`); `ItemsControl` + `ScrollViewer` for servers (`ServersView.xaml:238-330`). Global 4 px scrollbar with 2 px track and 4 px accent thumb (`Aoko/App.xaml:390-439`) | `overflow_y_scroll()` requires `.id()` first. Rows: `uniform_list(id, len, ..)` (`gpui/src/elements/uniform_list.rs:22`). No scrollbar styling API in the notes — `needs verification` | medium |
+| 15 | Image / bitmap | **none in the UI** | No `<Image>`, no PNG/ICO/DrawingImage in any XAML (grep over `Aoko/**/*.xaml`). The only image asset is `logo.ico` as `ApplicationIcon` (`Aoko/Aoko.csproj:8`), i.e. window/taskbar icon. In-UI glyphs are `Path` geometry (`App.xaml:48`, `MainWindow.xaml:242`) and text glyphs (`✓` `App.xaml:131`, `✕` `MainWindow.xaml:699`) | `img()`/`svg()` exist but there is nothing to port. Window icon is a platform concern, `needs verification` for Linux | low |
 | 16 | Overlay (command search) | `Aoko/MainWindow.xaml:2107` (`CommandSearchHost`, `Margin="-20"`); body in `Aoko/Views/CommandSearchOverlay.xaml` | Sibling `UserControl` over the `TabControl`, `Visibility=Collapsed`; scrim `LinearGradientBrush` 2 stops (`:117-124`); 760 px radial "moon haze" (`:132-140`); card `CardMinWidth=340`/`CardMaxWidth=620` (`CommandSearchOverlay.xaml.cs:24-25`); 48 px rows (`:269`); results `MaxHeight=300` (`:250-251`); background blur via one cached `BlurEffect` radius 12 on `ControlPanel` (`MainWindow.xaml.cs:83-88`, applied `:1679`) | `deferred()` (`gpui/src/elements/deferred.rs:7`) for z-order. **No backdrop blur and no radial gradient** — see §5.4 and §5.5. This is the single hardest widget in the app | high |
 | 17 | Chip (status / motd / source) | `Aoko/Views/ServersView.xaml:292` (latency chip button), `Aoko/Views/AccountsView.xaml:142` (`SourceChip`) | `Border` + `TabChip`/`TabChipTint`/`TabChipText` (`TabStyles.xaml:199`, `:207`, `:213`); row-level `ServerChipButton` (`ServersView.xaml:73`) with `Tint` + `HoverWash` layers | `div()` + `rounded` + `px`/`py` + text. Trivial | low |
 | 18 | Progress bar (determinate + indeterminate) | `Aoko/MainWindow.xaml:333` (`InjectionProgressBar`, 0–100); `Aoko/Views/AccountsView.xaml:429` (`BusyBar`, indeterminate, 80×3); `Aoko/Views/ServersView.xaml:405` with a custom `Storyboard` at `:135-160` | `ProgressBar`; the servers one re-templated with a looping `DoubleAnimation` | No widget. A filled `div()` whose width is a fraction; indeterminate = `Animation::new(..).repeat()` (`gpui/src/elements/animation.rs:48`) | low |
@@ -247,7 +247,7 @@ recorded twice. Do not re-pick it in a widget.
 Two consequences to know before building anything with text:
 
 - **GPUI does not fall back the way WPF does.** A family must be installed through
-  `TextSystem::add_fonts` (`GPUI_API_NOTES.md` §8, `text_system.rs:302`) and installed **before** any
+  `TextSystem::add_fonts` (`text_system.rs:302`) and installed **before** any
   window opens, because it invalidates cached font resolution and clears layout caches. A family name
   that does not resolve fails silently — invisible in code, obvious in a screenshot.
 - **Metrics differ from the `Segoe UI` baseline.** Text that fit a given width in C# may need
@@ -307,8 +307,8 @@ Fourteen items. Each says what WPF gave for free, what the pinned revision does 
 
 - **WPF gave:** `{Binding Path}` on `Clicker`/`StatsTracker`; a `PropertyChanged` raise repaints only
   the bound target. 303 `{Binding` occurrences in `MainWindow.xaml` alone (`grep -o` count).
-- **GPUI has:** nothing. State lives in entities; `cx.notify()` marks an entity dirty
-  (`GPUI_API_NOTES.md` §3); `cx.observe(&other, ..)` gives cross-entity updates with a `Subscription`
+- **GPUI has:** nothing. State lives in entities; `cx.notify()` marks an entity dirty;
+  `cx.observe(&other, ..)` gives cross-entity updates with a `Subscription`
   cancelled on drop. `MIGRATION_ARCHITECTURE.md:196` forbids per-frame cloning or scoped notify
   beyond the entities whose fields changed.
 - **Recommendation:** split the god-object. `Clicker` is 3360 lines of settings + engine; replicate
@@ -475,7 +475,7 @@ Fourteen items. Each says what WPF gave for free, what the pinned revision does 
   `FocusHandle::tab_stop(bool)` to opt a handle out of the order (`gpui/src/window.rs:597`, inside
   `impl FocusHandle` at `:555`); `Window::focus_next()`/`focus_prev()`
   (`gpui/src/window.rs:2807`, `:2818`); and `on_key_down`, whose closure receives `&mut App` — so
-  mutating the view from a key handler needs an `Entity` handle, per `GPUI_API_NOTES.md` §6. The
+  mutating the view from a key handler needs an `Entity` handle. The
   tab-stop bookkeeping itself (`gpui/src/tab_stop.rs:13`) is `pub(crate)`, so traversal is only
   reachable through the two `focus_*` calls.
 - **Recommendation:** the keybind-capture button (`MainWindow.xaml:359` and its 37 siblings) becomes
@@ -511,7 +511,7 @@ Fourteen items. Each says what WPF gave for free, what the pinned revision does 
   `:2844`), `Window::request_decorations()` (`gpui/src/window.rs:2850`), `Window::resize(Size)`
   (`:3296`), `WindowDecorations::{Server, Client}` (`gpui/src/platform.rs:871`), and
   `TitlebarOptions { title, appears_transparent, traffic_light_position }` which hides the system
-  titlebar **on macOS and Windows only** per `GPUI_API_NOTES.md` §2. `window_min_size` is a
+  titlebar **on macOS and Windows only**. `window_min_size` is a
   **creation-time field only** — no runtime setter exists in `window.rs` or `platform.rs`.
 - **Recommendation:** do not keep the two-mode window. Open the single window at the control-mode
   geometry with `window_min_size = 560×460`, and make the loader/control switch a `Visibility` swap
@@ -527,8 +527,8 @@ Fourteen items. Each says what WPF gave for free, what the pinned revision does 
 
 ### What the C# did
 
-There is no in-app capture code. The visual-verification story is a Windows PowerShell script,
-`scripts/New-GuiScreenshots.ps1` (also the `gui-media-showcase` skill), which:
+There is no in-app capture code. The deleted C# visual-verification story was a Windows PowerShell
+script, `scripts/New-GuiScreenshots.ps1`, which:
 
 1. Loads the built `Aoko.dll` into a PowerShell process and constructs `Aoko.App` and `Aoko.MainWindow`
    directly (`:122-133`). **This is why the capture story works at all: it drives the real view tree
@@ -545,9 +545,8 @@ There is no in-app capture code. The visual-verification story is a Windows Powe
 7. For video, scrubs `ScrollToVerticalOffset` in eased steps and records frames, switching theme
    mid-scroll to exercise the palette, then hands frames to `ffmpeg` (`:330-444`).
 
-Committed artifacts: `screenshots/121_gui.png` (1006×753), `gui.mp4`, `gui.gif`
-(`ls screenshots/`). The 1006×753 measured size for a 1020×760 window is the extended-frame-bounds
-crop, i.e. the client area including a ~7 px non-client edge per side.
+Committed artifacts: the surviving `gui.gif` lives in `website/public/screenshots/`; the
+`121_gui.png` still and the `gui.mp4` tour were removed with the capture pipeline.
 
 **Two defects to not inherit:**
 
@@ -614,9 +613,9 @@ Three consequences the plan must absorb:
 ### Environment note
 
 Lavapipe Vulkan plus Xvfb are known to work here and a real GPUI window has already booted at
-1260×820 (`GPUI_API_NOTES.md` §10 records both the `xvfb-run` + `VK_ICD_FILENAMES=.../lvp_icd.json`
-recipe and the `LD_LIBRARY_PATH` trap that breaks Vulkan with `GLIBCXX_3.4.32 not found`,
-§11 item 8). So the live-window path is the low-risk fallback if the headless renderer misbehaves; the
+1260×820 (`xvfb-run` + `VK_ICD_FILENAMES=.../lvp_icd.json`, and the `LD_LIBRARY_PATH` trap that
+breaks Vulkan with `GLIBCXX_3.4.32 not found`). So the live-window path is the low-risk fallback if
+the headless renderer misbehaves; the
 headless path is still preferred for determinism.
 
 ---
@@ -668,7 +667,7 @@ A single commit, early, containing:
 3. `components/`: `button(variant)`, `card`, `switch(is_on)`, `checkbox`, `slider(..)`, `field(..)`,
    `combo(..)`, `chip(tone)`, `progress(..)`, `tooltip` wrapper, `popup/anchored`, `highlight_text`,
    `scroll(id)`, `expander`. Signatures plus working visuals; behaviour may be minimal.
-4. `assets/`: `AssetSource` impl and the font install (`GPUI_API_NOTES.md` §8-9). **Fonts are not
+4. `assets/`: the `AssetSource` impl and the font install. **Fonts are not
    neutral here:** the two data tabs ask for `Segoe UI` (`AccountsView.xaml:5`, `ServersView.xaml:5`)
    and monospace chips ask for `Consolas` (three sites), both Windows-only. Pick the families now —
    UI plus monospace — and record them, because font choice changes every measurement and the
@@ -722,7 +721,7 @@ Only questions the source cannot settle. Six.
    `AccountsView.xaml:5` and `ServersView.xaml:5` explicitly request `FontFamily="Segoe UI"`, and
    monospace chips use `Consolas` (`CommandSearchOverlay.xaml:240`, `:369`;
    `MainWindow.xaml:2072`). Both are Windows-only families, so the two tabs will silently reflow on
-   Linux. GPUI requires an explicit installed family (`TextSystem::add_fonts`, `GPUI_API_NOTES.md` §8),
+   Linux. GPUI requires an explicit installed family (`TextSystem::add_fonts`),
    and a silent fallback
    is invisible in code and obvious in a screenshot. Pick the family (and whether the in-game overlay's
    font must match) before any layout metrics are frozen.
