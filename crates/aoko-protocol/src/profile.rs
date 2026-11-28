@@ -489,7 +489,7 @@ impl Default for Profile {
     fn default() -> Self {
         Self {
             name: "Default".to_owned(),
-            gui_theme: "Slate".to_owned(),
+            gui_theme: "Frost Night".to_owned(),
             module_list_style: "Default".to_owned(),
             show_logo: true,
             dev_mode: false,

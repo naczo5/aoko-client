@@ -138,10 +138,27 @@ pub struct BuiltinPalette {
     pub roles: [u32; BUILTIN_ROLE_COUNT],
 }
 
-/// The eighteen built-in palettes, in `MainWindow.GuiPalettes` order.
+/// The built-in palettes: the two Frost rows the Tauri window opens with, then the eighteen of
+/// `MainWindow.GuiPalettes` in their managed order.
 ///
-/// Each row is diffable against `MainWindow.xaml.cs:137-373` line for line.
-pub const BUILTIN_PALETTES: [BuiltinPalette; 18] = [
+/// Rows from `Slate` on are diffable against `MainWindow.xaml.cs:137-373` line for line. The
+/// Frost rows are new: blue, one dark and one light, and the first row is the fallback for a
+/// name nothing resolves.
+pub const BUILTIN_PALETTES: [BuiltinPalette; 20] = [
+    BuiltinPalette {
+        name: "Frost Night",
+        roles: [
+            0x0A0F1B, 0x121A2B, 0x232F48, 0x6C93FF, 0x6C93FF, 0x6C93FF, 0xE4ECFA, 0x8D9DBB,
+            0x121A2B, 0x172138,
+        ],
+    },
+    BuiltinPalette {
+        name: "Frost",
+        roles: [
+            0xE6EDF9, 0xFFFFFF, 0xDBE4F4, 0x2C5BFF, 0x2C5BFF, 0x2C5BFF, 0x0D1A35, 0x5A6B88,
+            0xFFFFFF, 0xD9E3F5,
+        ],
+    },
     BuiltinPalette {
         name: "Slate",
         roles: [
@@ -304,15 +321,15 @@ mod builtin_tests {
     #[test]
     fn the_table_keeps_the_managed_order_and_names() {
         let names: Vec<&'static str> = builtin_names().collect();
-        assert_eq!(names.len(), 18);
-        assert_eq!(names[0], "Slate");
-        assert_eq!(names[14], "Nord");
-        assert_eq!(names[15], "Cherry");
-        assert_eq!(names[17], "Snowy Sky");
+        assert_eq!(names.len(), 20);
+        assert_eq!(&names[..3], ["Frost Night", "Frost", "Slate"]);
+        assert_eq!(names[16], "Nord");
+        assert_eq!(names[17], "Cherry");
+        assert_eq!(names[19], "Snowy Sky");
     }
 
     #[test]
-    fn slate_is_the_fallback_row_and_carries_the_managed_roles() {
+    fn slate_carries_the_managed_roles() {
         let slate = builtin("slate").expect("Slate resolves case-insensitively");
         assert_eq!(
             builtin_hex_roles(slate),

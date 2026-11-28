@@ -160,8 +160,10 @@ const R = (
   },
 });
 
-/** The eighteen built-in palettes, in table order. */
+/** The built-in palettes, in table order. */
 export const MOCK_PALETTES: Palette[] = [
+  R('Frost Night', '#0A0F1B', '#121A2B', '#232F48', '#6C93FF', '#6C93FF', '#6C93FF', '#E4ECFA', '#8D9DBB', '#121A2B', '#172138'),
+  R('Frost', '#E6EDF9', '#FFFFFF', '#DBE4F4', '#2C5BFF', '#2C5BFF', '#2C5BFF', '#0D1A35', '#5A6B88', '#FFFFFF', '#D9E3F5'),
   R('Slate', '#0A0B0F', '#12141A', '#181B22', '#2A2F38', '#C7625A', '#C7625A', '#E8EAEE', '#7A8290', '#1F2229', '#181B22'),
   R('Ink', '#08090B', '#101115', '#16181C', '#262830', '#B0B6C0', '#B0B6C0', '#E8EAEE', '#7A828F', '#1D1F23', '#16181C'),
   R('Graphite', '#0B0B0D', '#131316', '#19191C', '#2A2A2D', '#B89B82', '#B89B82', '#E8E8EA', '#82827E', '#222226', '#19191C'),
@@ -186,7 +188,7 @@ export const MOCK_PALETTES: Palette[] = [
 export const MOCK_PROFILE: Record<string, unknown> = {
   schemaVersion: 1,
   name: 'default',
-  guiTheme: 'Slate',
+  guiTheme: 'Frost Night',
   devMode: false,
   showLogo: true,
   showModuleList: true,

@@ -17,7 +17,7 @@ pub fn bootstrap(host: State<'_, Host>) -> BootstrapDto {
     host.read(|core| core.bootstrap())
 }
 
-/// The eighteen built-in palettes, with their ten roles as `#RRGGBB`.
+/// The built-in palettes, with their ten roles as `#RRGGBB`.
 #[tauri::command]
 pub fn palette_list() -> Vec<PaletteDto> {
     builtin_palettes()

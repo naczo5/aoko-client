@@ -52,7 +52,7 @@ test('the snapshot is the committed one, with every catalog module', () => {
   assert.equal(snapshot.modules[0], 'autoclicker');
   assert.equal(snapshot.stateEvent, 'aoko://state');
   assert.equal(snapshot.paletteRoleCount, 10);
-  assert.equal(snapshot.palettes.length, 18);
+  assert.equal(snapshot.palettes.length, 20);
   assert.ok(snapshot.patchKeys.length >= 100, 'the profile schema is carried');
 });
 

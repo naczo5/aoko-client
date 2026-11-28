@@ -462,7 +462,7 @@ impl Default for ConfigPayload {
     /// every keybind unbound.
     ///
     /// This is a starting point, not the managed connect-time frame. The managed host's values
-    /// live on `Profile::default()` — `minCPS` 8, `maxCPS` 12, `guiTheme` `"Slate"`, and so on —
+    /// live on `Profile::default()` — `minCPS` 8, `maxCPS` 12, `guiTheme` `"Frost Night"`, and so on —
     /// and `aoko_core::config_map` copies them onto these fields, so a caller that sends this
     /// value unchanged is telling the bridge the settings are all zero.
     ///

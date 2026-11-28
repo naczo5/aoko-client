@@ -6,7 +6,7 @@
 //! migration deleted, so those two refuse by name: this build serves the built-in table only.
 //!
 //! The name is checked against `aoko_protocol::palettes`, never against a list kept here: the
-//! eighteen rows live in the protocol crate so the table is one table for Rust, the contract
+//! rows live in the protocol crate so the table is one table for Rust, the contract
 //! snapshot and the CSS variable generator Phase 3 builds on.
 
 use tauri::State;

@@ -20,4 +20,4 @@ function requestedMock(): string | null {
 const mockName = requestedMock();
 
 /** The host the window talks to. */
-export const host: HostApi = mockName === null ? liveHost : createMockHost(mockName || 'Slate');
+export const host: HostApi = mockName === null ? liveHost : createMockHost(mockName || 'Frost Night');

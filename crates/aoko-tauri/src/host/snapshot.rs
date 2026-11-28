@@ -354,10 +354,15 @@ mod tests {
     fn the_palette_list_is_the_protocol_table_with_ten_hex_roles() {
         let list = builtin_palettes();
         assert_eq!(list.len(), palettes::BUILTIN_PALETTES.len());
-        let slate = list.first().expect("Slate is first");
-        assert_eq!(slate.name, "Slate");
-        assert!(slate.builtin);
-        assert_eq!(slate.roles.background, "#0A0B0F");
+        let first = list.first().expect("Frost Night is first");
+        assert_eq!(first.name, "Frost Night");
+        assert!(first.builtin);
+        assert_eq!(first.roles.background, "#0A0F1B");
+        assert_eq!(first.roles.accent, "#6C93FF");
+        let slate = list
+            .iter()
+            .find(|palette| palette.name == "Slate")
+            .expect("Slate stays");
         assert_eq!(slate.roles.accent, "#C7625A");
         for palette in &list {
             for role in [

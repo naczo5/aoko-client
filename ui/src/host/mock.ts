@@ -71,7 +71,7 @@ function stats(total: number): Stats {
 
 let seq = 1;
 
-export function createMockHost(paletteName = 'Slate'): HostApi {
+export function createMockHost(paletteName = 'Frost Night'): HostApi {
   const profile: Record<string, unknown> = { ...MOCK_PROFILE, guiTheme: paletteName };
   const state: Record<string, boolean> = { aimassist: true, nametags: true, gtbhelper: true };
   const listeners = new Set<(event: StateEvent) => void>();
@@ -144,7 +144,7 @@ export function createMockHost(paletteName = 'Slate'): HostApi {
       failure: null,
     },
     palettes: MOCK_PALETTES,
-    currentPalette: String(profile.guiTheme ?? 'Slate'),
+    currentPalette: String(profile.guiTheme ?? 'Frost Night'),
     configs: {
       supported: true,
       names: ['Daily', 'Bedwars', 'Warmup'],

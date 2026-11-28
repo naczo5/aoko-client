@@ -235,7 +235,7 @@ mod tests {
                 failure: None,
             },
             palettes: Vec::new(),
-            current_palette: "Slate".to_owned(),
+            current_palette: "Frost Night".to_owned(),
             configs: ConfigsDto {
                 supported: false,
                 names: Vec::new(),
