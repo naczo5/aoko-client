@@ -50,3 +50,13 @@ Removing patterns is half the job. Sterile, voiceless writing is just as obvious
 13. **Em dash overuse.** Avoid em dashes entirely. Use periods or commas only (no parentheses, no en dashes, no hyphen-as-dash substitutes). Em dashes are an AI tell, and reaching for parentheses instead just trades one tell for another. If a thought needs separation, end the sentence or use a comma.
 14. **Colon overuse.** Colons are fine before a list or example. Not as mid-sentence connectors. "If you're coming from traditional automation: instead of registering event handlers, you describe conditions" adds nothing with the colon. Rewrite to let the point stand on its own without comparison framing. "Describing when the scheduler should fire works best as plain English." Same meaning, no crutch punctuation.
 15. **Boldface overuse.** Don't bold every proper noun or acronym
+
+### Interface copy
+
+Applies to labels, tab headers, empty states and status text in any GUI.
+
+- **Subtitles under titles.** "Clicking, aiming, rods and potions." The title already said it. Delete.
+- **Explaining the control.** "Basic clicks on a fixed beat, Medium jitters around it." Put this in the option names or drop it.
+- **Implementation leaks.** Mentions of frames, loops, hosts, stores, mocks or migrations. The user does not care how it is built.
+- **Apologetic placeholders.** "Not available in this build." Hide the control until it works.
+- **Restated status.** The same connection or count shown in three places. Show it once.
