@@ -18,6 +18,7 @@
 #include <unordered_set>
 #include <deque>
 #include "gl_loader.h"
+#include "win_sync.h"
 #include "MinHook.h"
 #include "imgui.h"
 #include "imgui_impl_win32.h"
@@ -29,6 +30,7 @@
 #include "auto_tool_core.h"
 #include "exclusive_resource_arbiter.h"
 #include "bridge_capabilities.h"
+#include "bridge_transport.h"
 #include "nick_hider.h"
 #include "nick_hider_jvmti.h"
 #include "anti_debuff_jvmti.h"
@@ -45,6 +47,7 @@
 #include "fight_status_core.h"
 #include "fireball_warning_common.h"
 #include "aim_assist_projection.h"
+#include "screen_projection.h"
 #include "silent_aura_aim.h"
 #include "kill_aura_core.h"
 #include "kill_aura_premotion.h"
@@ -57,73 +60,15 @@
 #include "jni_core/helper_bridge.h"
 #include "jni_core/account_command_router.h"
 #include "jni_core/class_hints.h"
+#include "jni_core/text.h"
 #include "reach_core.h"
 #include "reach_bytecode_injector.h"
 
 // Forward declare ImGui Win32 WndProc handler (declaration is in #if 0 block in header)
 extern LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
-// MinGW's <GL/gl.h> may not declare modern GL enums used while preserving
-// Minecraft's render state around ImGui backend initialization.
-#ifndef GL_CURRENT_PROGRAM
-#define GL_CURRENT_PROGRAM 0x8B8D
-#endif
-#ifndef GL_ACTIVE_TEXTURE
-#define GL_ACTIVE_TEXTURE 0x84E0
-#endif
-#ifndef GL_TEXTURE_BINDING_2D
-#define GL_TEXTURE_BINDING_2D 0x8069
-#endif
-#ifndef GL_ARRAY_BUFFER
-#define GL_ARRAY_BUFFER 0x8892
-#endif
-#ifndef GL_ELEMENT_ARRAY_BUFFER
-#define GL_ELEMENT_ARRAY_BUFFER 0x8893
-#endif
-#ifndef GL_ARRAY_BUFFER_BINDING
-#define GL_ARRAY_BUFFER_BINDING 0x8894
-#endif
-#ifndef GL_ELEMENT_ARRAY_BUFFER_BINDING
-#define GL_ELEMENT_ARRAY_BUFFER_BINDING 0x8895
-#endif
-#ifndef GL_VERTEX_ARRAY_BINDING
-#define GL_VERTEX_ARRAY_BINDING 0x85B5
-#endif
-#ifndef GL_PIXEL_UNPACK_BUFFER
-#define GL_PIXEL_UNPACK_BUFFER 0x88EC
-#endif
-#ifndef GL_PIXEL_UNPACK_BUFFER_BINDING
-#define GL_PIXEL_UNPACK_BUFFER_BINDING 0x88EF
-#endif
-
 // Custom extension in our vendored imgui_impl_opengl3.cpp.
 void ImGui_ImplOpenGL3_SetSkipGLDeletes(bool skip);
-// Custom Mutex for MinGW win32 threads
-class Mutex {
-    CRITICAL_SECTION cs;
-public:
-    Mutex() { InitializeCriticalSection(&cs); }
-    ~Mutex() { DeleteCriticalSection(&cs); }
-    void lock() { EnterCriticalSection(&cs); }
-    bool try_lock() { return TryEnterCriticalSection(&cs) != 0; }
-    void unlock() { LeaveCriticalSection(&cs); }
-};
-
-class LockGuard {
-    Mutex& m;
-public:
-    LockGuard(Mutex& m) : m(m) { m.lock(); }
-    ~LockGuard() { m.unlock(); }
-};
-
-class TryLockGuard {
-    Mutex& m;
-    bool owns;
-public:
-    TryLockGuard(Mutex& m) : m(m), owns(m.try_lock()) {}
-    ~TryLockGuard() { if (owns) m.unlock(); }
-    bool owns_lock() const { return owns; }
-};
 
 // ===================== GLOBALS =====================
 JavaVM* g_jvm = nullptr;
@@ -164,23 +109,8 @@ static HANDLE g_legacyScanThreadHandle = nullptr;
 static HANDLE g_legacyFastPollThreadHandle = nullptr;
 static volatile SOCKET g_serverSocket = INVALID_SOCKET;
 static volatile SOCKET g_clientSocket = INVALID_SOCKET;
-static SOCKET AtomicSocketLoad(const volatile SOCKET* slot) {
-    return (SOCKET)(ULONG_PTR)InterlockedCompareExchangePointer(
-        reinterpret_cast<PVOID volatile*>(const_cast<volatile SOCKET*>(slot)), nullptr, nullptr);
-}
 static void AtomicSocketStore(volatile SOCKET* slot, SOCKET value) {
     InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(slot), (PVOID)(ULONG_PTR)value);
-}
-static SOCKET AtomicSocketTake(volatile SOCKET* slot) {
-    for (;;) {
-        SOCKET current = AtomicSocketLoad(slot);
-        if (current == INVALID_SOCKET) return INVALID_SOCKET;
-        if ((SOCKET)(ULONG_PTR)InterlockedCompareExchangePointer(
-                reinterpret_cast<PVOID volatile*>(slot),
-                (PVOID)(ULONG_PTR)INVALID_SOCKET,
-                (PVOID)(ULONG_PTR)current) == current)
-            return current;
-    }
 }
 static volatile LONG g_heavyDiscoveryInProgress = 0;
 static HANDLE g_legacyMainThreadHandle = nullptr;
@@ -1170,15 +1100,6 @@ static std::unordered_map<std::uint64_t, FightStatusTargetObservation18> g_fight
 static FightStatusDrawSnapshot18 g_fightStatusDrawSnapshot18;
 static Mutex g_fightStatusMutex18;
 
-static std::uint64_t StableFightStatusId18(const std::string& name) {
-    std::uint64_t hash = 1469598103934665603ULL;
-    for (unsigned char ch : name) {
-        hash ^= (std::uint64_t)ch;
-        hash *= 1099511628211ULL;
-    }
-    return hash == 0 ? 1 : hash;
-}
-
 static void ResetFightStatusStateLocked18() {
     g_fightStatusTracker18.Reset();
     g_fightStatusObservations18.clear();
@@ -1487,19 +1408,6 @@ static bool FileExistsLocal(const std::string& path) {
     return f.good();
 }
 
-static bool IsLikelyFontBinary(const std::string& path) {
-    std::ifstream f(path.c_str(), std::ios::binary);
-    if (!f.good()) return false;
-    unsigned char hdr[4] = { 0 };
-    f.read((char*)hdr, 4);
-    if (f.gcount() < 4) return false;
-    if (hdr[0] == 0x00 && hdr[1] == 0x01 && hdr[2] == 0x00 && hdr[3] == 0x00) return true;
-    if (hdr[0] == 'O' && hdr[1] == 'T' && hdr[2] == 'T' && hdr[3] == 'O') return true;
-    if (hdr[0] == 't' && hdr[1] == 'r' && hdr[2] == 'u' && hdr[3] == 'e') return true;
-    if (hdr[0] == 't' && hdr[1] == 't' && hdr[2] == 'c' && hdr[3] == 'f') return true;
-    return false;
-}
-
 static void UnloadMinecraftiaPrivateFont() {
     if (!g_privateMinecraftiaLoaded || g_privateMinecraftiaPath.empty()) return;
     if (RemoveFontResourceExA(g_privateMinecraftiaPath.c_str(), FR_PRIVATE, nullptr)) {
@@ -1534,15 +1442,6 @@ std::string JsonEscape(const std::string& s) {
         }
     }
     return out;
-}
-
-// JSON has no NaN or Infinity literal, so one such value makes the whole line
-// unparsable and the host drops every state line until it goes away. A NaN
-// coordinate happens in 1.8.9 (a bad velocity packet, a broken plugin, a
-// teleport mid-move), so a value that cannot be written is published as the
-// neutral one instead of taking the session's telemetry down with it.
-static double JsonFiniteNumber(double value, double fallback) {
-    return std::isfinite(value) ? value : fallback;
 }
 
 // ===================== JNI HELPERS =====================
@@ -3677,14 +3576,6 @@ static void TryResolvePlayerCoreMappings(JNIEnv* env) {
     env->DeleteLocalRef(player);
 }
 
-static std::string Utf8FromJStringLegacy(JNIEnv* env, jstring js) {
-    if (!env || !js) return "";
-    const char* c = env->GetStringUTFChars(js, nullptr);
-    std::string out = c ? c : "";
-    if (c) env->ReleaseStringUTFChars(js, c);
-    return out;
-}
-
 static void ResetLegacyNametagSuppressionState(JNIEnv* env, const char* reason) {
     if (g_lastLegacyNametagSuppressionWorld && env) {
         env->DeleteGlobalRef(g_lastLegacyNametagSuppressionWorld);
@@ -4082,7 +3973,7 @@ static bool ApplyLegacyVanillaNametagSuppression(JNIEnv* env, jobject scoreboard
             std::string teamName;
             jstring jTeamName = (jstring)env->CallObjectMethod(currentTeamObj, g_scorePlayerTeamGetRegisteredNameMethodLegacy);
             if (!env->ExceptionCheck() && jTeamName) {
-                teamName = Utf8FromJStringLegacy(env, jTeamName);
+                teamName = lc::Utf8FromJString(env, jTeamName);
                 env->DeleteLocalRef(jTeamName);
             } else {
                 env->ExceptionClear();
@@ -4535,13 +4426,6 @@ static void UpdateVelocity(JNIEnv* env, const Config& cfg) {
 }
 
 // ---- KillAura (legacy 1.8.9: OpenMyau C0A→C02 pre-C03 via Premotion) ----
-static float KillAuraRand01() {
-    return (float)(rand() % 10001) / 10000.0f;
-}
-static float KillAuraRandSigned01() {
-    return KillAuraRand01() * 2.0f - 1.0f;
-}
-
 static void KillAuraResetState() {
     g_killAuraCombatValid = false;
     g_killAuraYawVel = 0.0f;
@@ -5923,7 +5807,7 @@ static void UpdateKillAuraLegacy(JNIEnv* env, const Config& cfg) {
             saaim::AimPointFracs fracs;
             if (saaim::SelectAimPointFracs(
                     eyeX, eyeY, eyeZ, chX, chY, chZ, attackRange, wander,
-                    KillAuraRand01, &fracs)) {
+                    killaura::Rand01, &fracs)) {
                 g_killAuraAimFracX = fracs.x;
                 g_killAuraAimFracY = fracs.y;
                 g_killAuraAimFracZ = fracs.z;
@@ -5994,7 +5878,7 @@ static void UpdateKillAuraLegacy(JNIEnv* env, const Config& cfg) {
                 grokParams.clientFovHalf = (float)cfg.killAuraFov * 0.5f;
                 killaura::GrokResult grok = killaura::GrokStep(
                     current, targetLook, clientLook, grokState, grokParams,
-                    KillAuraRand01(), KillAuraRandSigned01());
+                    killaura::Rand01(), killaura::RandSigned01());
                 desired = grok.desired;
                 g_killAuraYawVel = grok.yawVel;
                 g_killAuraPitchVel = grok.pitchVel;
@@ -6005,7 +5889,7 @@ static void UpdateKillAuraLegacy(JNIEnv* env, const Config& cfg) {
                 killaura::Vec3 entity = { chX, chY, chZ };
                 desired = killaura::RavenRaw(eyes, 0.0f, current.yaw, current.pitch,
                     entity, lastEntity, 1.62f, cfg.killAuraRavenPredictTicks);
-                desired.yaw += KillAuraRandSigned01() * cfg.killAuraRavenYawRandom;
+                desired.yaw += killaura::RandSigned01() * cfg.killAuraRavenYawRandom;
                 desired = killaura::RavenSmooth(desired, current,
                     cfg.killAuraRavenSmoothing, 0.0f, 0.0f);
                 g_killAuraGrokEngaged = false;
@@ -6017,10 +5901,10 @@ static void UpdateKillAuraLegacy(JNIEnv* env, const Config& cfg) {
             } else {
                 float smooth = (float)cfg.killAuraSmoothing / 100.0f;
                 desired = killaura::StandardRotation(eyes, targetBox, current,
-                    (float)cfg.killAuraAngleStep + KillAuraRandSigned01() * 5.0f, smooth,
-                    KillAuraRandSigned01() * 0.1f, KillAuraRandSigned01() * 0.1f);
-                desired.yaw += KillAuraRandSigned01() * 2.5f;
-                desired.pitch += KillAuraRandSigned01() * 1.5f;
+                    (float)cfg.killAuraAngleStep + killaura::RandSigned01() * 5.0f, smooth,
+                    killaura::RandSigned01() * 0.1f, killaura::RandSigned01() * 0.1f);
+                desired.yaw += killaura::RandSigned01() * 2.5f;
+                desired.pitch += killaura::RandSigned01() * 1.5f;
                 g_killAuraGrokEngaged = false;
             }
             desired = killaura::GcdPatch(desired, current, g_killAuraMouseSens);
@@ -6094,7 +5978,7 @@ static void UpdateKillAuraLegacy(JNIEnv* env, const Config& cfg) {
                             g_killAuraAttackDelayMs = (int)killaura::AttackDelayMs(
                                 g_killAuraAutoBlockState.isBlocking, cfg.killAuraAutoBlockCps,
                                 cfg.killAuraRecordCps, g_killAuraPatternIndex,
-                                cfg.killAuraMinCps, cfg.killAuraMaxCps, KillAuraRand01());
+                                cfg.killAuraMinCps, cfg.killAuraMaxCps, killaura::Rand01());
                             if (cfg.killAuraRecordCps) ++g_killAuraPatternIndex;
                             g_killAuraNextIntervalMs = (DWORD)g_killAuraAttackDelayMs;
                         }
@@ -9553,7 +9437,7 @@ static std::string ReadLegacyChatText(JNIEnv* env, jobject chatComponent) {
     if (!env || !chatComponent || !EnsureLegacyChatTextMethod(env)) return "";
     jstring js = (jstring)env->CallObjectMethod(chatComponent, g_chatComponentGetTextMethod);
     if (env->ExceptionCheck()) { env->ExceptionClear(); return ""; }
-    std::string text = Utf8FromJStringLegacy(env, js);
+    std::string text = lc::Utf8FromJString(env, js);
     if (js) env->DeleteLocalRef(js);
     return text;
 }
@@ -11586,12 +11470,12 @@ extern "C" __declspec(dllexport) void Detach() {
     ResetFightStatusState18();
     InterlockedExchange(&g_running, 0);
 
-    SOCKET clientSocket = AtomicSocketTake(&g_clientSocket);
+    SOCKET clientSocket = lc::AtomicSocketTake(&g_clientSocket);
     if (clientSocket != INVALID_SOCKET) {
         shutdown(clientSocket, SD_BOTH);
         closesocket(clientSocket);
     }
-    SOCKET serverSocket = AtomicSocketTake(&g_serverSocket);
+    SOCKET serverSocket = lc::AtomicSocketTake(&g_serverSocket);
     if (serverSocket != INVALID_SOCKET) {
         shutdown(serverSocket, SD_BOTH);
         closesocket(serverSocket);
@@ -11741,38 +11625,8 @@ std::string StripMinecraftFormatting(const std::string& in) {
     return out;
 }
 
-static std::string NormalizeNameSpaces(const std::string& in) {
-    std::string out;
-    out.reserve(in.size());
-    bool wasSpace = false;
-    for (size_t i = 0; i < in.size(); i++) {
-        unsigned char c = (unsigned char)in[i];
-        if (c < 32) continue;
-        bool isSpace = std::isspace(c) != 0;
-        if (isSpace) {
-            if (!wasSpace && !out.empty()) out.push_back(' ');
-        }
-        else {
-            out.push_back((char)c);
-        }
-        wasSpace = isSpace;
-    }
-    while (!out.empty() && out.back() == ' ') out.pop_back();
-    return out;
-}
-
-static bool IsLikelyProfileName(const std::string& name) {
-    if (name.size() < 3 || name.size() > 16) return false;
-    for (char ch : name) {
-        unsigned char c = (unsigned char)ch;
-        if (std::isalnum(c) || c == '_') continue;
-        return false;
-    }
-    return true;
-}
-
 static bool LooksLikeFakePlayerLine(const std::string& rawName) {
-    std::string name = NormalizeNameSpaces(StripMinecraftFormatting(rawName));
+    std::string name = lc::NormalizeNameSpaces(StripMinecraftFormatting(rawName));
     if (name.empty()) return true;
 
     bool anyAlnum = false;
@@ -11798,7 +11652,7 @@ static bool LooksLikeFakePlayerLine(const std::string& rawName) {
 
     if (!anyNonDecor) return true;
     if (!anyAlnum && name != "_") return true;
-    if (alnumCount < 2 && !IsLikelyProfileName(name)) return true;
+    if (alnumCount < 2 && !lc::IsLikelyProfileName(name)) return true;
     return false;
 }
 
@@ -11990,7 +11844,7 @@ static std::string GetStablePlayerName(JNIEnv* env, jobject playerObj) {
     };
 
     trim(name);
-    std::string cleanDisplay = NormalizeNameSpaces(StripMinecraftFormatting(name));
+    std::string cleanDisplay = lc::NormalizeNameSpaces(StripMinecraftFormatting(name));
     if (!LooksLikeFakePlayerLine(cleanDisplay)) return cleanDisplay;
 
     EnsureGameProfileCaches(env, playerObj);
@@ -12015,7 +11869,7 @@ static std::string GetStablePlayerName(JNIEnv* env, jobject playerObj) {
     env->DeleteLocalRef(gp);
 
     trim(profileName);
-    if (IsLikelyProfileName(profileName)) return profileName;
+    if (lc::IsLikelyProfileName(profileName)) return profileName;
     if (!cleanDisplay.empty() && !LooksLikeFakePlayerLine(cleanDisplay)) return cleanDisplay;
     return "";
 }
@@ -13883,29 +13737,8 @@ static void ReadCameraState18(JNIEnv* env) {
 }
 
 bool WorldToScreen(const double x, const double y, const double z, const Matrix4x4& view, const Matrix4x4& proj, int w, int h, float& outX, float& outY) {
-    // 1. View Transformation
-    float vX = x * view.m[0] + y * view.m[4] + z * view.m[8] + view.m[12];
-    float vY = x * view.m[1] + y * view.m[5] + z * view.m[9] + view.m[13];
-    float vZ = x * view.m[2] + y * view.m[6] + z * view.m[10] + view.m[14];
-    float vW = x * view.m[3] + y * view.m[7] + z * view.m[11] + view.m[15];
-
-    // 2. Project Transformation
-    float pX = vX * proj.m[0] + vY * proj.m[4] + vZ * proj.m[8] + proj.m[12];
-    float pY = vX * proj.m[1] + vY * proj.m[5] + vZ * proj.m[9] + proj.m[13];
-    float pZ = vX * proj.m[2] + vY * proj.m[6] + vZ * proj.m[10] + proj.m[14];
-    float pW = vX * proj.m[3] + vY * proj.m[7] + vZ * proj.m[11] + proj.m[15];
-
-    if (pW < 0.02f) return false; // Behind camera
-
-    // 3. Perspective Divide
-    float ndcX = pX / pW;
-    float ndcY = pY / pW;
-
-    // 4. Viewport Map
-    outX = (ndcX + 1.0f) * 0.5f * w;
-    outY = (1.0f - ndcY) * 0.5f * h;
-
-    return true;
+    // The 1.8.9 projection accumulates view space in double, 26.x in float.
+    return lc::ProjectPointToViewport<double>(x, y, z, view, proj, w, h, 0.02f, &outX, &outY);
 }
 static void ClearLegacyOverlayPlayers() {
     { LockGuard lk(g_overlayPlayersMutex18); g_overlayPlayers18.clear(); }
@@ -14203,7 +14036,7 @@ static void UpdatePlayerListOverlayLegacy(JNIEnv* env, const Config& config) {
 
         if (fightStatusEnabled) {
             FightStatusCandidate18 candidate;
-            candidate.stableId = StableFightStatusId18(stableName);
+            candidate.stableId = lc::StableFightStatusId(stableName);
             candidate.stableName = stableName;
             candidate.displayName = displayName;
             fightstatus::ArmorProfile armor;
@@ -16742,7 +16575,7 @@ static void ConfigureImGuiFontAndStyle(HWND hwnd) {
     };
 
     for (const std::string& fontPath : fontCandidates) {
-        if (!FileExistsLocal(fontPath) || !IsLikelyFontBinary(fontPath)) continue;
+        if (!FileExistsLocal(fontPath) || !lc::IsLikelyFontBinary(fontPath)) continue;
         loadedFont = io.Fonts->AddFontFromFileTTF(fontPath.c_str(), fontCfg.SizePixels, &fontCfg);
         if (loadedFont) {
             Log("Loaded ImGui font: " + fontPath);
@@ -17707,26 +17540,6 @@ int TrySendCapabilities(SOCKET sock, bool newConnection) {
 // Preserve newline-delimited JSON framing even when the nonblocking socket is
 // temporarily backpressured.  A timeout drops this complete line; it never
 // publishes a truncated JSON document that would poison the receive buffer.
-static int SendJsonLine(SOCKET sock, const std::string& line) {
-    size_t offset = 0;
-    while (offset < line.size()) {
-        int sent = send(sock, line.data() + offset, (int)(line.size() - offset), 0);
-        if (sent > 0) { offset += (size_t)sent; continue; }
-        if (sent == 0) return -1;
-        int err = WSAGetLastError();
-        if (err != WSAEWOULDBLOCK) return -1;
-        fd_set writable;
-        FD_ZERO(&writable);
-        FD_SET(sock, &writable);
-        timeval wait = { 0, 500000 };
-        if (select(0, nullptr, &writable, nullptr, &wait) <= 0) {
-            if (offset == 0) return 0;
-            return -1;
-        }
-    }
-    return 1;
-}
-
 void ServerLoop() {
     WSADATA wsaData; WSAStartup(MAKEWORD(2, 2), &wsaData);
     SOCKET serverSocket = socket(AF_INET, SOCK_STREAM, 0);
@@ -18035,11 +17848,11 @@ void ServerLoop() {
                 jsonToSend += "\"guiOpen\":" + std::string(state.guiOpen ? "true" : "false") + ",";
                 jsonToSend += "\"screenName\":\"" + JsonEscape(state.screenName) + "\",";
                 jsonToSend += "\"actionBar\":\"" + JsonEscape(state.actionBar) + "\",";
-                jsonToSend += "\"health\":" + std::to_string(JsonFiniteNumber(state.health, 20.0)) + ",";
-                jsonToSend += "\"posX\":" + std::to_string(JsonFiniteNumber(state.posX, 0.0)) + ",";
-                jsonToSend += "\"posY\":" + std::to_string(JsonFiniteNumber(state.posY, 0.0)) + ",";
-                jsonToSend += "\"posZ\":" + std::to_string(JsonFiniteNumber(state.posZ, 0.0)) + ",";
-                jsonToSend += "\"pitch\":" + std::to_string(JsonFiniteNumber(state.pitch, 0.0)) + ",";
+                jsonToSend += "\"health\":" + std::to_string(lc::JsonFiniteNumber(state.health, 20.0)) + ",";
+                jsonToSend += "\"posX\":" + std::to_string(lc::JsonFiniteNumber(state.posX, 0.0)) + ",";
+                jsonToSend += "\"posY\":" + std::to_string(lc::JsonFiniteNumber(state.posY, 0.0)) + ",";
+                jsonToSend += "\"posZ\":" + std::to_string(lc::JsonFiniteNumber(state.posZ, 0.0)) + ",";
+                jsonToSend += "\"pitch\":" + std::to_string(lc::JsonFiniteNumber(state.pitch, 0.0)) + ",";
                 // Aim assist needs the camera FOV and the viewport it projects in. The
                 // host's controller sizes its step from both and otherwise assumes 70
                 // degrees and the OS window rect. RenderNametags projects entities with
@@ -18126,7 +17939,7 @@ void ServerLoop() {
 
                 {
                     LockGuard lk(g_socketMutex);
-                    if (SendJsonLine(clientSocket, jsonToSend) < 0) publishFailed = true;
+                    if (lc::SendJsonLine(clientSocket, jsonToSend) < 0) publishFailed = true;
                 }
                 RecordNativePerfSince(
                     lc::PERF_STATE_PUBLISH,
@@ -18183,7 +17996,7 @@ void ServerLoop() {
                     int sent = 0;
                     {
                         LockGuard lk(g_socketMutex);
-                        sent = SendJsonLine(clientSocket, commandReply);
+                        sent = lc::SendJsonLine(clientSocket, commandReply);
                     }
                     if (sent == 0) break;   // backpressure: keep it queued
                     if (sent < 0) {         // stream is unusable: drop the backlog
@@ -18242,7 +18055,7 @@ void ServerLoop() {
             ResetLegacyRuntimeState(env, "client-disconnected");
             CancelWorldTransition(env);
         }
-        SOCKET ownedClient = AtomicSocketTake(&g_clientSocket);
+        SOCKET ownedClient = lc::AtomicSocketTake(&g_clientSocket);
         if (ownedClient != INVALID_SOCKET) closesocket(ownedClient);
         Log("Client disconnected");
         Log("Waiting for client...");
@@ -18280,7 +18093,7 @@ void ServerLoop() {
     // lives in the JniEnv TLS slot, so this call detaches once and clears the slot once.
     JniEnv::DetachThisThread(g_jvm);
     AccountCommandRouter::ClearReplies();
-    SOCKET ownedServer = AtomicSocketTake(&g_serverSocket);
+    SOCKET ownedServer = lc::AtomicSocketTake(&g_serverSocket);
     if (ownedServer != INVALID_SOCKET) closesocket(ownedServer);
     WSACleanup();
 }

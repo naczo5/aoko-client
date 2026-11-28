@@ -30,6 +30,7 @@
 #include <cstring>
 #include <GL/gl.h>
 #include "gl_loader.h"
+#include "win_sync.h"
 #include "MinHook.h"
 #include "imgui.h"
 #include "imgui_impl_win32.h"
@@ -41,6 +42,7 @@
 #include "auto_tool_core.h"
 #include "exclusive_resource_arbiter.h"
 #include "bridge_capabilities.h"
+#include "bridge_transport.h"
 #include "nick_hider.h"
 #include "nick_hider_jvmti.h"
 #include "anti_debuff_jvmti.h"
@@ -67,42 +69,11 @@
 #include "jni_core/helper_bridge.h"
 #include "jni_core/account_command_router.h"
 #include "jni_core/class_hints.h"
+#include "jni_core/text.h"
 #include "render_backend.h"
 #include "kill_aura_core.h"
 #include "kill_aura_premotion.h"
 #include "silent_aura_aim.h" // temporary for non-engine JNI geometry helpers
-
-// MinGW's <GL/gl.h> may not declare modern GL enums used with glGetIntegerv.
-#ifndef GL_CURRENT_PROGRAM
-#define GL_CURRENT_PROGRAM 0x8B8D
-#endif
-#ifndef GL_ACTIVE_TEXTURE
-#define GL_ACTIVE_TEXTURE 0x84E0
-#endif
-#ifndef GL_TEXTURE_BINDING_2D
-#define GL_TEXTURE_BINDING_2D 0x8069
-#endif
-#ifndef GL_ARRAY_BUFFER
-#define GL_ARRAY_BUFFER 0x8892
-#endif
-#ifndef GL_ELEMENT_ARRAY_BUFFER
-#define GL_ELEMENT_ARRAY_BUFFER 0x8893
-#endif
-#ifndef GL_ARRAY_BUFFER_BINDING
-#define GL_ARRAY_BUFFER_BINDING 0x8894
-#endif
-#ifndef GL_ELEMENT_ARRAY_BUFFER_BINDING
-#define GL_ELEMENT_ARRAY_BUFFER_BINDING 0x8895
-#endif
-#ifndef GL_VERTEX_ARRAY_BINDING
-#define GL_VERTEX_ARRAY_BINDING 0x85B5
-#endif
-#ifndef GL_PIXEL_UNPACK_BUFFER
-#define GL_PIXEL_UNPACK_BUFFER 0x88EC
-#endif
-#ifndef GL_PIXEL_UNPACK_BUFFER_BINDING
-#define GL_PIXEL_UNPACK_BUFFER_BINDING 0x88EF
-#endif
 
 // Custom extension in our vendored imgui_impl_opengl3.cpp
 void ImGui_ImplOpenGL3_SetSkipGLDeletes(bool skip);
@@ -138,22 +109,6 @@ static bool TraceDecision261(const char* fn, const char* branch, bool decision) 
 #define TRACE261_VALUE(key, value) TraceValue261(__FUNCTION__, (key), (value))
 #define TRACE261_BRANCH(branch, taken) TraceBranch261(__FUNCTION__, (branch), (taken))
 #define TRACE261_IF(branch, expr) TraceDecision261(__FUNCTION__, (branch), (expr))
-
-// ===================== MUTEX =====================
-class Mutex {
-    CRITICAL_SECTION cs;
-public:
-    Mutex()  { InitializeCriticalSection(&cs); }
-    ~Mutex() { DeleteCriticalSection(&cs); }
-    void lock()   { EnterCriticalSection(&cs); }
-    void unlock() { LeaveCriticalSection(&cs); }
-};
-class LockGuard {
-    Mutex& m;
-public:
-    LockGuard(Mutex& m) : m(m) { m.lock(); }
-    ~LockGuard() { m.unlock(); }
-};
 
 // ===================== CONFIG (mirrors C# Clicker state) =====================
 struct Config {
@@ -764,10 +719,6 @@ static void ParseConfig(const std::string& line) {
 // coordinate happens (a bad velocity packet, a broken plugin, a teleport
 // mid-move), so a value that cannot be written is published as the neutral one
 // instead of taking the session's telemetry down with it.
-static double JsonFiniteNumber(double value, double fallback) {
-    return std::isfinite(value) ? value : fallback;
-}
-
 // Escapes the five characters a JSON string cannot carry raw. A literal LF or CR
 // is the one that costs a session: it ends the frame early inside the host's line
 // reader, so the two halves are both unparsable documents and the state update is
@@ -816,26 +767,6 @@ static int TrySendCapabilities(SOCKET sock, bool newConnection) {
     pendingSocket = INVALID_SOCKET;
     pendingOffset = 0;
     return true;
-}
-
-static int SendJsonLine121(SOCKET sock, const std::string& line) {
-    size_t offset = 0;
-    while (offset < line.size()) {
-        int sent = send(sock, line.data() + offset, (int)(line.size() - offset), 0);
-        if (sent > 0) { offset += (size_t)sent; continue; }
-        if (sent == 0) return -1;
-        int err = WSAGetLastError();
-        if (err != WSAEWOULDBLOCK) return -1;
-        fd_set writable;
-        FD_ZERO(&writable);
-        FD_SET(sock, &writable);
-        timeval wait = { 0, 500000 };
-        if (select(0, nullptr, &writable, nullptr, &wait) <= 0) {
-            if (offset == 0) return 0;
-            return -1;
-        }
-    }
-    return 1;
 }
 
 struct OverlayTheme {
@@ -1159,25 +1090,9 @@ static bool g_imguiPhase1Done = false;
 
 static volatile SOCKET g_serverSocket = INVALID_SOCKET;
 static volatile SOCKET g_clientSocket = INVALID_SOCKET;
-static SOCKET AtomicSocketLoad121(const volatile SOCKET* slot) {
-    return (SOCKET)(ULONG_PTR)InterlockedCompareExchangePointer(
-        reinterpret_cast<PVOID volatile*>(const_cast<volatile SOCKET*>(slot)), nullptr, nullptr);
-}
 static void AtomicSocketStore121(volatile SOCKET* slot, SOCKET value) {
     InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(slot), (PVOID)(ULONG_PTR)value);
 }
-static SOCKET AtomicSocketTake121(volatile SOCKET* slot) {
-    for (;;) {
-        SOCKET current = AtomicSocketLoad121(slot);
-        if (current == INVALID_SOCKET) return INVALID_SOCKET;
-        if ((SOCKET)(ULONG_PTR)InterlockedCompareExchangePointer(
-                reinterpret_cast<PVOID volatile*>(slot),
-                (PVOID)(ULONG_PTR)INVALID_SOCKET,
-                (PVOID)(ULONG_PTR)current) == current)
-            return current;
-    }
-}
-
 // Track the OpenGL context used for ImGui rendering. Minecraft/Lunar can recreate GL contexts
 // (resolution/fullscreen changes, GPU resets, etc.). If we keep using stale GL objects, the
 // driver may crash inside SwapBuffers/flipFrame.
@@ -1816,30 +1731,8 @@ static float CallFloatNoArgs(JNIEnv* env, jobject obj, jmethodID method) {
 struct LegoVec3 { double x, y, z; };
 
 static bool WorldToScreen(LegoVec3 pos, LegoVec3 camPos, const Matrix4x4& view, const Matrix4x4& proj, int winW, int winH, float* sx, float* sy) {
-    // 1. Translate point to view space (Entity pos - Camera pos)
-    float dx = (float)(pos.x - camPos.x);
-    float dy = (float)(pos.y - camPos.y);
-    float dz = (float)(pos.z - camPos.z);
-
-    // 2. Multiply by ModelView matrix (JOML Matrix4f is column-major)
-    float clipX = dx * view.m[0] + dy * view.m[4] + dz * view.m[8] + view.m[12];
-    float clipY = dx * view.m[1] + dy * view.m[5] + dz * view.m[9] + view.m[13];
-    float clipZ = dx * view.m[2] + dy * view.m[6] + dz * view.m[10] + view.m[14];
-    float clipW = dx * view.m[3] + dy * view.m[7] + dz * view.m[11] + view.m[15];
-
-    // 3. Multiply by Projection matrix
-    float ndcX = clipX * proj.m[0] + clipY * proj.m[4] + clipZ * proj.m[8] + clipW * proj.m[12];
-    float ndcY = clipX * proj.m[1] + clipY * proj.m[5] + clipZ * proj.m[9] + clipW * proj.m[13];
-    float ndcW = clipX * proj.m[3] + clipY * proj.m[7] + clipZ * proj.m[11] + clipW * proj.m[15];
-
-    if (!std::isfinite(ndcW) || ndcW < 0.1f) return false;
-    ndcX /= ndcW;
-    ndcY /= ndcW;
-    if (!std::isfinite(ndcX) || !std::isfinite(ndcY)) return false;
-
-    *sx = (ndcX + 1.0f) * 0.5f * (float)winW;
-    *sy = (1.0f - ndcY) * 0.5f * (float)winH;
-    return std::isfinite(*sx) && std::isfinite(*sy);
+    return lc::ProjectPointToViewport<float>(pos.x - camPos.x, pos.y - camPos.y, pos.z - camPos.z,
+                                             view, proj, winW, winH, 0.1f, sx, sy);
 }
 
 // WorldToScreen using camera angles (yaw/pitch from JNI) -- no OpenGL state needed.
@@ -2002,15 +1895,6 @@ static std::unordered_map<std::uint64_t, FightStatusTargetObservation121> g_figh
 static FightStatusDrawSnapshot121 g_fightStatusDrawSnapshot121;
 static Mutex g_fightStatusMutex121;
 
-static std::uint64_t StableFightStatusId121(const std::string& name) {
-    std::uint64_t hash = 1469598103934665603ULL;
-    for (unsigned char ch : name) {
-        hash ^= (std::uint64_t)ch;
-        hash *= 1099511628211ULL;
-    }
-    return hash == 0 ? 1 : hash;
-}
-
 static void ResetFightStatusStateLocked121() {
     g_fightStatusTracker121.Reset();
     g_fightStatusObservations121.clear();
@@ -2046,7 +1930,7 @@ static void UpdateFightStatusState121(DWORD now, const FightStatusLocalSample121
     if (g_fightStatusDrawSnapshot121.valid) {
         bool previousStillEligible = false;
         for (const PlayerData121* player : eligible) {
-            if (StableFightStatusId121(player->stableName) == g_fightStatusDrawSnapshot121.stableId) {
+            if (lc::StableFightStatusId(player->stableName) == g_fightStatusDrawSnapshot121.stableId) {
                 previousStillEligible = true;
                 break;
             }
@@ -2062,7 +1946,7 @@ static void UpdateFightStatusState121(DWORD now, const FightStatusLocalSample121
     const PlayerData121* selected = eligible.front();
     DWORD selectedDamageMs = 0;
     for (const PlayerData121* player : eligible) {
-        const std::uint64_t id = StableFightStatusId121(player->stableName);
+        const std::uint64_t id = lc::StableFightStatusId(player->stableName);
         FightStatusTargetObservation121& observation = g_fightStatusObservations121[id];
         const float resource = (float)(player->hp + (std::max)(0.0, player->absorption));
         const bool resourceDecreased = observation.hasResource && observation.resource - resource > 0.05f;
@@ -2085,7 +1969,7 @@ static void UpdateFightStatusState121(DWORD now, const FightStatusLocalSample121
         }
     }
 
-    const std::uint64_t selectedId = StableFightStatusId121(selected->stableName);
+    const std::uint64_t selectedId = lc::StableFightStatusId(selected->stableName);
     fightstatus::ArmorProfile targetArmor;
     if (selected->armorAvailable)
         targetArmor = fightstatus::ArmorProfile::Modern((float)selected->armor, 0.0f);
@@ -2991,25 +2875,6 @@ static void ApplyModernNickHiderFallback(JNIEnv* env, const Config& cfg) {
     env->DeleteLocalRef(player);
 }
 
-static std::string NormalizeNameSpaces(const std::string& in) {
-    std::string out;
-    out.reserve(in.size());
-    bool wasSpace = false;
-    for (size_t i = 0; i < in.size(); i++) {
-        unsigned char c = (unsigned char)in[i];
-        if (c < 32) continue;
-        bool isSpace = std::isspace(c) != 0;
-        if (isSpace) {
-            if (!wasSpace && !out.empty()) out.push_back(' ');
-        } else {
-            out.push_back((char)c);
-        }
-        wasSpace = isSpace;
-    }
-    while (!out.empty() && out.back() == ' ') out.pop_back();
-    return out;
-}
-
 static std::string StripMinecraftFormattingCodes(const std::string& in) {
     std::string out;
     out.reserve(in.size());
@@ -3028,18 +2893,8 @@ static std::string StripMinecraftFormattingCodes(const std::string& in) {
     return out;
 }
 
-static bool IsLikelyProfileName(const std::string& name) {
-    if (name.size() < 3 || name.size() > 16) return false;
-    for (char ch : name) {
-        unsigned char c = (unsigned char)ch;
-        if (std::isalnum(c) || c == '_') continue;
-        return false;
-    }
-    return true;
-}
-
 static bool LooksLikeFakePlayerLine(const std::string& rawName) {
-    std::string name = NormalizeNameSpaces(StripMinecraftFormattingCodes(rawName));
+    std::string name = lc::NormalizeNameSpaces(StripMinecraftFormattingCodes(rawName));
     if (name.empty()) return true;
 
     bool anyAlnum = false;
@@ -3065,7 +2920,7 @@ static bool LooksLikeFakePlayerLine(const std::string& rawName) {
 
     if (!anyNonDecor) return true;
     if (!anyAlnum && name != "_") return true;
-    if (alnumCount < 2 && !IsLikelyProfileName(name)) return true;
+    if (alnumCount < 2 && !lc::IsLikelyProfileName(name)) return true;
     return false;
 }
 
@@ -3088,7 +2943,7 @@ static std::string GetStablePlayerName(JNIEnv* env, jobject playerObj) {
         if (i > 0) s.erase(0, i);
     };
     trim(name);
-    std::string cleanDisplay = NormalizeNameSpaces(StripMinecraftFormattingCodes(name));
+    std::string cleanDisplay = lc::NormalizeNameSpaces(StripMinecraftFormattingCodes(name));
 
     // If display name looks sane, use it directly.
     if (!LooksLikeFakePlayerLine(cleanDisplay)) return cleanDisplay;
@@ -3112,7 +2967,7 @@ static std::string GetStablePlayerName(JNIEnv* env, jobject playerObj) {
     }
     env->DeleteLocalRef(gp);
     trim(profileName);
-    if (IsLikelyProfileName(profileName)) return profileName;
+    if (lc::IsLikelyProfileName(profileName)) return profileName;
 
     // Last fallback: if cleaned display had useful content but profile name lookup failed,
     // keep the cleaned display rather than dropping everything.
@@ -10778,13 +10633,6 @@ struct KillAuraRenderSnapshot121 {
 static KillAuraRenderSnapshot121 g_killAuraRenderSnapshot_121;
 static Mutex g_killAuraRenderMutex_121;
 
-static float KillAuraRand01() {
-    return (float)(rand() % 10001) / 10000.0f;
-}
-static float KillAuraRandSigned01() {
-    return KillAuraRand01() * 2.0f - 1.0f;
-}
-
 static void KillAuraResetState() {
     g_killAuraCombatValid_121 = false;
     g_killAuraYawVel_121 = 0.0f;
@@ -12001,7 +11849,7 @@ static void UpdateKillAura(JNIEnv* env, const Config& cfg) {
             saaim::AimPointFracs fracs;
             if (saaim::SelectAimPointFracs(
                     eyeX, eyeY, eyeZ, chX, chY, chZ, attackRange, wander,
-                    KillAuraRand01, &fracs)) {
+                    killaura::Rand01, &fracs)) {
                 g_killAuraAimFracX_121 = fracs.x;
                 g_killAuraAimFracY_121 = fracs.y;
                 g_killAuraAimFracZ_121 = fracs.z;
@@ -12080,7 +11928,7 @@ static void UpdateKillAura(JNIEnv* env, const Config& cfg) {
                 grokParams.clientFovHalf = (float)cfg.killAuraFov * 0.5f;
                 killaura::GrokResult grok = killaura::GrokStep(
                     current, targetLook, clientLook, grokState, grokParams,
-                    KillAuraRand01(), KillAuraRandSigned01());
+                    killaura::Rand01(), killaura::RandSigned01());
                 desired = grok.desired;
                 g_killAuraYawVel_121 = grok.yawVel;
                 g_killAuraPitchVel_121 = grok.pitchVel;
@@ -12091,7 +11939,7 @@ static void UpdateKillAura(JNIEnv* env, const Config& cfg) {
                 killaura::Vec3 entity = { chX, chY, chZ };
                 desired = killaura::RavenRaw(eyes, 0.0f, current.yaw, current.pitch,
                     entity, lastEntity, 1.62f, cfg.killAuraRavenPredictTicks);
-                desired.yaw += KillAuraRandSigned01() * cfg.killAuraRavenYawRandom;
+                desired.yaw += killaura::RandSigned01() * cfg.killAuraRavenYawRandom;
                 desired = killaura::RavenSmooth(desired, current,
                     cfg.killAuraRavenSmoothing, 0.0f, 0.0f);
                 g_killAuraGrokEngaged_121 = false;
@@ -12103,10 +11951,10 @@ static void UpdateKillAura(JNIEnv* env, const Config& cfg) {
             } else {
                 float smooth = (float)cfg.killAuraSmoothing / 100.0f;
                 desired = killaura::StandardRotation(eyes, targetBox, current,
-                    (float)cfg.killAuraAngleStep + KillAuraRandSigned01() * 5.0f, smooth,
-                    KillAuraRandSigned01() * 0.1f, KillAuraRandSigned01() * 0.1f);
-                desired.yaw += KillAuraRandSigned01() * 2.5f;
-                desired.pitch += KillAuraRandSigned01() * 1.5f;
+                    (float)cfg.killAuraAngleStep + killaura::RandSigned01() * 5.0f, smooth,
+                    killaura::RandSigned01() * 0.1f, killaura::RandSigned01() * 0.1f);
+                desired.yaw += killaura::RandSigned01() * 2.5f;
+                desired.pitch += killaura::RandSigned01() * 1.5f;
                 g_killAuraGrokEngaged_121 = false;
             }
             desired = killaura::GcdPatch(desired, current, g_silentAuraMouseSens_121);
@@ -12171,7 +12019,7 @@ static void UpdateKillAura(JNIEnv* env, const Config& cfg) {
                                     g_killAuraAutoBlockState_121.isBlocking,
                                     cfg.killAuraAutoBlockCps, cfg.killAuraRecordCps,
                                     g_killAuraPatternIndex_121, cfg.killAuraMinCps,
-                                    cfg.killAuraMaxCps, KillAuraRand01());
+                                    cfg.killAuraMaxCps, killaura::Rand01());
                                 if (cfg.killAuraRecordCps) ++g_killAuraPatternIndex_121;
                                 g_killAuraNextIntervalMs_121 = (DWORD)g_killAuraAttackDelayMs_121;
                             }
@@ -12714,14 +12562,6 @@ static bool TrackSuppressionWorldContext121(JNIEnv* env, jobject worldObj) {
     return changed;
 }
 
-static std::string Utf8FromJString(JNIEnv* env, jstring js) {
-    if (!env || !js) return "";
-    const char* c = env->GetStringUTFChars(js, nullptr);
-    std::string out = c ? c : "";
-    if (c) env->ReleaseStringUTFChars(js, c);
-    return out;
-}
-
 static bool EnsureNametagSuppressionTeamMappings121(JNIEnv* env, jobject worldObj) {
     if (!env || !worldObj) return false;
 
@@ -13074,7 +12914,7 @@ static bool ApplyVanillaNametagSuppression121(JNIEnv* env, jobject scoreboardObj
             std::string teamName;
             jstring jTeamName = (jstring)env->CallObjectMethod(currentTeamObj, g_abstractTeamGetName_121);
             if (!env->ExceptionCheck() && jTeamName) {
-                teamName = Utf8FromJString(env, jTeamName);
+                teamName = lc::Utf8FromJString(env, jTeamName);
                 env->DeleteLocalRef(jTeamName);
             } else {
                 env->ExceptionClear();
@@ -13459,21 +13299,6 @@ static void MaybeLogNativePerfDiagnostics()
 static bool FileExistsA(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
     return f.good();
-}
-
-static bool IsLikelyFontBinary(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f.good()) return false;
-    unsigned char hdr[4] = {0};
-    f.read((char*)hdr, 4);
-    if (f.gcount() < 4) return false;
-
-    // TrueType/OpenType headers: 00 01 00 00, "OTTO", "true", "ttcf"
-    if (hdr[0] == 0x00 && hdr[1] == 0x01 && hdr[2] == 0x00 && hdr[3] == 0x00) return true;
-    if (hdr[0] == 'O' && hdr[1] == 'T' && hdr[2] == 'T' && hdr[3] == 'O') return true;
-    if (hdr[0] == 't' && hdr[1] == 'r' && hdr[2] == 'u' && hdr[3] == 'e') return true;
-    if (hdr[0] == 't' && hdr[1] == 't' && hdr[2] == 'c' && hdr[3] == 'f') return true;
-    return false;
 }
 
 static std::string GetBridgeDir() {
@@ -13915,12 +13740,12 @@ extern "C" __declspec(dllexport) void Detach() {
     ClearAutoRodQueue();
     InterlockedExchange(&g_running, 0);
 
-    SOCKET clientSocket = AtomicSocketTake121(&g_clientSocket);
+    SOCKET clientSocket = lc::AtomicSocketTake(&g_clientSocket);
     if (clientSocket != INVALID_SOCKET) {
         shutdown(clientSocket, SD_BOTH);
         closesocket(clientSocket);
     }
-    SOCKET serverSocket = AtomicSocketTake121(&g_serverSocket);
+    SOCKET serverSocket = lc::AtomicSocketTake(&g_serverSocket);
     if (serverSocket != INVALID_SOCKET) {
         shutdown(serverSocket, SD_BOTH);
         closesocket(serverSocket);
@@ -20927,7 +20752,7 @@ static bool EnsureImGuiContextNeutral(HWND hwnd, bool forOpenGL) {
     };
     for (const auto& fontPath : fontCandidates) {
         if (!FileExistsA(fontPath)) continue;
-        if (!IsLikelyFontBinary(fontPath)) {
+        if (!lc::IsLikelyFontBinary(fontPath)) {
             Log("Skipping invalid font file (not binary TTF/OTF): " + fontPath);
             continue;
         }
@@ -21587,20 +21412,20 @@ glfw_done:;
                     state += "\",\"health\":";
                     char healthBuf[32];
                     snprintf(healthBuf, sizeof(healthBuf), "%.1f",
-                             JsonFiniteNumber(healthVal, 20.0));
+                             lc::JsonFiniteNumber(healthVal, 20.0));
                     state += healthBuf;
                     char posBuf[96];
                     // A camera frame that has not been polled yet holds zeroes, and a
                     // world change clears it again: a zero FOV is not a usable FOV, so
                     // publish the game default until the real one arrives.
                     const double publishedFov = camState.fov > 0.0f
-                        ? JsonFiniteNumber(camState.fov, 70.0)
+                        ? lc::JsonFiniteNumber(camState.fov, 70.0)
                         : 70.0;
                     snprintf(posBuf, sizeof(posBuf), ",\"posX\":%.3f,\"posY\":%.3f,\"posZ\":%.3f,\"pitch\":%.2f",
-                             JsonFiniteNumber(camState.camX, 0.0),
-                             JsonFiniteNumber(camState.camY, 0.0),
-                             JsonFiniteNumber(camState.camZ, 0.0),
-                             JsonFiniteNumber(camState.pitch, 0.0));
+                             lc::JsonFiniteNumber(camState.camX, 0.0),
+                             lc::JsonFiniteNumber(camState.camY, 0.0),
+                             lc::JsonFiniteNumber(camState.camZ, 0.0),
+                             lc::JsonFiniteNumber(camState.pitch, 0.0));
                     state += posBuf;
                     char fovBuf[32];
                     snprintf(fovBuf, sizeof(fovBuf), "%.2f", publishedFov);
@@ -21634,12 +21459,12 @@ glfw_done:;
                 state += stateMsBuf;
                 char attackCooldownBuf[32];
                 snprintf(attackCooldownBuf, sizeof(attackCooldownBuf), "%.3f",
-                         JsonFiniteNumber(attackCooldown, 1.0));
+                         lc::JsonFiniteNumber(attackCooldown, 1.0));
                 state += ",\"attackCooldown\":";
                 state += attackCooldownBuf;
                 char attackCooldownPerTickBuf[32];
                 snprintf(attackCooldownPerTickBuf, sizeof(attackCooldownPerTickBuf), "%.3f",
-                         JsonFiniteNumber(attackCooldownPerTick, 0.08));
+                         lc::JsonFiniteNumber(attackCooldownPerTick, 0.08));
                 state += ",\"attackCooldownPerTick\":";
                 state += attackCooldownPerTickBuf;
                 if (sendFullState) {
@@ -21765,7 +21590,7 @@ glfw_done:;
                     }
                 }
                 state += "}\n";
-                if (SendJsonLine121(cli, state) < 0) break;
+                if (lc::SendJsonLine(cli, state) < 0) break;
                 RecordNativePerfSince(
                     lc::PERF_STATE_PUBLISH,
                     statePublishPerfStarted,
@@ -21809,7 +21634,7 @@ glfw_done:;
             {
                 std::string commandReply;
                 while (AccountCommandRouter::PeekReply(&commandReply)) {
-                    const int sent = SendJsonLine121(cli, commandReply);
+                    const int sent = lc::SendJsonLine(cli, commandReply);
                     if (sent == 0) break;   // backpressure: keep it queued
                     if (sent < 0) {         // stream is unusable: drop the backlog
                         AccountCommandRouter::ClearReplies();
@@ -21823,12 +21648,12 @@ glfw_done:;
             Sleep(stateIntervalMs);
         }
         ClearAutoRodQueue();
-        SOCKET ownedClient = AtomicSocketTake121(&g_clientSocket);
+        SOCKET ownedClient = lc::AtomicSocketTake(&g_clientSocket);
         if (ownedClient != INVALID_SOCKET) closesocket(ownedClient);
         Log("C# Loader disconnected.");
     }
 
-    SOCKET ownedServer = AtomicSocketTake121(&g_serverSocket);
+    SOCKET ownedServer = lc::AtomicSocketTake(&g_serverSocket);
     if (ownedServer != INVALID_SOCKET) closesocket(ownedServer);
     WSACleanup();
     // Account commands were the only JNI users on this thread; release that

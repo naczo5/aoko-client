@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -355,6 +356,11 @@ inline void SortTargets(std::vector<TargetCandidate>& targets, SortMode mode)
         return a.distance < b.distance;
     });
 }
+
+// Uniform [0,1] from the C runtime RNG, quantised to 1/10000 so the aim jitter
+// and the CPS sampler draw from the same distribution on both versions.
+inline float Rand01() { return (float)(rand() % 10001) / 10000.0f; }
+inline float RandSigned01() { return Rand01() * 2.0f - 1.0f; }
 
 inline uint32_t NextNormalDelayMs(int minCps, int maxCps, double random01)
 {
