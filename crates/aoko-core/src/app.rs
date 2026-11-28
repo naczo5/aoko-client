@@ -788,17 +788,31 @@ impl AppController {
     /// mask. Dropping the cached frame is what makes the next ingest tick carry the new answer;
     /// a solve that answered the same line twice moves nothing.
     pub fn set_gtb_frame(&self, hint: &str, count: usize, preview: &str) -> bool {
-        let next = GtbFrame {
-            hint: if hint.is_empty() { "-".to_owned() } else { hint.to_owned() },
-            count,
-            preview: if preview.is_empty() { "-".to_owned() } else { preview.to_owned() },
-        };
+        // The comparison comes first, against the caller's own `&str`s and without building
+        // anything: the frame loop calls this every tick while the helper is off, and two
+        // `String`s per tick for an answer that has not moved would be an allocation on a
+        // steady-state frame (`aoko_app::perf`'s shell budget is what caught exactly that).
+        let hint = if hint.is_empty() { "-" } else { hint };
+        let preview = if preview.is_empty() { "-" } else { preview };
+        {
+            let gtb = self.gtb.read();
+            if gtb.count == count && gtb.hint == hint && gtb.preview == preview {
+                return false;
+            }
+        }
+
         let mut cache = self.frame_cache.write();
         let mut gtb = self.gtb.write();
-        if *gtb == next {
+        // Re-checked under the write lock: another publisher may have landed the same answer
+        // between the read and here.
+        if gtb.count == count && gtb.hint == hint && gtb.preview == preview {
             return false;
         }
-        *gtb = next;
+        *gtb = GtbFrame {
+            hint: hint.to_owned(),
+            count,
+            preview: preview.to_owned(),
+        };
         cache.fresh = false;
         true
     }
