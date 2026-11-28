@@ -1,6 +1,6 @@
 // The nine tabs, and which cards each one holds.
 //
-// The grouping is the managed tab order (`MainWindow.xaml` 353-2104, inventoried in
+// The tab order is the managed one (`MainWindow.xaml` 353-2104, inventoried in
 // `docs/rust/UI_INVENTORY.md` section 2), and the descriptions are the managed captions where
 // one existed. A card with no description had none in the managed tree either; inventing a
 // sentence for it would be copy the product never had.
@@ -32,15 +32,13 @@ export interface CardSpec {
   readonly action?: string;
   /** Module ids rendered as checkboxes inside the card's body. */
   readonly subModules?: readonly string[];
-  /** Starts collapsed when the card carries more than a screenful of controls. */
-  readonly collapsed?: boolean;
+  /** The heading this module sits under in the tab's list, when the tab has groups. */
+  readonly group?: string;
 }
 
 export interface TabSpec {
   readonly id: TabId;
   readonly title: string;
-  /** The eyebrow over the tab title. */
-  readonly kicker: string;
   readonly cards: readonly CardSpec[];
 }
 
@@ -48,61 +46,64 @@ export const TABS: readonly TabSpec[] = [
   {
     id: 'combat',
     title: 'Combat',
-    kicker: 'clicking',
     cards: [
       {
         id: 'autoclicker',
+        group: 'Clicking',
         kind: 'sub-switches',
         subModules: ['clickinchests', 'breakblocks'],
       },
-      { id: 'rightclick' },
+      { id: 'rightclick', group: 'Clicking' },
       {
         id: 'aimassist',
+        group: 'Aim',
         description: 'Pulls the crosshair toward the nearest player in the cone while you click.',
       },
-      { id: 'triggerbot' },
+      { id: 'triggerbot', group: 'Aim' },
       {
         id: 'autorod',
+        group: 'Items',
         kind: 'action-bind',
         action: 'autoRod',
         description:
-          'Casts and reels the fishing rod from the hotbar slot you choose, then restores the slot you were holding.',
+          'Casts and reels the rod from the hotbar slot you choose, then restores your slot.',
       },
       {
         id: 'throwpot',
+        group: 'Items',
         kind: 'action-bind',
         action: 'throwpot',
         description:
-          'Press the action bind to instantly throw the first healing splash potion (Instant Health / Regeneration) in your hotbar, then restore your original slot.',
+          'Throws the first healing splash potion in your hotbar, then restores your slot.',
       },
       {
         id: 'autoheal',
+        group: 'Items',
         description:
-          'Automatically throws the first healing splash potion in your hotbar when your health drops to or below the threshold. Only heals while you are looking steeply down, so the splash lands at your feet and not on an opponent.',
+          'Throws a healing splash potion at or below your health threshold. Only works while you look steeply down.',
       },
       {
         id: 'hitdelayfix',
+        group: 'Items',
         description:
-          'Resets the client-side delay after a miss. It does not change weapon attack strength or send packets.',
+          'Resets the client-side delay after a miss. Sends no packets.',
       },
     ],
   },
   {
     id: 'render',
     title: 'Render',
-    kicker: 'what you see',
     cards: [
       { id: 'nametags' },
       {
         id: 'nickhider',
-        description: 'Replaces your local account name in supported client HUD text only.',
+        description: 'Replaces your account name in HUD text.',
       },
       { id: 'fightstatus', description: 'Shows recent fight health and damage status in-game.' },
       { id: 'chestesp' },
       {
         id: 'blockesp',
-        description: 'Outlines ore and storage blocks through walls, with a HUD list of the nearest.',
-        collapsed: true,
+        description: 'Outlines ore and storage blocks through walls.',
       },
       { id: 'bedplates', description: 'Shows block types around beds.' },
       { id: 'fireballwarning', description: 'Warns when a nearby player holds a fireball.' },
@@ -111,25 +112,24 @@ export const TABS: readonly TabSpec[] = [
         id: 'hudeditor',
         kind: 'hud-editor',
         description:
-          'Drag HUD elements in-game to reposition them. Open chat to move things around.',
+          'Drag HUD elements in-game. Open chat to move them.',
       },
       {
         id: 'antidebuff',
         description:
-          'Suppresses Blindness only in the renderer while preserving its sprint/critical restrictions. Nausea and modern Darkness visuals are removed locally; the server still considers you affected.',
+          'Removes Blindness, Nausea and Darkness visuals locally. The server still counts them.',
       },
     ],
   },
   {
     id: 'utility',
     title: 'Utility',
-    kicker: 'the rest of it',
     cards: [
       { id: 'speedbridge' },
       {
         id: 'discord',
         description:
-          'Shows your current client version, armed/clicking state, and in-game status on Discord. The activity carries a Repository button.',
+          'Shows your status on Discord.',
       },
       {
         id: 'gtbhelper',
@@ -139,29 +139,27 @@ export const TABS: readonly TabSpec[] = [
         id: 'pixelpartyassist',
         description: 'Hypixel Pixel Party: finds the closest matching terracotta on the floor.',
       },
-      { id: 'cheststealer', collapsed: true },
+      { id: 'cheststealer' },
       {
         id: 'refill',
         description:
-          'Moves potions and golden apples from your backpack into empty hotbar slots while your inventory is open.',
+          'Moves potions and golden apples into empty hotbar slots while your inventory is open.',
       },
       {
         id: 'autotool',
         description: 'Automatically swaps to the best tool in your hotbar when breaking blocks.',
-        collapsed: true,
       },
       {
         id: 'panic',
         kind: 'panic',
         description:
-          'Immediately disables modules, hides UI/overlay settings, disconnects, and closes the loader. Best-effort only: this does not truly deinject while the game stays open.',
+          'Disables every module and closes the loader. Best effort: the bridge stays in the game.',
       },
     ],
   },
   {
     id: 'risky',
     title: 'Risky',
-    kicker: 'buyer beware',
     cards: [
       { id: 'reach' },
       { id: 'velocity' },
@@ -171,9 +169,8 @@ export const TABS: readonly TabSpec[] = [
   {
     id: 'beta',
     title: 'Beta',
-    kicker: 'use at your own risk',
     cards: [
-      { id: 'killaura', collapsed: true },
+      { id: 'killaura' },
       { id: 'jumpreset' },
       { id: 'hitselect' },
       { id: 'wtap' },

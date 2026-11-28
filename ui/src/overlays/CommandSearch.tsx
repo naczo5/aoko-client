@@ -68,7 +68,7 @@ export function CommandSearch({
       rows.push({
         id: `module:${entry.id}`,
         name: entry.displayName,
-        where: `module · ${TAB_TITLES.get(tab) ?? tab}`,
+        where: TAB_TITLES.get(tab) ?? tab,
         tab,
         moduleId: entry.id,
         enabled: module?.enabled ?? false,
@@ -89,7 +89,7 @@ export function CommandSearch({
       for (const setting of settings) {
         rows.push({
           id: `setting:${moduleId}:${setting.key}`,
-          name: `${TAB_TITLES.get(tab ?? 'combat') ?? ''} · ${setting.label}`,
+          name: `${TAB_TITLES.get(tab ?? 'combat') ?? ''}: ${setting.label}`,
           where: 'module setting',
           tab,
         });
@@ -99,7 +99,7 @@ export function CommandSearch({
       for (const setting of settings) {
         rows.push({
           id: `setting:panel:${setting.key}`,
-          name: `General · ${setting.label}`,
+          name: `General: ${setting.label}`,
           where: 'client setting',
           tab: 'settings',
         });
@@ -183,14 +183,11 @@ export function CommandSearch({
               }
             }}
           />
-          <span className="keycap">esc</span>
         </header>
 
         <div className="sheet__results" role="listbox" aria-label="Search results">
           {filtered.length === 0 ? (
-            <p className="inline-note" style={{ padding: '12px' }}>
-              Nothing matches “{query}”.
-            </p>
+            <p className="empty">Nothing matches “{query}”.</p>
           ) : (
             filtered.map((hit, index) => {
               const range = matchRange(hit.name, query.trim());
@@ -250,20 +247,6 @@ export function CommandSearch({
           )}
         </div>
 
-        <footer className="sheet__foot">
-          <span>
-            <code>up</code> <code>down</code> navigate
-          </span>
-          <span>
-            <code>enter</code> jump
-          </span>
-          <span>
-            <code>f2</code> toggle
-          </span>
-          <span>
-            <code>esc</code> close
-          </span>
-        </footer>
       </div>
     </div>
   );

@@ -189,6 +189,7 @@ Layer web pages and visual presentations using depth planes:
 
 - **Root Window:** `#0A0B0F` solid background with `#12141A` inner card panels.
 - **Accent Theme:** Blue by default (`#7F9EFF` family on slate-indigo fills). Coral (`#C7625A`) is an optional palette only.
+- **Tauri GUI (`ui/`), the "Frost" direction:** top bar with the nine tab names, no sidebar and no footer. Module tabs are a list (name and switch per row) beside a detail pane for the selected module. One sans family (Instrument Sans), sentence case, large slider readouts, segmented controls for three options or fewer. Default palette is `Frost Night` (dark blue); `Frost` is the light one. Every built-in palette goes through the same tokens, so any of them works. The connection status in the bar is also the way to pick a game window.
 - **Sliders (`DarkSlider`):**
   - Track: Thin, rounded `#181B22` bar.
   - Active fill: Accent brush (`#C7625A` or `#7F9EFF`).

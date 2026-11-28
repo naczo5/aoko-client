@@ -1,103 +1,47 @@
-// The card shell and the one place a setting becomes a control.
+// The section shell and the one place a setting becomes a control.
 //
-// Every tab renders the same card: a heading with the module's managed display name, an optional
-// caption, the switch on the heading row, then the body. One heading class, one padding, one
-// border — the playbook's "consistent heading scale and card padding across every tab" is this
-// file being the only source of either.
+// A page is a list of sections: a heading, the controls, nothing else. There is no caption slot
+// and no eyebrow slot, on purpose. A control whose name does not say what it does gets a better
+// name, not a line of prose under it.
 
 import { useEffect, useState, type ReactNode } from 'react';
 
 import { displayValue, type Setting } from '../data/settings';
-import type { CommandError } from '../ipc/contract';
-import { Checkbox, Select, Slider, TextInput } from './controls';
+import { Checkbox, Segmented, Select, Slider, TextInput } from './controls';
 
-/** One card: heading row, optional caption, body. */
+/** One section: a heading row (with optional actions on the right) and a body. */
 export function Card({
   title,
-  caption,
-  subject,
   actions,
   children,
-  footer,
-  tone = 'plain',
 }: {
   title: string;
-  /** The managed description under the heading. */
-  caption?: string;
-  /** Small mono label above the title, e.g. the catalog id. */
-  subject?: ReactNode;
-  /** The heading row's right side: a switch, a chip, a keybind badge. */
   actions?: ReactNode;
   children?: ReactNode;
-  footer?: ReactNode;
-  tone?: 'plain' | 'accent' | 'danger';
 }) {
   return (
-    <section className="card" data-tone={tone}>
-      <header className="card__head">
-        <div className="card__titles">
-          {subject === undefined ? null : <div className="card__subject">{subject}</div>}
-          <h3 className="card__title">{title}</h3>
-        </div>
-        {actions === undefined ? null : <div className="card__actions">{actions}</div>}
+    <section className="section">
+      <header className="section__head">
+        <h3 className="section__title">{title}</h3>
+        {actions === undefined ? null : <div className="section__actions">{actions}</div>}
       </header>
-      {caption === undefined ? null : <p className="card__caption">{caption}</p>}
-      {children === undefined ? null : <div className="card__body">{children}</div>}
-      {footer === undefined ? null : <footer className="card__footer">{footer}</footer>}
+      {children === undefined ? null : <div className="section__body">{children}</div>}
     </section>
   );
 }
 
-export const REFUSAL_LABELS: Record<CommandError['code'], string> = {
-  notBacked: 'not backed',
-  invalid: 'invalid request',
-  unavailable: 'unavailable',
-  internal: 'host error',
-};
-
-/** The host's own sentence about a refused family, with the code that came with it. */
-export function RefusalNote({
-  title,
-  reason,
-  code = 'notBacked',
-  children,
-}: {
-  title: string;
-  reason: string | null;
-  code?: CommandError['code'];
-  children?: ReactNode;
-}) {
-  return (
-    <div className="refusal" role="status">
-      <div className="refusal__head">
-        <span className="refusal__dot" aria-hidden="true" />
-        <span className="refusal__title">{title}</span>
-        <code className="refusal__code" title={code}>
-          {REFUSAL_LABELS[code]}
-        </code>
-      </div>
-      {reason === null ? null : <p className="refusal__reason">{reason}</p>}
-      {children}
-    </div>
-  );
-}
-
-/** A quiet line for "nothing here yet" and for a capability this build lacks. */
-export function EmptyState({ title, detail }: { title: string; detail?: string }) {
-  return (
-    <div className="empty">
-      <span className="empty__title">{title}</span>
-      {detail === undefined ? null : <span className="empty__detail">{detail}</span>}
-    </div>
-  );
+/** One quiet line for "nothing here yet". */
+export function EmptyState({ title }: { title: string }) {
+  return <p className="empty">{title}</p>;
 }
 
 /**
  * One setting row.
  *
- * Sliders and selects get the full row and a label/value header; checkboxes stay inline so a
- * card with five of them reads as a group rather than five stack levels. `raw` is the value the
- * host holds — never local state — and `onPatch` sends the whole change as one key.
+ * Sliders get a label and a large value, selects with three options or fewer become a segmented
+ * control, longer lists stay a dropdown, and checkboxes stay inline. `raw` is the value the host
+ * holds, never local state, and `onPatch` sends the whole change as one key. The managed hint
+ * line is a tooltip here: it is there when asked for and absent when not.
  */
 export function SettingRow({
   setting,
@@ -126,7 +70,7 @@ export function SettingRow({
 
   if (setting.kind === 'text') {
     return (
-      <div className="setting setting--text">
+      <div className="setting" title={setting.hint}>
         <span className="setting__label">{setting.label}</span>
         <CommittedText
           setting={setting}
@@ -135,29 +79,38 @@ export function SettingRow({
           reason={reason}
           onPatch={onPatch}
         />
-        {setting.hint === undefined ? null : <p className="setting__hint">{setting.hint}</p>}
       </div>
     );
   }
 
   if (setting.kind === 'select') {
+    const options = setting.options ?? [];
+    const change = (next: string): void => {
+      const option = options.find((entry) => String(entry.value) === next);
+      onPatch(setting.key, option?.value ?? next);
+    };
     return (
-      <div className="setting">
-        <div className="setting__head">
-          <span className="setting__label">{setting.label}</span>
-        </div>
-        <Select
-          label={setting.label}
-          value={String(raw ?? '')}
-          options={setting.options ?? []}
-          disabled={disabled}
-          reason={reason}
-          onChange={(next) => {
-            const option = setting.options?.find((entry) => String(entry.value) === next);
-            onPatch(setting.key, option?.value ?? next);
-          }}
-        />
-        {setting.hint === undefined ? null : <p className="setting__hint">{setting.hint}</p>}
+      <div className="setting" title={setting.hint}>
+        <span className="setting__label">{setting.label}</span>
+        {options.length <= 3 ? (
+          <Segmented
+            label={setting.label}
+            value={String(raw ?? '')}
+            options={options}
+            disabled={disabled}
+            reason={reason}
+            onChange={change}
+          />
+        ) : (
+          <Select
+            label={setting.label}
+            value={String(raw ?? '')}
+            options={options}
+            disabled={disabled}
+            reason={reason}
+            onChange={change}
+          />
+        )}
       </div>
     );
   }
@@ -171,6 +124,7 @@ export function SettingRow({
       step={setting.step ?? 1}
       value={Number.isFinite(numeric) ? numeric : (setting.min ?? 0)}
       display={displayValue(setting, raw)}
+      hint={setting.hint}
       disabled={disabled}
       reason={reason}
       onChange={(next) => onPatch(setting.key, next)}
@@ -207,7 +161,7 @@ function CommittedText({
       value={draft}
       disabled={disabled}
       reason={reason}
-      placeholder="not set"
+      placeholder="Not set"
       onChange={setDraft}
       onCommit={(next) => onPatch(setting.key, next.trim())}
     />

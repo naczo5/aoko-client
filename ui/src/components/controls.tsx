@@ -9,19 +9,21 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { keyName } from '../data/keycodes';
 
-/** A pill switch: 46×24 track, 18 px thumb, exactly the managed `ModuleSwitch` geometry. */
+/** A switch. `sm` sits in a list row, `lg` is the module's own switch in the detail pane. */
 export function Switch({
   checked,
   onChange,
   disabled = false,
   label,
   reason,
+  size = 'sm',
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   disabled?: boolean;
   label: string;
   reason?: string;
+  size?: 'sm' | 'lg';
 }) {
   return (
     <button
@@ -31,9 +33,13 @@ export function Switch({
       aria-label={label}
       title={disabled && reason !== undefined ? reason : undefined}
       className="switch"
+      data-size={size}
       data-on={checked}
       disabled={disabled}
-      onClick={() => onChange(!checked)}
+      onClick={(event) => {
+        event.stopPropagation();
+        onChange(!checked);
+      }}
     >
       <span className="switch__thumb" />
     </button>
@@ -114,6 +120,46 @@ export function Select({
   );
 }
 
+/** A segmented control: the way to pick one of a few options (three or fewer). */
+export function Segmented({
+  value,
+  options,
+  onChange,
+  disabled = false,
+  label,
+  reason,
+}: {
+  value: number | string;
+  options: readonly Option[];
+  onChange: (next: string) => void;
+  disabled?: boolean;
+  label: string;
+  reason?: string;
+}) {
+  return (
+    <div
+      className="segmented"
+      role="radiogroup"
+      aria-label={label}
+      data-disabled={disabled}
+      title={disabled ? reason : undefined}
+    >
+      {options.map((option) => (
+        <button
+          key={String(option.value)}
+          type="button"
+          role="radio"
+          aria-checked={String(option.value) === String(value)}
+          disabled={disabled}
+          onClick={() => onChange(String(option.value))}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /**
  * A slider that talks to the host once per gesture.
  *
@@ -130,6 +176,7 @@ export function Slider({
   onChange,
   label,
   display,
+  hint,
   disabled = false,
   reason,
 }: {
@@ -140,6 +187,8 @@ export function Slider({
   onChange: (next: number) => void;
   label: string;
   display: string;
+  /** Shown as the tooltip, never as a line under the control. */
+  hint?: string;
   disabled?: boolean;
   reason?: string;
 }) {
@@ -160,7 +209,7 @@ export function Slider({
   };
 
   return (
-    <div className="slider" data-disabled={disabled} title={disabled ? reason : undefined}>
+    <div className="slider" data-disabled={disabled} title={disabled ? reason : hint}>
       <div className="slider__head">
         <span className="slider__label">{label}</span>
         <span className="slider__value">{display}</span>
@@ -234,7 +283,7 @@ export function TextInput({
   );
 }
 
-/** The keybind button: a mono badge that reads `unbound`, `X1`, `Esc`, or the arming state. */
+/** The keybind button: the key's name, `Bind` while unset, or the arming prompt. */
 export function KeybindButton({
   vk,
   armed,
@@ -256,16 +305,15 @@ export function KeybindButton({
       className="keybind"
       data-armed={armed}
       data-bound={vk > 0}
-      onClick={onClick}
+      onClick={(event) => {
+        event.stopPropagation();
+        onClick();
+      }}
       disabled={disabled}
       aria-label={`${label}: ${armed ? 'press a key' : keyName(vk)}`}
       title={disabled ? reason : 'Click, then press a key or a mouse side button. Esc unbinds.'}
     >
-      {armed ? (
-        <span className="keybind__prompt">press a key</span>
-      ) : (
-        <span className="keybind__value">{keyName(vk)}</span>
-      )}
+      {armed ? 'Press a key' : vk > 0 ? keyName(vk) : 'Bind'}
     </button>
   );
 }
@@ -300,52 +348,5 @@ export function Button({
     >
       {children}
     </button>
-  );
-}
-
-/** A status chip: bridge state, module count, refusal family, palette name. */
-export function Chip({
-  children,
-  tone = 'neutral',
-  mono = false,
-}: {
-  children: ReactNode;
-  tone?: 'neutral' | 'ok' | 'warn' | 'danger' | 'accent';
-  mono?: boolean;
-}) {
-  return (
-    <span className="chip" data-tone={tone} data-mono={mono}>
-      {children}
-    </span>
-  );
-}
-
-/** A colour swatch; the click target for the picker. */
-export function Swatch({
-  hex,
-  onClick,
-  label,
-  size = 'small',
-}: {
-  hex: string;
-  onClick?: () => void;
-  label: string;
-  size?: 'small' | 'large';
-}) {
-  const style = { background: hex };
-  if (onClick === undefined) {
-    return <span className="swatch" data-size={size} style={style} aria-label={label} />;
-  }
-  return (
-    <button
-      type="button"
-      className="swatch"
-      data-size={size}
-      data-interactive="true"
-      style={style}
-      aria-label={label}
-      title={`${label} ${hex}`}
-      onClick={onClick}
-    />
   );
 }

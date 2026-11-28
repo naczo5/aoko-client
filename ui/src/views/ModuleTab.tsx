@@ -1,17 +1,18 @@
-// The shared body of the five module tabs.
+// The body of the five module tabs: a list on the left, the selected module on the right.
 //
-// A tab is a list of cards, and a card is a catalog entry plus the settings table. Keeping that
-// in one component is what makes the tabs consistent: the heading, the padding, the switch
-// placement and the keybind badge are decided once, so `Combat` cannot drift from `Render`.
+// The list is one row per module, a name and a switch, so a whole tab can be scanned and toggled
+// without opening anything. The pane on the right holds the module's key, its own switch and its
+// settings. Which module is selected is local to the tab; nothing else needs to know.
 //
-// The one card here that is not a catalog module is Discord Rich Presence, which the managed tree
-// also treated as a setting on the Utility tab rather than a module.
+// Discord Rich Presence is the one row that is not a catalog module: the managed tree also treated
+// it as a setting on the Utility tab rather than a module.
 
-import { Card } from '../components/Card';
+import { useState } from 'react';
+
 import { Switch } from '../components/controls';
-import { TABS, type TabSpec } from '../data/tabs';
+import { TABS, type CardSpec, type TabSpec } from '../data/tabs';
 import { useHost } from '../host/HostProvider';
-import { ModuleCard } from './ModuleCard';
+import { ModuleDetail } from './ModuleDetail';
 
 /** Applies one patch key and adopts the clamped document the host returns. */
 export function usePatch(): (key: string, value: unknown) => void {
@@ -24,73 +25,143 @@ export function usePatch(): (key: string, value: unknown) => void {
   };
 }
 
+/** What a tab says about itself, when it has to: the two tabs whose modules carry a risk. */
+const WARNINGS: Record<string, string> = {
+  risky: 'Servers can detect these.',
+  beta: 'Untested. Use at your own risk.',
+};
+
 export function ModuleTab({ spec }: { spec: TabSpec }) {
   const host = useHost();
   const patch = usePatch();
   const profile = host.bootstrap?.profile ?? {};
   const devMode = profile.devMode === true;
+  const discordAvailable = host.bootstrap?.host.discordRpc === true;
 
   // A dev-only card is hidden unless Developer Mode is on, which is the managed
   // `KillAuraCard`'s `Visibility` binding. Hidden, not disabled: the module does not exist for a
-  // shipped build, and a greyed card would imply it does.
+  // shipped build, and a greyed row would imply it does. Discord is hidden when the host was
+  // built without the IPC client, for the same reason.
   const cards = spec.cards.filter((card) => {
+    if (card.id === 'discord') {
+      return discordAvailable;
+    }
     const entry = host.bootstrap?.catalog.entries.find((row) => row.id === card.id);
     return entry?.devOnly !== true || devMode;
   });
 
+  const [picked, setPicked] = useState<string | null>(null);
+  const selected = cards.find((card) => card.id === picked) ?? cards[0];
+
+  const enabledOf = (card: CardSpec): boolean =>
+    card.id === 'discord'
+      ? profile.discordRpcEnabled === true
+      : (host.bootstrap?.modules.find((row) => row.id === card.id)?.enabled ?? false);
+
+  const toggle = (card: CardSpec, next: boolean): void => {
+    if (card.id === 'discord') {
+      patch('discordRpcEnabled', next);
+      return;
+    }
+    void host.run(
+      () => host.api.setModuleEnabled(card.id, next),
+      (state) =>
+        host.adoptModules(
+          (host.bootstrap?.modules ?? []).map((row) => (row.id === state.id ? state : row)),
+        ),
+    );
+  };
+
+  const nameOf = (card: CardSpec): string =>
+    card.id === 'discord'
+      ? 'Discord Rich Presence'
+      : (host.bootstrap?.catalog.entries.find((row) => row.id === card.id)?.displayName ?? card.id);
+
+  let lastGroup: string | undefined;
+  const rows = cards.map((card) => {
+    const heading = card.group !== undefined && card.group !== lastGroup ? card.group : null;
+    lastGroup = card.group;
+    const supported =
+      card.id === 'discord' ||
+      (host.bootstrap?.modules.find((row) => row.id === card.id)?.supported ?? true);
+    const on = enabledOf(card);
+    return (
+      <div key={card.id} className="list__entry">
+        {heading === null ? null : <div className="list__group">{heading}</div>}
+        <div
+          className="list__row"
+          role="button"
+          tabIndex={0}
+          aria-pressed={card.id === selected?.id}
+          data-on={on}
+          data-supported={supported}
+          onClick={() => setPicked(card.id)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              setPicked(card.id);
+            }
+          }}
+        >
+          <span className="list__name">{nameOf(card)}</span>
+          {card.kind === 'panic' ? null : (
+            <Switch
+              label={`${nameOf(card)} switch`}
+              checked={on}
+              disabled={!supported}
+              reason="Not supported by the attached bridge. Update aoko."
+              onChange={(next) => toggle(card, next)}
+            />
+          )}
+        </div>
+      </div>
+    );
+  });
+
   return (
-    <div className="cards">
-      {cards.map((card) =>
-        card.id === 'discord' ? (
-          <DiscordCard key={card.id} caption={card.description} />
+    <div className="split">
+      <nav className="list" aria-label={`${spec.title} modules`}>
+        {WARNINGS[spec.id] === undefined ? null : (
+          <p className="list__warning">{WARNINGS[spec.id]}</p>
+        )}
+        {rows}
+      </nav>
+      <div className="pane">
+        {selected === undefined ? null : selected.id === 'discord' ? (
+          <DiscordDetail enabled={enabledOf(selected)} onToggle={(next) => toggle(selected, next)} />
         ) : (
-          <ModuleCard
-            key={card.id}
-            spec={card}
-            tab={spec}
-            entry={host.bootstrap?.catalog.entries.find((row) => row.id === card.id)}
-            module={host.bootstrap?.modules.find((row) => row.id === card.id)}
+          <ModuleDetail
+            key={selected.id}
+            spec={selected}
+            entry={host.bootstrap?.catalog.entries.find((row) => row.id === selected.id)}
+            module={host.bootstrap?.modules.find((row) => row.id === selected.id)}
             profile={profile}
             onPatch={patch}
           />
-        ),
-      )}
+        )}
+      </div>
     </div>
   );
 }
 
-/** Discord Rich Presence: a profile switch, no module, no keybind. */
-function DiscordCard({ caption }: { caption: string | undefined }) {
-  const host = useHost();
-  const patch = usePatch();
-  const enabled = host.bootstrap?.profile.discordRpcEnabled === true;
-  const caps = host.bootstrap?.host.discordRpc ?? false;
-
+function DiscordDetail({
+  enabled,
+  onToggle,
+}: {
+  enabled: boolean;
+  onToggle: (next: boolean) => void;
+}) {
   return (
-    <Card
-      title="Discord Rich Presence"
-      subject="setting"
-      caption={caption}
-      actions={
-        <Switch
-          label="Discord Rich Presence"
-          checked={enabled}
-          disabled={!caps}
-          reason="This build was compiled without the Discord IPC client, so the switch would write a setting nothing reads."
-          onChange={(next) => patch('discordRpcEnabled', next)}
-        />
-      }
-    >
-      <p className="inline-note">
-        {caps
-          ? 'The presence is published by the runtime, not by this window: enabling it here changes the profile the runtime reads.'
-          : 'This build has no Discord IPC client, so the presence cannot be published from it. The switch stays off rather than pretending.'}
-      </p>
-    </Card>
+    <div className="detail">
+      <header className="detail__head">
+        <h2 className="detail__title">Discord Rich Presence</h2>
+        <Switch size="lg" label="Discord Rich Presence" checked={enabled} onChange={onToggle} />
+      </header>
+    </div>
   );
 }
 
-/** Finds a tab by id; the shell renders one of these per rail entry. */
+/** Finds a tab by id; the shell renders one of these per module tab. */
 export function tabSpec(id: string): TabSpec {
   const found = TABS.find((tab) => tab.id === id);
   if (found === undefined) {

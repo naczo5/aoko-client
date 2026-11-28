@@ -1,27 +1,27 @@
-// One module card, built from the catalog plus the three host documents that describe it.
+// The detail pane for one module: its name, key and switch, then its settings.
 //
-// The card never guesses: the title is the catalog's `displayName`, the switch is the module's
+// The pane never guesses: the title is the catalog's `displayName`, the switch is the module's
 // `enabled`, the keybind is `module.key`, and every setting control reads `profile[key]`. When
 // the attached bridge does not advertise a module, `module.supported` is false and the switch
-// explains that instead of writing a bit nothing reads.
+// is disabled with the reason as its tooltip.
 
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 
-import { Button, Checkbox, Chip, KeybindButton, Switch, TextInput } from '../components/controls';
-import { Card, SettingRow } from '../components/Card';
+import { Button, Checkbox, KeybindButton, Switch, TextInput } from '../components/controls';
+import { SettingRow } from '../components/Card';
 import { MODULE_SETTINGS } from '../data/settings';
-import type { CardSpec, TabSpec } from '../data/tabs';
+import type { CardSpec } from '../data/tabs';
 import { useHost } from '../host/HostProvider';
-import type { CatalogEntry, Keybinds, ModuleState, ProfileDocument } from '../ipc/contract';
+import type { CatalogEntry, ModuleState, ProfileDocument } from '../ipc/contract';
 import { useColorPicker } from '../overlays/ColorPicker';
 
 /** Why a switch is disabled, in the host's terms. */
 function unsupportedReason(entry: CatalogEntry | undefined): string {
   const name = entry?.displayName ?? 'this module';
-  return `${name} is not advertised by the attached bridge, so the switch would write a bit nothing reads. Update aoko to a build whose capability list carries it.`;
+  return `${name} is not supported by the attached bridge. Update aoko.`;
 }
 
-export function ModuleCard({
+export function ModuleDetail({
   spec,
   entry,
   module,
@@ -29,7 +29,6 @@ export function ModuleCard({
   onPatch,
 }: {
   spec: CardSpec;
-  tab: TabSpec;
   entry: CatalogEntry | undefined;
   module: ModuleState | undefined;
   profile: ProfileDocument;
@@ -50,80 +49,83 @@ export function ModuleCard({
     void host.run(() => host.api.setModuleEnabled(id, next), adopt);
   };
 
-  const keybind =
-    entry?.keybindable === true ? (
-      <KeybindButton
-        label={`${title} keybind`}
-        vk={module?.key ?? 0}
-        armed={host.capturing === spec.id}
-        onClick={() => void host.capture(spec.id)}
-      />
-    ) : null;
+  const sliders = settings.filter((setting) => setting.kind === 'slider' || setting.kind === 'text');
+  const picks = settings.filter((setting) => setting.kind === 'select');
+  const checks = settings.filter((setting) => setting.kind === 'checkbox');
 
-  const switchEl =
-    spec.kind === 'panic' ? null : (
-      <Switch
-        label={`${title} switch`}
-        checked={enabled}
-        disabled={!supported}
-        reason={unsupportedReason(entry)}
-        onChange={(next) => toggle(spec.id, next)}
-      />
-    );
+  const row = (setting: (typeof settings)[number]) => (
+    <SettingRow
+      key={setting.key}
+      setting={setting}
+      raw={profile[setting.key]}
+      disabled={!supported}
+      onPatch={onPatch}
+    />
+  );
 
   return (
-    <Card
-      title={title}
-      caption={spec.description}
-      subject={spec.id}
-      actions={
-        <>
-          {keybind}
-          {switchEl}
-        </>
-      }
-      footer={footerFor(spec, profile, onPatch)}
-    >
-      {settings.length > 0 ? (
-        <div className="card__grid">
-          {settings.map((setting) => (
-            <SettingRow
-              key={setting.key}
-              setting={setting}
-              raw={profile[setting.key]}
-              disabled={!supported}
-              onPatch={onPatch}
-            />
-          ))}
-        </div>
-      ) : null}
+    <div className="detail">
+      <header className="detail__head">
+        <h2 className="detail__title">{title}</h2>
+        {entry?.keybindable === true ? (
+          <KeybindButton
+            label={`${title} key`}
+            vk={module?.key ?? 0}
+            armed={host.capturing === spec.id}
+            onClick={() => void host.capture(spec.id)}
+          />
+        ) : null}
+        {spec.kind === 'panic' ? null : (
+          <Switch
+            size="lg"
+            label={`${title} switch`}
+            checked={enabled}
+            disabled={!supported}
+            reason={unsupportedReason(entry)}
+            onChange={(next) => toggle(spec.id, next)}
+          />
+        )}
+      </header>
+      {spec.description === undefined ? null : <p className="detail__note">{spec.description}</p>}
 
-      {spec.subModules === undefined ? null : (
-        <div className="card__checks">
-          {spec.subModules.map((id) => {
-            const sub = host.bootstrap?.modules.find((row) => row.id === id);
-            const subEntry = host.bootstrap?.catalog.entries.find((row) => row.id === id);
-            return (
-              <Checkbox
-                key={id}
-                label={subEntry?.displayName ?? id}
-                checked={sub?.enabled ?? false}
-                disabled={!supported}
-                reason={unsupportedReason(entry)}
-                onChange={(next) => toggle(id, next)}
-              />
-            );
-          })}
-          <span className="card__checks-note">
-            Both are read by the click loop and ship as their own config switches.
-          </span>
-        </div>
-      )}
+      <div className="detail__body">
+        {sliders.length > 0 ? <div className="settings">{sliders.map(row)}</div> : null}
+        {picks.map(row)}
+        {checks.length > 0 || spec.subModules !== undefined ? (
+          <div className="checks">
+            {checks.map(row)}
+            {(spec.subModules ?? []).map((id) => {
+              const sub = host.bootstrap?.modules.find((item) => item.id === id);
+              const subEntry = host.bootstrap?.catalog.entries.find((item) => item.id === id);
+              return (
+                <Checkbox
+                  key={id}
+                  label={subEntry?.displayName ?? id}
+                  checked={sub?.enabled ?? false}
+                  disabled={!supported}
+                  reason={unsupportedReason(entry)}
+                  onChange={(next) => toggle(id, next)}
+                />
+              );
+            })}
+          </div>
+        ) : null}
 
-      {spec.id === 'gtbhelper' ? <GtbReadout /> : null}
-      {spec.id === 'blockesp' ? <BlockList profile={profile} onPatch={onPatch} /> : null}
-      {spec.id === 'autototem' ? <TotemWarning profile={profile} /> : null}
-    </Card>
+        {spec.kind === 'action-bind' && spec.action !== undefined ? (
+          <ActionBind action={spec.action} profile={profile} />
+        ) : null}
+        {spec.kind === 'hud-editor' ? (
+          <div>
+            <Button variant="ghost" onClick={() => onPatch('hudLayout', null)}>
+              Reset layout
+            </Button>
+          </div>
+        ) : null}
+        {spec.id === 'gtbhelper' ? <GtbReadout /> : null}
+        {spec.id === 'blockesp' ? <BlockList profile={profile} onPatch={onPatch} /> : null}
+        {spec.id === 'autototem' ? <TotemWarning profile={profile} /> : null}
+      </div>
+    </div>
   );
 }
 
@@ -149,10 +151,7 @@ function TotemWarning({ profile }: { profile: ProfileDocument }) {
     return null;
   }
   return (
-    <p className="warnline">
-      Anarchy works without opening the inventory but may trigger anticheat flags on servers with
-      GrimAC or Matrix.
-    </p>
+    <p className="warnline">Anarchy mode can be flagged by GrimAC and Matrix.</p>
   );
 }
 
@@ -200,17 +199,9 @@ function BlockList({
 
   return (
     <div className="blocks">
-      <div className="blocks__head">
-        <span className="blocks__title">Tracked Blocks</span>
-        <Chip tone="neutral" mono>
-          {rows.length} rows
-        </Chip>
-      </div>
+      <h3 className="blocks__title">Tracked blocks</h3>
       {rows.length === 0 ? (
-        <p className="blocks__empty">
-          No tracked blocks in this profile: the protocol's default list is empty, so the overlay
-          draws nothing until a row is added.
-        </p>
+        <p className="empty">No blocks tracked yet.</p>
       ) : (
         <ul className="blocks__list">
           {rows.map((row, index) => (
@@ -231,7 +222,6 @@ function BlockList({
                 }
               />
               <span className="blocks__name">{String(row.displayName ?? row.registryId)}</span>
-              <code className="blocks__id">{String(row.registryId ?? '')}</code>
               <Button variant="ghost" onClick={() => write(rows.filter((_, at) => at !== index))}>
                 Remove
               </Button>
@@ -260,7 +250,7 @@ function BlockList({
           aria-label="New block colour"
           onClick={() => pick(color, setColor)}
         />
-        <Button variant="primary" onClick={add} disabled={registryId.trim() === ''} reason="A block needs a registry id.">
+        <Button variant="primary" onClick={add} disabled={registryId.trim() === ''} reason="Enter a block id first.">
           Add
         </Button>
       </div>
@@ -268,90 +258,23 @@ function BlockList({
   );
 }
 
-/** The footer a card gains when its kind needs one: action binds, HUD reset, panic. */
-function footerFor(
-  spec: CardSpec,
-  profile: ProfileDocument,
-  onPatch: (key: string, value: unknown) => void,
-): ReactNode {
-  if (spec.kind === 'action-bind' && spec.action !== undefined) {
-    return <ActionBind action={spec.action} profile={profile} />;
-  }
-  if (spec.kind === 'hud-editor') {
-    return (
-      <div className="card__row">
-        <Button
-          variant="ghost"
-          onClick={() => onPatch('hudLayout', null)}
-          reason="The profile stores the HUD layout as one document; clearing it restores the built-in positions."
-        >
-          Reset layout
-        </Button>
-        <span className="card__row-note">
-          Clears the stored layout, so the next frame draws the positions this build ships.
-        </span>
-      </div>
-    );
-  }
-  if (spec.kind === 'panic') {
-    return <PanicFooter />;
-  }
-  return undefined;
-}
-
-/** The AutoRod / Throwpot action bind: one button, its key, and what a press does. */
+/** The AutoRod / Throwpot action key: pressing it fires the action once. */
 function ActionBind({ action, profile }: { action: string; profile: ProfileDocument }) {
   const host = useHost();
-  const key = action === 'autoRod' ? 'autoRodActionKey' : 'throwpotActionKey';
-  const vk = typeof profile[key] === 'number' ? (profile[key] as number) : 0;
+  const stored = profile[action === 'autoRod' ? 'autoRodActionKey' : 'throwpotActionKey'];
+  const vk = typeof stored === 'number' ? stored : 0;
   const target = `action:${action}`;
-  const save = (next: number): void => {
-    void host.run(
-      () => host.api.setActionKeybind(action, next),
-      (keys: Keybinds) =>
-        host.adoptProfile({
-          ...(host.bootstrap?.profile ?? {}),
-          [key]: key === 'autoRodActionKey' ? keys.autoRodActionKey : keys.throwpotActionKey,
-        }),
-    );
-  };
   return (
-    <div className="card__row">
-      <KeybindButton
-        label={`${action} action bind`}
-        vk={vk}
-        armed={host.capturing === target}
-        onClick={() => void host.capture(target)}
-      />
-      <span className="card__row-note">
-        Fires once per press while enabled, connected, in-game, and no GUI is open.
-      </span>
-      <Button variant="ghost" onClick={() => save(0)} disabled={vk === 0} reason="Already unbound.">
-        Unbind
-      </Button>
-    </div>
-  );
-}
-
-/** The panic card's action row: the keybind works, the button cannot, and says so. */
-function PanicFooter() {
-  const host = useHost();
-  return (
-    <div className="card__row">
-      <Button
-        variant="danger"
-        disabled
-        reason="The host exposes no panic command: disarm reaches the hook through the panic keybind, and through nothing else in this build."
-      >
-        Trigger Panic Now
-      </Button>
-      <span className="card__row-note">
-        Bind a key above and it disarms every module from the input hook, even while the game is
-        focused.{' '}
-        <span className="card__row-dim">
-          {host.state?.armed === true ? 'A click stream is armed right now.' : 'No stream armed.'}
-        </span>
-      </span>
+    <div className="setting">
+      <span className="setting__label">Action key</span>
+      <div>
+        <KeybindButton
+          label={`${action} action key`}
+          vk={vk}
+          armed={host.capturing === target}
+          onClick={() => void host.capture(target)}
+        />
+      </div>
     </div>
   );
 }

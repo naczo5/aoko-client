@@ -69,7 +69,7 @@ export function lighten(hex: string, amount: number): string {
 export function onColor(hex: string): string {
   const { r, g, b } = parse(hex);
   const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-  return luminance > 0.62 ? '#07090d' : '#f4f7fb';
+  return luminance > 0.5 ? '#07101f' : '#ffffff';
 }
 
 /** The property bag, ready for `style.setProperty`. */
@@ -80,44 +80,44 @@ export function rolesOf(palette: Palette | null, fallback: PaletteRoles): Palett
   return palette?.roles ?? fallback;
 }
 
+/** Relative brightness of a hex colour, 0 (black) to 1 (white). */
+export function brightness(hex: string): number {
+  const { r, g, b } = parse(hex);
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+}
+
 /**
  * The custom properties one palette paints.
  *
- * The first nine are the managed roles, unchanged. The rest are the derived tokens the shell
- * needs: a hairline, its hover weight, the ambient wash behind a card, and the rail floor,
- * which is the app background nudged toward the panel so the rail reads as a separate plane
- * rather than a rectangle drawn on the same colour.
+ * The first block is the palette's own roles. The rest are derived from them: hairlines and
+ * washes come from the text colour at low alpha, so they read the same on a dark palette and a
+ * light one, and `--inset` is the field colour (the window nudged toward the panel).
  */
 export function cssVars(roles: PaletteRoles): Vars {
   const { background, panel, sliderBackground, sliderForeground, accent, text, dimText } = roles;
-  const tabSelected = roles.tabSelected;
-  const tabHover = roles.tabHover;
+  const light = brightness(background) > 0.55;
 
   return {
     '--bg': background,
     '--panel': panel,
-    '--panel-raised': lighten(panel, 0.035),
     '--slider-bg': sliderBackground,
     '--slider-fg': sliderForeground,
     '--accent': accent,
-    '--accent-soft': alpha(accent, 0.16),
-    '--accent-dim': alpha(accent, 0.32),
+    '--accent-soft': alpha(accent, light ? 0.12 : 0.18),
     '--accent-text': onColor(accent),
     '--text': text,
     '--dim-text': dimText,
-    '--tab-selected': tabSelected,
-    '--tab-hover': tabHover,
-    '--rail': blend(background, panel, 0.45),
-    '--border': alpha(lighten(panel, 0.4), 0.16),
-    '--border-strong': alpha(lighten(panel, 0.55), 0.3),
-    '--hairline': alpha(text, 0.07),
-    '--wash': alpha(text, 0.04),
-    '--wash-strong': alpha(text, 0.08),
-    '--mono-on': blend(dimText, text, 0.55),
-    '--danger': '#e2705f',
-    '--ok': '#6fbf8f',
-    '--warn': '#d9a44e',
-    '--shadow-card': '0 10px 30px rgba(0, 0, 0, 0.28)',
-    '--shadow-float': '0 24px 60px rgba(0, 0, 0, 0.5)',
+    '--tab-selected': roles.tabSelected,
+    '--tab-hover': roles.tabHover,
+    '--inset': blend(background, panel, 0.5),
+    '--border': alpha(text, 0.14),
+    '--hairline': alpha(text, 0.08),
+    '--wash': alpha(text, 0.05),
+    '--danger': light ? '#c4412f' : '#f0816f',
+    '--ok': light ? '#1f8a55' : '#6fcf9b',
+    '--warn': light ? '#a86a00' : '#e0b25a',
+    '--shadow-panel': light ? '0 1px 3px rgba(20, 40, 90, 0.12)' : '0 1px 2px rgba(0, 0, 0, 0.5)',
+    '--shadow-float': light ? '0 24px 60px rgba(20, 40, 90, 0.28)' : '0 24px 60px rgba(0, 0, 0, 0.6)',
+    'color-scheme': light ? 'light' : 'dark',
   };
 }

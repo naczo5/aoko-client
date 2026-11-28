@@ -7,7 +7,7 @@
 import { useState } from 'react';
 
 import { Card, EmptyState } from '../components/Card';
-import { Button, Chip } from '../components/controls';
+import { Button } from '../components/controls';
 import type { Stats } from '../ipc/contract';
 import { useHost } from '../host/HostProvider';
 
@@ -15,56 +15,47 @@ export function StatsTab() {
   const host = useHost();
   const [override, setOverride] = useState<Stats | null>(null);
   const stats = override ?? host.state?.stats ?? host.bootstrap?.stats ?? zero();
-  const samples = stats.buckets.reduce((total, bucket) => total + bucket.count, 0);
   const peak = Math.max(1, ...stats.buckets.map((bucket) => bucket.count));
 
   return (
-    <div className="cards" data-wide="true">
-      <div className="statgrid">
+    <>
+      <div className="stats">
         <div className="stat">
           <span className="stat__label">Playtime</span>
           <span className="stat__value">{stats.playtime}</span>
-          <span className="stat__sub">since the last reset</span>
         </div>
         <div className="stat">
           <span className="stat__label">Clicks</span>
           <span className="stat__value">{stats.totalClicks.toLocaleString()}</span>
           <span className="stat__sub">
-            L {stats.leftClicks.toLocaleString()} · R {stats.rightClicks.toLocaleString()}
+            {stats.leftClicks.toLocaleString()} left, {stats.rightClicks.toLocaleString()} right
           </span>
         </div>
         <div className="stat">
           <span className="stat__label">Average CPS</span>
           <span className="stat__value">{stats.averageCps}</span>
-          <span className="stat__sub">peak {stats.peakCps}</span>
+          <span className="stat__sub">Peak {stats.peakCps}</span>
         </div>
       </div>
 
       <Card
-        title="CPS Distribution"
-        subject="samples"
+        title="CPS distribution"
         actions={
-          <>
-            <Chip mono>{samples} samples</Chip>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                void host.run(
-                  () => host.api.statsReset(),
-                  (fresh) => setOverride(fresh),
-                );
-              }}
-            >
-              Reset Stats
-            </Button>
-          </>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              void host.run(
+                () => host.api.statsReset(),
+                (fresh) => setOverride(fresh),
+              );
+            }}
+          >
+            Reset
+          </Button>
         }
       >
         {stats.buckets.length === 0 ? (
-          <EmptyState
-            title="No samples yet"
-            detail="The histogram fills as clicks land; a fresh counter has nothing to plot."
-          />
+          <EmptyState title="No clicks recorded yet." />
         ) : (
           <div className="chart" role="img" aria-label={`CPS distribution across ${stats.buckets.length} buckets`}>
             {stats.buckets.map((bucket) => (
@@ -80,7 +71,7 @@ export function StatsTab() {
           </div>
         )}
       </Card>
-    </div>
+    </>
   );
 }
 
