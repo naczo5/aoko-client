@@ -20,7 +20,7 @@ description: Quickly transfers items out of an open chest using the external cur
 
 ## Usage notes
 
-- The bridge reports the open container's slot layout and screen geometry; the loader drives the physical cursor over those slots.
+- The bridge reports the open container's slot layout and screen geometry; aoko drives the physical cursor over those slots.
 - The three safety checks can be toggled independently:
   - **Title check** filters out GUIs whose title contains common shop or lobby keywords.
   - **Custom item check** detects GUIs using renamed items as clickable icons or buttons.

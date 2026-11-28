@@ -1,14 +1,14 @@
 ---
 title: Getting started
-description: What aoko client is, supported versions, and how to inject it into Lunar Client.
+description: What aoko client is, supported versions, and how to connect it to Lunar Client or Minecraft.
 ---
 
-aoko client is a free, open-source, injectable utility client for **Lunar Client** and **standalone Minecraft instances** on Windows. It is made up of two parts:
+aoko client is a free, open-source utility client for **Lunar Client** and **standalone Minecraft instances** on Windows. It has two parts:
 
-- a **C# / .NET 8 WPF loader** that detects Java (`javaw.exe`), injects a native bridge, and hosts the external GUI, profiles, keybinds, and Discord Rich Presence; and
-- a **C++ JNI bridge** that attaches to the JVM, reads game state, and renders ImGui overlays natively through OpenGL or Vulkan.
+- **Aoko.exe**, a Rust and Tauri app that finds your game, injects the native bridge, and hosts the window, profiles, keybinds, and Discord Rich Presence; and
+- a **C++ JNI bridge** that attaches to the JVM, reads game state, and draws the in-game overlay through OpenGL or Vulkan.
 
-The loader and bridge talk to each other over TCP on port `25590`.
+The two talk over TCP on `127.0.0.1:25590`.
 
 ## Supported versions & environments
 
@@ -28,19 +28,19 @@ Some modules are version-gated. For example, **Triggerbot**, **AutoTotem**, and 
 
 - Windows 10/11 x64
 - Lunar Client or a standalone Minecraft client (1.8.9 Forge, modern Fabric)
-- The release `Aoko.exe` is self-contained with no .NET install required to run.
-- .NET 8 SDK + MinGW-w64 + JDK 17 headers are only needed to build from source.
+- The WebView2 runtime, which Windows 10/11 already includes. Without it the window opens empty.
+- Nothing else to install. Keep every file from the download in one folder: `Aoko.exe`, `WebView2Loader.dll`, `bridge.dll`, `bridge_261.dll`, and `Manrope-Medium.ttf`.
+- To build from source you need Rust 1.100, Node 22, MinGW-w64, and the JDK 17 headers.
 
 ## Quick start
 
-1. Launch Lunar Client and join a server or world.
+1. Start Lunar Client or Minecraft and join a world.
 2. Run `Aoko.exe`.
-3. Click **Inject**.
-4. Use the external GUI to enable and configure modules.
-5. Bind keys on each module card to toggle modules in-game.
+3. Click the status at the top right, which reads **Not connected**, and choose **Connect** on your game window.
+4. Switch modules on in the list, and set the keys with each module's **Bind** button.
 
 :::tip
-It is generally recommended to inject while already in a server/world so that every module initializes correctly.
+Connect while you are already in a world, so that every module starts correctly.
 :::
 
 :::caution

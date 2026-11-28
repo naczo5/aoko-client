@@ -7,7 +7,7 @@ description: Surfaces aoko's state, version, and active module count in Discord.
 
 ## Version support
 
-Loader feature. Works across all supported versions.
+Handled by the aoko app, so it works on every supported version.
 
 ## Settings
 
@@ -17,8 +17,8 @@ Loader feature. Works across all supported versions.
 
 ## Usage notes
 
-- When enabled, the loader publishes a live presence with the client state, target version, and active module count.
-- The presence status text reflects the current loader state (e.g. ready / connected).
+- When enabled, aoko publishes a live presence with the client state, target version, and active module count.
+- The presence status text reflects the current aoko state (e.g. ready / connected).
 - [Panic](/aoko-client/panic/) disables Discord RPC as part of its stealth shutdown.
 
 :::tip

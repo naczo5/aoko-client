@@ -13,8 +13,8 @@ description: Switches to a fishing rod, uses it once, and restores the exact pre
 
 Auto Rod has two independent binds, both unbound by default:
 
-- **Auto Rod** in Settings is the general module bind. It only enables or disables the module.
-- **Action** inside the Auto Rod card performs one transaction while the module is enabled.
+- **Bind** at the top of the Auto Rod page is the general module bind. It only enables or disables the module.
+- **Action key** on the same page performs one transaction while the module is enabled.
 
 The action bind accepts keyboard keys, left/right/middle mouse buttons, and X1/X2. One action is accepted per physical press; the key or button must be released before it can fire again. The action bind cannot share an input with any general module bind.
 

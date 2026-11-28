@@ -22,4 +22,4 @@ description: Warns when a nearby player holds a fireball, with box, arrow, and s
 
 - Detection is read-only: it inspects held-item names, never swaps slots or sends packets.
 - Works through the existing player overlay scan, so no extra range setting is needed.
-- Keybindable directly from the module card in the external GUI.
+- Keybindable from its page in the GUI.

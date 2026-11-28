@@ -3,7 +3,7 @@ title: PixelParty Assist
 description: Helps reach the correct block in the PixelParty minigame via auto-look and auto-walk.
 ---
 
-*PixelParty Assist* helps you reach the correct safe block during the PixelParty minigame. The bridge locates the target block and reports the yaw delta and distance; the loader can then steer your view and walk you toward it.
+*PixelParty Assist* helps you reach the correct safe block during the PixelParty minigame. The bridge locates the target block and reports the yaw delta and distance; aoko can then steer your view and walk you toward it.
 
 ## Version support
 

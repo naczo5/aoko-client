@@ -1,29 +1,27 @@
 ---
 title: Module search
-description: Finds any module card or GUI tab from the Search button, Ctrl+K, or the first letter you type.
+description: Find any module, tab, or setting with Ctrl+K or the search button.
 ---
 
-The overlay has a row for each module card, plus rows for the **Accounts**, **Servers**, **Settings**, and **Stats** tabs. Rows rank by name first, then by the aliases the index carries, so `ka` reaches Kill Aura and `esp` reaches the ESP modules.
+Search lists every module, the five module tabs (Combat, Render, Utility, Risky, Beta), and every module and client setting. Rows rank by name, so `ka` reaches Kill Aura and `esp` reaches the ESP modules.
 
 ## Open it
 
-- Click **Search** at the top of the tab rail.
+- Click the magnifier in the top bar.
 - Press `Ctrl+K` anywhere in the window.
-- Type a character while the window is focused and the overlay opens with that character in the box. Text fields keep their own typing.
 
-`Esc` closes the overlay and puts focus back where it was.
+`Esc` closes it.
 
 ## Keys
 
 | Key | Action |
 | :-- | :----- |
 | `Up` / `Down` | Move the selection |
-| `Enter` | Open the row's tab, scroll its card into view, then flash the card. Tab rows only open the tab. |
-| `Ctrl+Space` | Toggle the selected module without closing the overlay |
-| `Space` | Types a space. Only `Ctrl+Space` toggles. |
+| `Enter` | Open the tab the row belongs to |
+| `F2` | Toggle the selected module without closing search |
 
 ## Limits
 
-- Modules the connected bridge cannot run are listed as unavailable and carry no switch. The card in its tab shows the same gate.
-- Rows cover module cards and the four non-module tabs. Individual settings stay on their module cards.
-- A module toggled from a row goes through the same path as its keybind, so the overlay and the bound key never disagree.
+- Modules the connected bridge cannot run are listed as unavailable and carry no switch.
+- Dev-only modules stay unavailable until **Developer mode** is on in Settings.
+- A module toggled from search goes through the same path as its keybind, so search and the bound key never disagree.

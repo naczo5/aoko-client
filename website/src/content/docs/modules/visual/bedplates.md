@@ -21,4 +21,4 @@ description: Highlights player beds with in-world bounding boxes and distance in
 
 - Scans loaded chunk sections for Bed blocks and combines bed head/foot pairs into a single clean plate.
 - Works through walls and terrain, rendering cleanly using native OpenGL/Vulkan overlay backends.
-- Keybindable directly from the module card in the external GUI.
+- Keybindable from its page in the GUI.

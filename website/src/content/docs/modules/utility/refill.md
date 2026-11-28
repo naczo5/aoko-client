@@ -19,7 +19,7 @@ Only actual healing counts: potions are identified by their effects, and only **
 
 ## Usage notes
 
-- The bridge reports which backpack slots hold healing items (Instant Health / Regeneration potions and golden apples) and whether the hotbar has a free slot; the loader drives the physical cursor over those slots.
+- The bridge reports which backpack slots hold healing items (Instant Health / Regeneration potions and golden apples) and whether the hotbar has a free slot; aoko drives the physical cursor over those slots.
 - Only **empty** hotbar slots are filled — Refill never swaps out items you are holding.
 - Because it uses the real cursor, keep the Minecraft window focused and the inventory open while it runs.
 - A higher **Delay** is slower but looks more human and is more reliable on laggy servers; a lower delay is faster but more obvious.
