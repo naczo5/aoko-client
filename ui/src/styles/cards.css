@@ -1,0 +1,156 @@
+/* The card and the one place a setting becomes a row.
+ *
+ * Every tab renders the same card, so this file is the only source of the heading scale, the
+ * padding and the footer rule the playbook asks to be consistent across tabs.
+ */
+
+
+/* ---------------------------------------------------------------- card */
+
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background:
+    linear-gradient(168deg, var(--panel-raised) 0%, var(--panel) 62%, var(--panel) 100%);
+  box-shadow: var(--shadow-card), inset 0 1px 0 var(--wash-strong);
+  transition: border-color var(--medium) var(--ease), box-shadow var(--medium) var(--ease);
+}
+
+.card:hover {
+  border-color: var(--border-strong);
+}
+
+.card[data-tone='danger'] {
+  border-color: color-mix(in srgb, var(--danger) 34%, var(--border));
+}
+
+.card__head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s3);
+}
+
+.card__titles {
+  flex: 1;
+  min-width: 0;
+}
+
+.card__subject {
+  margin-bottom: 1px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--dim-text);
+  opacity: 0.72;
+}
+
+/* One heading class for every card on every tab. */
+.card__title {
+  font-size: 14.5px;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.card__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex: none;
+}
+
+.card__caption {
+  margin-top: calc(-1 * var(--s1));
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--dim-text);
+}
+
+.card__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.card__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s3);
+}
+
+.card__checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--hairline);
+}
+
+.card__checks-note {
+  font-size: 11px;
+  color: var(--dim-text);
+  opacity: 0.85;
+}
+
+.card__footer {
+  padding-top: var(--s3);
+  border-top: 1px solid var(--hairline);
+}
+
+.card__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.card__row-note {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--dim-text);
+}
+
+.card__row-dim {
+  color: var(--dim-text);
+  opacity: 0.75;
+}
+
+/* ---------------------------------------------------------------- setting rows */
+
+.setting {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.setting__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.setting__label {
+  font-size: 12px;
+  color: var(--text);
+}
+
+.setting__hint {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--dim-text);
+}
+
+.setting--text {
+  gap: var(--s2);
+}

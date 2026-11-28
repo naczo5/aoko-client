@@ -145,3 +145,22 @@ export const windowControl = (action: WindowAction): Promise<void> =>
 export function captureValue(capture: Capture): number {
   return capture.unbind ? 0 : capture.vk;
 }
+
+// The five store commands, wrapped so the surface is complete. Nothing in this window calls them:
+// the host answers `notBacked` for every store write (`accounts.json`, `servers.json` still have
+// their only writer in `crates/aoko-app`), and the tabs render that refusal — carried in
+// `bootstrap.accounts` / `bootstrap.servers` — where the control would be, rather than sending a
+// command whose only possible outcome is an error.
+export const accountSave = (row: Record<string, unknown>): Promise<unknown[]> =>
+  invoke(COMMANDS.accountSave, { row });
+
+export const accountRemove = (id: string): Promise<unknown[]> =>
+  invoke(COMMANDS.accountRemove, { id });
+
+export const accountUse = (id: string): Promise<number> => invoke(COMMANDS.accountUse, { id });
+
+export const serverSave = (row: Record<string, unknown>): Promise<unknown[]> =>
+  invoke(COMMANDS.serverSave, { row });
+
+export const serverRemove = (id: string): Promise<unknown[]> =>
+  invoke(COMMANDS.serverRemove, { id });

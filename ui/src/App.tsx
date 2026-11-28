@@ -1,227 +1,163 @@
-// The control panel: a dumb, typed view over the Rust host.
+// The window: one shell, nine tabs, three overlays, one palette.
 //
-// It renders what `bootstrap()` and `aoko://state` say, and every press is one IPC command.
-// There is no click loop, no aim assist, no bridge logic and no keybind dispatch here — those
-// are Rust, and a rule in the playbook (section 1, rule 1) forbids moving them into JavaScript.
+// The rule from the playbook's section 1 is the shape of this file: there is no gameplay logic
+// here, no timer, no click loop and no keybind dispatch. The shell reads the host's documents,
+// renders them, and forwards a press as one command. Everything that *decides* anything — the
+// clamp on a slider, the capture of a mouse side button, the panic reset — happens in Rust.
 //
-// This is Phase 2's proving surface, not the nine tabs: Phase 3 owns the layout, the palette
-// picker's visual grid and the dialogs. What it must prove is that the contract works — that
-// every catalog module arrives, that a switch round-trips, that a keybind capture reports the
-// code the hook recorded, and that a refusal is shown in the host's own words.
+// The palette is applied as custom properties on `document.documentElement`, from the roles the
+// host sent. `Slate` is the fallback because the protocol makes it the fallback.
 
 import { useEffect, useMemo, useState } from 'react';
 
-import { ConfigPanel } from './components/ConfigPanel';
-import { ModuleCard } from './components/ModuleCard';
-import { StatusBar } from './components/StatusBar';
-import { useHost } from './hooks/useHost';
-import * as ipc from './ipc/commands';
-import { UNBIND_VK, type ModuleState } from './ipc/contract';
+import { Chip } from './components/controls';
+import { TAB_TITLES, type TabId } from './data/tabs';
+import { HostProvider, useHost } from './host/HostProvider';
+import { CommandSearch } from './overlays/CommandSearch';
+import { ColorPickerProvider } from './overlays/ColorPicker';
+import { Banner, Dock, TabHead, TitleBar } from './shell/Chrome';
+import { Rail } from './shell/Rail';
+import { cssVars } from './theme/palette';
+import { AccountsTab } from './views/AccountsTab';
+import { BetaTab, CombatTab, RenderTab, RiskyTab, UtilityTab } from './views/ModuleTabs';
+import { SettingsTab } from './views/SettingsTab';
+import { ServersTab } from './views/ServersTab';
+import { StatsTab } from './views/StatsTab';
+import { LoaderView, TargetPickerModal } from './views/Targets';
 
-/** The grid, filtered to what the host says is present. */
+/** The one-line description under each tab's title. */
+const NOTES: Record<TabId, string> = {
+  combat: 'Clicking, aiming, rods and potions. Every switch here writes one bit of the config frame.',
+  render: 'Overlay and HUD. Nothing here changes movement, reach or combat.',
+  utility: 'The rest of the bridge, the GTB answer, and the panic key.',
+  risky: 'Reach, velocity and totems: the three a server is most likely to notice.',
+  beta: 'Untested modules. Shipped behind a warning, not behind a promise.',
+  accounts: 'Session commands work; the row store does not exist in this build.',
+  servers: 'Direct join works; the saved list does not exist in this build.',
+  stats: 'Counters the runtime accumulates while the link is up, and their histogram.',
+  settings: 'Configs, appearance and this host’s own capability report.',
+};
+
+const KICKERS: Record<TabId, string> = {
+  combat: 'clicking',
+  render: 'what you see',
+  utility: 'the rest of it',
+  risky: 'buyer beware',
+  beta: 'use at your own risk',
+  accounts: 'session',
+  servers: 'addresses',
+  stats: 'counters',
+  settings: 'the client',
+};
+
 export function App() {
-  const host = useHost();
-  const [capturingFor, setCapturingFor] = useState<string | null>(null);
-
-  const modules = host.bootstrap?.modules ?? [];
-  const catalog = host.bootstrap?.catalog.entries ?? [];
-  const profile = host.bootstrap?.profile ?? {};
-
-  const byId = useMemo(() => {
-    const table = new Map<string, ModuleState>();
-    for (const module of modules) {
-      table.set(module.id, module);
-    }
-    return table;
-  }, [modules]);
-
-  const settings = useMemo(() => numbersFrom(profile), [profile]);
-
-  const capture = host.state?.capture ?? null;
-  const captureTarget = host.state?.captureTarget ?? null;
-
-  // The capture result arrives on the state event, so it is applied from an effect rather than
-  // from the call that asked for it: the press comes from the Rust hook, not from this window.
-  useEffect(() => {
-    if (capture === null || capturingFor === null || capture.target !== capturingFor) {
-      return;
-    }
-    void host.run(
-      () => ipc.setModuleKeybind(capture.target, ipc.captureValue(capture)),
-      () => {
-        setCapturingFor(null);
-        void host.reload();
-      },
-    );
-  }, [capture, capturingFor, host]);
-
   return (
-    <div className="app" data-palette={host.bootstrap?.currentPalette ?? 'Slate'}>
-      <div className="drag-strip" onDoubleClick={() => void host.run(() => ipc.windowControl('maximize'))} />
-      <StatusBar state={host.state} host={host.bootstrap?.host ?? null} eventCount={host.eventCount} />
-
-      {host.error !== null ? (
-        <div className="banner" role="alert">
-          <span className="banner__code">{host.error.code}</span>
-          <span className="banner__message">{host.error.message}</span>
-          <button type="button" className="button button--small" onClick={host.dismiss}>
-            Dismiss
-          </button>
-        </div>
-      ) : null}
-
-      <main className="body">
-        <section className="panel panel--wide">
-          <h2 className="panel__title">
-            Modules <span className="panel__count">{catalog.length}</span>
-          </h2>
-          {host.bootstrap === null ? (
-            <p className="panel__note">Waiting for the host…</p>
-          ) : (
-            <div className="grid">
-              {catalog.map((entry) => (
-                <ModuleCard
-                  key={entry.id}
-                  entry={entry}
-                  state={byId.get(entry.id)}
-                  capturing={capturingFor === entry.id || captureTarget === entry.id}
-                  keyLabel={keyLabel(byId.get(entry.id)?.key ?? 0)}
-                  values={settings}
-                  onToggle={(id, enabled) => {
-                    void host.run(
-                      () => ipc.setModuleEnabled(id, enabled),
-                      () => void host.reload(),
-                    );
-                  }}
-                  onCapture={(id) => {
-                    setCapturingFor(id);
-                    void host.run(() => ipc.startKeybindCapture(id));
-                  }}
-                  onSetting={(wireKey, value) => {
-                    void host.run(
-                      () => ipc.updateProfile({ [wireKey]: value }),
-                      () => void host.reload(),
-                    );
-                  }}
-                />
-              ))}
-            </div>
-          )}
-        </section>
-
-        <aside className="side">
-          <section className="panel">
-            <h2 className="panel__title">Palette</h2>
-            <select
-              className="text"
-              value={host.bootstrap?.currentPalette ?? 'Slate'}
-              onChange={(event) => {
-                void host.run(
-                  () => ipc.paletteApply(event.target.value),
-                  () => void host.reload(),
-                );
-              }}
-            >
-              {(host.bootstrap?.palettes ?? []).map((palette) => (
-                <option key={palette.name} value={palette.name}>
-                  {palette.name}
-                </option>
-              ))}
-            </select>
-            <p className="panel__note">
-              Roles: {Object.keys(host.bootstrap?.palettes[0]?.roles ?? {}).length} ({UNBIND_VK} clears a
-              bind)
-            </p>
-          </section>
-
-          <section className="panel">
-            <h2 className="panel__title">Stats</h2>
-            <dl className="facts">
-              <div>
-                <dt>Total</dt>
-                <dd>{host.state?.stats.totalClicks ?? 0}</dd>
-              </div>
-              <div>
-                <dt>Left / right</dt>
-                <dd>
-                  {host.state?.stats.leftClicks ?? 0} / {host.state?.stats.rightClicks ?? 0}
-                </dd>
-              </div>
-              <div>
-                <dt>Average CPS</dt>
-                <dd>{host.state?.stats.averageCps ?? '0.0'}</dd>
-              </div>
-              <div>
-                <dt>Peak CPS</dt>
-                <dd>{host.state?.stats.peakCps ?? '0.0'}</dd>
-              </div>
-              <div>
-                <dt>Playtime</dt>
-                <dd>{host.state?.stats.playtime ?? '00:00:00'}</dd>
-              </div>
-              <div>
-                <dt>GTB</dt>
-                <dd className="dim">{host.state?.gtb.preview ?? '-'}</dd>
-              </div>
-            </dl>
-            <button type="button" className="button" onClick={() => void host.run(ipc.statsReset)}>
-              Reset stats
-            </button>
-          </section>
-
-          {host.bootstrap !== null ? (
-            <ConfigPanel
-              configs={host.bootstrap.configs}
-              bridge={host.bootstrap.bridge}
-              accounts={host.bootstrap.accounts}
-              servers={host.bootstrap.servers}
-              onLoad={(name) => void host.run(() => ipc.profileLoad(name), () => void host.reload())}
-              onSave={(name) => void host.run(() => ipc.profileSave(name), () => void host.reload())}
-              onDelete={(name) => void host.run(() => ipc.profileDelete(name), () => void host.reload())}
-              onOpenFolder={() => void host.run(ipc.openConfigsFolder)}
-              onGetSession={() => void host.run(ipc.accountGetSession)}
-              onRestoreSession={() => void host.run(ipc.accountRestoreSession)}
-              onReloadMappings={() => void host.run(ipc.reloadMappings)}
-              onJoin={(serverHost, port) => void host.run(() => ipc.serverJoin(serverHost, port))}
-            />
-          ) : null}
-        </aside>
-      </main>
-    </div>
+    <HostProvider>
+      <ColorPickerProvider>
+        <Shell />
+      </ColorPickerProvider>
+    </HostProvider>
   );
 }
 
-/** Every number in the profile, keyed by its document name. */
-function numbersFrom(profile: Record<string, unknown>): Record<string, number> {
-  const numbers: Record<string, number> = {};
-  for (const [key, value] of Object.entries(profile)) {
-    if (typeof value === 'number') {
-      numbers[key] = value;
-    }
-  }
-  return numbers;
-}
+function Shell() {
+  const host = useHost();
+  const [tab, setTab] = useState<TabId>('combat');
+  const [searching, setSearching] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [view, setView] = useState<'loader' | 'panel'>('panel');
 
-/** A virtual-key code as the keycap the managed UI showed. */
-export function keyLabel(vk: number): string {
-  switch (vk) {
-    case 0:
-      return 'Unbound';
-    case 0x01:
-      return 'Mouse 1';
-    case 0x02:
-      return 'Mouse 2';
-    case 0x04:
-      return 'Mouse 3';
-    case 0x05:
-      return 'Mouse 4';
-    case 0x06:
-      return 'Mouse 5';
-    default:
-      break;
-  }
-  if ((vk >= 0x30 && vk <= 0x39) || (vk >= 0x41 && vk <= 0x5a)) {
-    return String.fromCharCode(vk);
-  }
-  return `VK 0x${vk.toString(16).toUpperCase()}`;
+  const palette = useMemo(() => {
+    const name = host.bootstrap?.currentPalette ?? 'Slate';
+    const found = host.bootstrap?.palettes.find((entry) => entry.name === name);
+    return found ?? host.bootstrap?.palettes[0] ?? null;
+  }, [host.bootstrap]);
+
+  // The theme: ten roles in, the derived tokens out, one write per palette change.
+  useEffect(() => {
+    if (palette === null) {
+      return;
+    }
+    const root = document.documentElement;
+    for (const [property, value] of Object.entries(cssVars(palette.roles))) {
+      root.style.setProperty(property, value);
+    }
+  }, [palette]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setSearching(true);
+      } else if (event.key === 'Escape') {
+        setSearching(false);
+        setPicking(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const chips = host.bootstrap?.catalog.moduleCount ?? 0;
+  const on = host.state?.modulesOn ?? 0;
+
+  return (
+    <div className="app" data-view={view}>
+      <div className="app__atmos" aria-hidden="true" />
+      <TitleBar
+        view={view}
+        onView={setView}
+        onTargets={() => setPicking(true)}
+      />
+      <Banner />
+
+      {view === 'loader' ? (
+        <LoaderView onOpenPanel={() => setView('panel')} />
+      ) : (
+        <div className="shell">
+          <Rail tab={tab} onTab={setTab} onSearch={() => setSearching(true)} />
+          <main className="main">
+            <TabHead
+              kicker={KICKERS[tab]}
+              title={TAB_TITLES[tab]}
+              note={NOTES[tab]}
+              side={
+                <>
+                  <Chip mono>{chips} modules</Chip>
+                  <Chip tone={on > 0 ? 'accent' : 'neutral'}>{on} on</Chip>
+                  <Chip tone={host.state?.connected === true ? 'ok' : 'warn'}>
+                    {host.state?.connected === true ? 'linked' : 'offline'}
+                  </Chip>
+                </>
+              }
+            />
+            <div className="content">
+              {tab === 'combat' ? <CombatTab /> : null}
+              {tab === 'render' ? <RenderTab /> : null}
+              {tab === 'utility' ? <UtilityTab /> : null}
+              {tab === 'risky' ? <RiskyTab /> : null}
+              {tab === 'beta' ? <BetaTab /> : null}
+              {tab === 'accounts' ? <AccountsTab /> : null}
+              {tab === 'servers' ? <ServersTab /> : null}
+              {tab === 'stats' ? <StatsTab /> : null}
+              {tab === 'settings' ? <SettingsTab /> : null}
+            </div>
+          </main>
+        </div>
+      )}
+
+      <Dock />
+
+      {searching ? (
+        <CommandSearch
+          onClose={() => setSearching(false)}
+          onJump={(next) => {
+            setTab(next);
+            setSearching(false);
+          }}
+        />
+      ) : null}
+      {picking ? <TargetPickerModal onClose={() => setPicking(false)} /> : null}
+    </div>
+  );
 }

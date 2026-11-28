@@ -1,0 +1,61 @@
+// The window's whole view of the host.
+//
+// One interface, two implementations: `live.ts` calls the Tauri commands, `mock.ts` answers the
+// same calls from memory for the screenshot gate (`?mock=slate`). Components never import
+// `@tauri-apps/api` and never branch on the mode, so a mocked surface and the shipped one are
+// the same code path — the only thing that differs is who answers.
+
+import type {
+  Bootstrap,
+  CommandError,
+  Injection,
+  Keybinds,
+  ModuleState,
+  StateEvent,
+  Stats,
+  Target,
+} from '../ipc/contract';
+import type { WindowAction } from '../ipc/commands';
+
+/** Which implementation is answering. Shown in the footer so a capture cannot lie. */
+export type HostMode = 'live' | 'mock';
+
+export interface HostApi {
+  readonly mode: HostMode;
+  bootstrap(): Promise<Bootstrap>;
+  stateSnapshot(): Promise<StateEvent>;
+  /** Subscribes to `aoko://state`; the returned function unsubscribes. */
+  subscribe(onState: (event: StateEvent) => void): Promise<() => void>;
+  setModuleEnabled(id: string, enabled: boolean): Promise<ModuleState>;
+  updateProfile(patch: Record<string, unknown>): Promise<Record<string, unknown>>;
+  setModuleKeybind(id: string, vk: number): Promise<ModuleState>;
+  setActionKeybind(action: string, vk: number): Promise<Keybinds>;
+  startKeybindCapture(target: string): Promise<string | null>;
+  cancelKeybindCapture(): Promise<void>;
+  profileList(): Promise<string[]>;
+  profileLoad(name: string): Promise<Record<string, unknown>>;
+  profileSave(name: string): Promise<string>;
+  profileDelete(name: string): Promise<string[]>;
+  openConfigsFolder(): Promise<void>;
+  paletteApply(name: string): Promise<Record<string, unknown>>;
+  paletteSave(name: string): Promise<Record<string, unknown>>;
+  paletteDelete(name: string): Promise<Record<string, unknown>>;
+  listTargets(): Promise<Target[]>;
+  injectTarget(pid: number, version: string | null): Promise<Injection>;
+  reloadMappings(): Promise<number>;
+  accountGetSession(): Promise<number>;
+  accountRestoreSession(): Promise<number>;
+  accountList(): Promise<unknown[]>;
+  accountSave(row: Record<string, unknown>): Promise<unknown[]>;
+  accountRemove(id: string): Promise<unknown[]>;
+  accountUse(id: string): Promise<number>;
+  serverJoin(hostName: string, port: number): Promise<number>;
+  serverList(): Promise<unknown[]>;
+  serverSave(row: Record<string, unknown>): Promise<unknown[]>;
+  serverRemove(id: string): Promise<unknown[]>;
+  statsReset(): Promise<Stats>;
+  windowControl(action: WindowAction): Promise<void>;
+}
+
+/** The refusal shape, for the two places the mock needs to reproduce one. */
+export type Refusal = CommandError;

@@ -1,0 +1,117 @@
+/* The slider: the value row, then the three engine-specific track/thumb pseudo-elements.
+ * Kept apart from the rest of the control set because the track has to be painted by
+ * WebKitGTK and Firefox pseudo-elements rather than by the input background, which is the
+ * only control whose fill is not one rule. Imported straight after `controls.css`. */
+
+/* ---------------------------------------------------------------- slider */
+
+.slider {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.slider__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.slider__label {
+  font-size: 12px;
+  color: var(--text);
+}
+
+/* The value is mono, so a drag does not reflow the row it sits in. */
+.slider__value {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--wash);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--mono-on);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The track is painted by the engine's own pseudo-element, not by the input's background: WebKit
+ * (the Linux dev host) sizes a bare `input[type=range]` to its intrinsic width and ignores a
+ * background on the input, which collapsed every slider to a stub there while Chromium rendered
+ * it. Both engines now get an explicit track, thumb and fill. */
+.slider input[type='range'] {
+  --pct: 0%;
+  width: 100%;
+  min-width: 0;
+  height: 16px;
+  margin: 2px 0 0;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.slider input[type='range']::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background:
+    linear-gradient(to right, var(--accent) var(--pct), var(--slider-bg) var(--pct));
+}
+
+.slider input[type='range']::-webkit-slider-thumb {
+  width: 6px;
+  height: 16px;
+  margin-top: -5px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--text);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  appearance: none;
+  -webkit-appearance: none;
+  transition: transform var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+
+/* Firefox: the filled part is its own element, so the gradient is not needed there. */
+.slider input[type='range']::-moz-range-track {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--slider-bg);
+}
+
+.slider input[type='range']::-moz-range-progress {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+.slider input[type='range']::-moz-range-thumb {
+  width: 6px;
+  height: 16px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--text);
+}
+
+.slider input[type='range']:hover::-webkit-slider-thumb {
+  background: var(--accent);
+  transform: scale(1.35, 1.12);
+}
+
+.slider input[type='range']:active::-webkit-slider-thumb {
+  background: var(--accent);
+  transform: scale(1.5, 1.18);
+}
+
+.slider input[type='range']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+.slider[data-disabled='true'] {
+  opacity: 0.45;
+}
+
+.slider[data-disabled='true'] input[type='range'] {
+  cursor: not-allowed;
+}
+

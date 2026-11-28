@@ -1,0 +1,415 @@
+/* The control set: switch, checkbox, select, field, keybind, button, chip, swatch.
+ * (The slider lives in `slider.css`; its track is engine pseudo-elements, not one rule.)
+ *
+ * Section split from the card shell so each file stays reviewable: the controls are what a
+ * user touches, `cards.css` is what holds them. Every interactive element declares rest,
+ * hover, focus-visible, active and disabled; disabled is a colour shift plus
+ * `cursor: not-allowed`, never `display: none`, because a disabled control must keep
+ * explaining itself through its tooltip.
+ */
+
+/* ---------------------------------------------------------------- switch */
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--slider-bg);
+  cursor: pointer;
+  transition: background var(--medium) var(--ease), border-color var(--medium) var(--ease);
+}
+
+.switch__thumb {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--slider-fg);
+  transform: translateY(-50%);
+  transition: transform var(--medium) var(--ease), background var(--medium) var(--ease),
+    box-shadow var(--medium) var(--ease);
+}
+
+.switch:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.switch[data-on='true'] {
+  border-color: transparent;
+  background: var(--accent);
+}
+
+.switch[data-on='true'] .switch__thumb {
+  background: #f5f8fb;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  transform: translate(22px, -50%);
+}
+
+.switch:active:not(:disabled) .switch__thumb {
+  width: 20px;
+}
+
+.switch:disabled {
+  opacity: 0.34;
+  filter: grayscale(0.75);
+  cursor: not-allowed;
+}
+
+/* ---------------------------------------------------------------- checkbox */
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.check input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.check__box {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--slider-bg);
+  transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
+}
+
+.check__tick {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: var(--accent-text);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease);
+}
+
+.check input:checked + .check__box {
+  border-color: transparent;
+  background: var(--accent);
+}
+
+.check input:checked + .check__box .check__tick {
+  opacity: 1;
+}
+
+.check:hover .check__box {
+  border-color: var(--accent);
+}
+
+.check input:focus-visible + .check__box {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.check__label {
+  line-height: 1.35;
+}
+
+.check[data-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ---------------------------------------------------------------- select */
+
+.select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.select select {
+  width: 100%;
+  height: 30px;
+  padding: 0 26px 0 var(--s3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--slider-bg);
+  color: var(--text);
+  font-size: 12px;
+  appearance: none;
+  cursor: pointer;
+  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+
+.select select:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--panel-raised);
+}
+
+.select select:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.select select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.select__chevron {
+  position: absolute;
+  right: 9px;
+  width: 10px;
+  height: 7px;
+  fill: none;
+  stroke: var(--dim-text);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------- text field */
+
+.field {
+  width: 100%;
+  height: 30px;
+  padding: 0 var(--s3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--slider-bg);
+  color: var(--text);
+  font-size: 12px;
+  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+
+.field::placeholder {
+  color: var(--dim-text);
+  opacity: 0.7;
+}
+
+.field:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.field:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.field[data-mono='true'] {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.field:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ---------------------------------------------------------------- keybind */
+
+.keybind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 68px;
+  height: 26px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--wash);
+  color: var(--dim-text);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: border-color var(--fast) var(--ease), color var(--fast) var(--ease),
+    background var(--fast) var(--ease);
+}
+
+.keybind[data-bound='true'] {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.keybind:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.keybind[data-armed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+  animation: keybind-pulse 1.2s var(--ease) infinite;
+}
+
+.keybind__prompt {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+@keyframes keybind-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--accent-soft);
+  }
+  50% {
+    box-shadow: 0 0 0 4px var(--accent-soft);
+  }
+}
+
+.keybind:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ---------------------------------------------------------------- button */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  height: 28px;
+  padding: 0 var(--s3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--wash);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease),
+    transform 80ms ease-out;
+}
+
+.button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--wash-strong);
+}
+
+.button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.button[data-variant='primary'] {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.button[data-variant='primary']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 86%, white);
+}
+
+.button[data-variant='danger'] {
+  border-color: color-mix(in srgb, var(--danger) 48%, transparent);
+  color: var(--danger);
+}
+
+.button[data-variant='danger']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+}
+
+.button[data-wide='true'] {
+  width: 100%;
+}
+
+.button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ---------------------------------------------------------------- chip */
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--wash);
+  color: var(--mono-on);
+  font-size: 10.5px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chip[data-mono='true'] {
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.chip[data-tone='ok'] {
+  border-color: color-mix(in srgb, var(--ok) 42%, transparent);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: color-mix(in srgb, var(--ok) 72%, var(--text));
+}
+
+.chip[data-tone='warn'] {
+  border-color: color-mix(in srgb, var(--warn) 42%, transparent);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: color-mix(in srgb, var(--warn) 78%, var(--text));
+}
+
+.chip[data-tone='danger'] {
+  border-color: color-mix(in srgb, var(--danger) 46%, transparent);
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  color: color-mix(in srgb, var(--danger) 82%, var(--text));
+}
+
+.chip[data-tone='accent'] {
+  border-color: var(--accent-dim);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+/* ---------------------------------------------------------------- swatch */
+
+.swatch {
+  display: inline-block;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.swatch[data-size='small'] {
+  width: 22px;
+  height: 14px;
+}
+
+.swatch[data-size='large'] {
+  width: 100%;
+  height: 26px;
+}
+
+.swatch[data-interactive='true'] {
+  cursor: pointer;
+  transition: border-color var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+
+.swatch[data-interactive='true']:hover {
+  border-color: var(--text);
+  transform: translateY(-1px);
+}
+

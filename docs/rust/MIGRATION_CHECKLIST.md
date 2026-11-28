@@ -229,3 +229,197 @@ Raw output kept in the phase thread's handoff. Run in
 
 Every playbook Phase 2 exit-gate command ran and passed, so the chain continues; the debt in
 `P2.3` and the refusals in `P2.4` are reported, not hidden.
+
+# Phase 3 — the window
+
+Phase 3 replaces the proving surface with the nine tabs, the four overlays and the palette wiring.
+It changes **no Rust**: the command surface, the DTO field names and the 18 × 10 palette table are
+the ones frozen at `0478aad`. Every file below is under `ui/`.
+
+## P3.1 Playbook section 3 Phase 3, item by item
+
+| # | Item | Ground truth ref | Where it lands | Automated check | Visual check | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Typography: Manrope / Inter, JetBrains Mono for values, Fraunces for the brand, never `LiberationSans` | playbook §3 P3.1 | `styles/index.css:8-10` imports `@fontsource-variable/{manrope,jetbrains-mono,fraunces}`; stacks at `styles/base.css:13-14`; applied `:39` (sans) and `:84` (mono). The fonts are bundled, so the window needs no network and satisfies the CSP's `default-src 'self'` | `npm --prefix ui run build` emits 13 woff2 subset files under `dist/assets/` (three families × their unicode ranges) and no `@import url(...)`: nothing is fetched at runtime | every capture renders Manrope + JetBrains Mono; the serif `aoko` wordmark is Fraunces | WIRED |
+| 2 | Rail 180-200 px; search label + `Ctrl K` keycap with zero clipping | playbook §3 P3.2 | `shell/Rail.tsx:52-63`: the label is the only shrinkable child (`text-overflow: ellipsis`) and the keycap is `flex: none`, so the keycap can never be clipped; width 196 px via `--rail-width` at `styles/base.css:36`, consumed by `styles/shell.css:122` | — (layout; the two Phase 2 defects were CSS) | `1020x760/slate-combat.png` — narrowest window, label + keycap on one line | WIRED |
+| 3 | Active tab: tinted surface, subtle border, left vertical accent bar | playbook §3 P3.2 | `Rail.tsx:72,99` set `aria-current="page"`; `styles/shell.css:238-270` keys the tint, border and the `::before` accent bar off that attribute, so the state is one attribute rather than a class race | — | active item carries the accent bar and tint in all 73 captures; `slate-loader.png` shows no tab current while the loader is up | WIRED |
+| 4 | Footer: version and armed/module count, no two-line wrap | playbook §3 P3.2 | `Rail.tsx:110-133`: one row per fact, `nowrap`, value pinned right; the mode row says `mocked host` when the capture is mocked | — | `1280x820/cherry-stats.png` footer | WIRED |
+| 5 | One heading scale across every card | playbook §3 P3.3 | `components/Card.tsx:38-41` renders `.card__subject` + `.card__title` once for every card; a single `.card__title` rule at `styles/cards.css:54`, no per-card overrides | — | all card titles are the same size and weight across the nine tabs | WIRED |
+| 6 | Every slider/select shows a human value, never a raw enum integer | playbook §3 P3.3 | `data/settings.ts:262` `displayValue`; each setting declares its unit (`°`, `blocks`, `ticks`, `ms`, `%`, `HP`) and selects carry `{ value, label }` pairs, e.g. `Randomization` reads `Basic` / `Medium` / `Advanced` | the option lists mirror the `ProfilePatch` fields in the C# `MainWindow.xaml`; `MODULE_SETTINGS` declares settings for 22 of the 42 catalog ids (`views/ModuleCard.tsx:39`), so the other 20 render as a header-only card carrying their keybind and switch and no body (`views/ModuleCard.tsx:87`); where a setting does exist its label is a word, never the raw index | no capture shows a bare integer where a word belongs | WIRED |
+| 7 | Switches / checkboxes / selects / keybinds have hover, focus, active and disabled states; disabled controls say why | playbook §3 P3.3 | `components/controls.tsx` (351 lines) holds every control once, the slider alone in `styles/slider.css` (116 lines) because its fill is three engine pseudo-elements rather than one rule; `styles/controls.css:39,54,58,168,334` and `styles/slider.css:95,105,110` define the four states; `Button`'s `reason` prop becomes a `title` on the button itself, used by the panic row, the inject row and the unbound-key row; the live pass hovered a disabled button in WebKitGTK and the reason rendered as a tooltip | — | `slate-loader.png` (disabled Inject with a reason), `inspect/combat.png` (unbound keybind) | WIRED |
+| 8 | Config Load / Save / Delete on one horizontal row | playbook §3 P3.3 | `views/SettingsTab.tsx:71-120`: one `Card`, one row holding the config select, Load, the name field, Save, Delete and Open folder — each disabled with a reason until it can act | — | `inspect/settings.png` | WIRED |
+| 9 | Palette picker is a grid of swatch cards (background + panel + accent preview) | playbook §3 P3.3 | `views/PaletteBoard.tsx`: 18 builtin cards, each drawing its own three-role preview, plus the custom studio with one swatch per role opening the shared picker | names and roles come from `bootstrap.palettes` (the protocol table), never a TS literal | `inspect/settings.png` | WIRED |
+| 10 | All nine tabs | playbook §3 P3.4 | `data/tabs.ts:47` `TABS` (combat, render, utility, risky, beta + accounts, servers, stats, settings); five module tabs render from `data/tabs.ts` cards via `views/ModuleTabs.tsx`, the four session tabs are `views/{Accounts,Servers,Stats,Settings}Tab.tsx` | `data/tabs.ts` is the only list; `Rail.tsx` and `App.tsx` both read it | 27 tab captures per size (nine tabs × Slate/Nord/Cherry) and 32 PNGs per size with the overlays | WIRED |
+| 11 | Overlays: `Ctrl+K` search, colour picker, window/process picker, loader ↔ panel | playbook §3 P3.4 | `overlays/CommandSearch.tsx` (open on `Ctrl+K` from `App.tsx:87`; ↑/↓/Enter, `F2` to toggle, `Esc`; each row carries its own inline switch); `overlays/ColorPicker.tsx` (HSV square, hue slider, hex + R/G/B); `views/Targets.tsx` (`LoaderView` and `TargetPickerModal` over `list_targets` / `inject_target`); the loader is a view, not a second window (`App.tsx:114`) | — | `slate-command-search.png`, `slate-color-picker.png`, `slate-window-picker.png`, `slate-loader.png` | WIRED |
+| 12 | Theme switching updates CSS custom properties live from the Rust palette definitions | playbook §3 P3.4 | `theme/palette.ts:79` `rolesOf` + `:91` `cssVars` (10 roles → `--bg`, `--panel`, `--accent`, `--border`, `--text`, … plus derived alpha/blend/on-colour tokens); `App.tsx:82-84` writes them onto `:root` in an effect keyed on the active palette | the roles arrive in `bootstrap.palettes[].roles` from `aoko_protocol::palettes`; `palette.ts` maps names, never hex values | Slate / Nord / Cherry at both sizes; the accent, panels and chart colour all move | WIRED |
+| 13 | Capture all nine tabs, the loader, `Ctrl+K` and three palettes at 1020×760 and 1280×820 | playbook §3 P3 visual gate | `ui/scripts/shots.mjs` (`npm --prefix ui run shots`): `SIZES` `:24`, `PALETTES` `:29`, `TABS` `:31`, 73 files under `ui/shots/` | the script fails on a missing selector, so a capture is a smoke test too | 73 images, all inspected | **73 captured** |
+| 14 | Zero clipped text or overflowing badges | playbook §3 P3 inspection | — | — | checked on all 73; the defects this found were fixed: slider fill width, rail search label, four `TAB_TITLES` casing slips, a duplicated nick-hider hint, a duplicated AutoTotem warning, greyscale disabled switches | **pass** |
+| 15 | Zero raw enum integers | playbook §3 P3 inspection | `data/settings.ts:262` | — | none found in 73 | **pass** |
+| 16 | Consistent heading sizes and card padding | playbook §3 P3 inspection | `styles/cards.css:54` | — | one `.card__title` and one `.card` padding rule (`styles/cards.css:15`, `var(--s4)`) for every card | **pass** |
+| 17 | Active tab indicator clearly visible | playbook §3 P3 inspection | `styles/shell.css:238-270` | — | accent bar + tint legible in all three palettes | **pass** |
+| 18 | Compact button groups | playbook §3 P3 inspection | `SettingsTab.tsx:71-120`, `views/AccountsTab.tsx`, `views/ServersTab.tsx` | — | no stacked full-width bars | **pass** |
+| 19 | Scrollbars clean, never over card borders or right-aligned values | playbook §3 P3 inspection | `styles/base.css:88-100`: a 4 px scrollbar with a reserved gutter, so it can never sit on a card border or a right-aligned value | — | `scrollbar-width: thin` + a gutter, so values keep their right edge; WebKitGTK paints its overlay bar only while scrolling, so several stills show none at all — the Settings captures show it inside the gutter, clear of the card edges | **pass** |
+| 20 | Disabled controls visibly distinct, with working tooltips | playbook §3 P3 inspection | `styles/controls.css:58` and `styles/slider.css:110`; `Button` `reason` | — | disabled switch/inject/panic rows read as disabled and carry a reason | **pass** |
+
+## P3.2 The 35 commands, and what the window does with them
+
+`ui/src/ipc/commands.ts` wraps all 35, so the surface is complete whatever the window does with it.
+The count that matters is call sites: **22 of the 35 are called**. The scan behind that number looks
+for `api.<command>` or `ipc.<command>` in every file under `ui/src` except the five that declare the
+host rather than use it (`ipc/commands.ts`, `host/index.ts`, `host/live.ts`, `host/mock.ts`,
+`host/types.ts`) — matching a direct call and a reference handed to `host.run`, since Phase 2 passed
+half of them that way (`ipc.statsReset`). Six of the 22 gained their first caller in this phase:
+`set_action_keybind`, `cancel_keybind_capture`, `palette_save`, `profile_list`, `list_targets`,
+`inject_target`. The other sixteen already had one at `0478aad`.
+
+The 13 without a caller are un-called on purpose, and the window says why rather than shipping a
+button wired to nothing:
+
+- **Four redundant reads** — `module_list`, `get_profile`, `keybind_list`, `palette_list`.
+  `bootstrap` ships modules, profile, keybinds and palettes in one
+  (`crates/aoko-tauri/src/host/snapshot.rs:38`), so a second read would only duplicate the first
+  paint. They stay registered, typed and contract-checked for a later phase.
+- **Seven store commands** — `account_list`, `account_save`, `account_remove`, `account_use`,
+  `server_list`, `server_save`, `server_remove`. The host answers `notBacked` for every one of them,
+  and a command whose only possible outcome is an error is not worth sending: the tabs render the
+  refusal the host already published, `bootstrap.accounts.reason` / `bootstrap.servers.reason`
+  (`CollectionStatus.reason`, `ui/src/ipc/contract.ts:149`), through `Card.tsx`'s `RefusalNote`
+  (`views/AccountsTab.tsx:63-66`, `views/ServersTab.tsx:76-79`). The string those rows carry is the
+  host’s own `UNBACKED_STORES` (`crates/aoko-tauri/src/host/snapshot.rs:32`), rendered verbatim:
+  “the accounts and servers file layer still lives in crates/aoko-app, which the Tauri migration
+  deletes in Phase 4; this host refuses rather than writing a second copy of accounts.json or
+  servers.json”. That sentence names the crate the migration deletes; it is the host’s voice and not a
+  window label, and Phase 3 may not change it. The per-command refusals of the seven uncalled commands
+  say the same in the host’s `what is not wired to this host yet: why` wrapper
+  (`commands/accounts.rs:84`, `commands/servers.rs:61`), and `host/mock.ts` repeats both shapes, so a
+  mocked capture cannot disagree with a live one about the reason.
+- **`palette_delete`** — the custom-palette studio has a save and no delete control, because the same
+  `palette_store` refusal covers both writes. `palette_save` is enough to prove the refusal path
+  exists: it is called at `views/PaletteBoard.tsx:167`, refused by the host, and the caught error is
+  printed by the `RefusalNote` at `:176`.
+- **`state_snapshot`** — `aoko://state` already carries `StateEvent` at 20 Hz, so the pull read has
+  nothing to add.
+
+What the phase did not invent, and the tabs say so instead of pretending:
+
+- **No panic command.** The panic card's button is disabled with the reason spelled out
+  (`views/ModuleCard.tsx:337` `PanicFooter`), and the keybind beside it still works because the
+  hook dispatches that key. Nothing in `ui/` invents a disarm path.
+- **No `server_ping`.** `views/ServersTab.tsx` renders `server_join` only and states that latency
+  is not part of the surface, so no number is shown that the host did not measure.
+
+Two other fabricated-value traps are closed the same way: a module the attached bridge does not
+advertise disables its switch and explains itself in the catalog's own display name
+(`views/ModuleCard.tsx:19-22`), and the title bar says `no address` until `bootstrap.bridge.address` arrives,
+rather than printing a plausible endpoint before the host has reported one, and the Utility strip
+says the same (`shell/Chrome.tsx:74`, `views/ModuleTabs.tsx:89`); the live capture shows the
+host’s own `127.0.0.1:25590`.
+
+## P3.3 The contract is still generated
+
+The generated module is untouched: `ui/src/ipc/contract.ts`, `ui/src/ipc/contract.snapshot.json`
+and `ui/scripts/contract.test.mjs` are byte-identical to `0478aad` (`git diff --stat 0478aad --
+ui/src/ipc/contract.ts ui/src/ipc/contract.snapshot.json ui/scripts/contract.test.mjs` is empty). One
+file under `ui/src/ipc/` did change — `commands.ts` gained five exported wrappers
+(`account_save`, `account_remove`, `account_use`, `server_save`, `server_remove`, `:154-166`) so every
+one of the 35 names has a typed function. Its `COMMANDS` table and the other 30 wrappers are
+byte-identical to `0478aad`; nothing calls the five (P3.2). New TypeScript-only types live in
+`host/types.ts` and `data/`, never in the generated module, so `cargo run -q -p aoko-tauri --bin
+ipc_snapshot` still rewrites the same bytes and `npm --prefix ui run test:contract` still reads 6.
+
+## P3.4 Known deviations and open items
+
+- **The mock is a second implementation of the DTOs, in TypeScript.** `host/mock.ts` +
+  `host/mock-data.ts` answer the same `HostApi` the live host does, which is what lets the visual
+  gate run without Windows or a bridge. It is reachable only with `?mock=<Palette>`, and the rail
+  footer prints `mocked host` in that mode, so a mocked capture cannot be mistaken for a live one.
+  The mock is scaffolding for the gate; it is not a second writer and it is not on the shipped
+  path. Its module array covers all 42 catalog ids: it used to drop three, which made the rail
+  footer read `39 modules` under a `42 modules` header — a disagreement the live host does not
+  have, and now the mock does not either. Its refusals quote the host’s own sentences: the
+  `UNBACKED_STORES` line in `bootstrap.accounts` / `bootstrap.servers`, the palette refusal verbatim,
+  and the `what is not wired to this host yet: why` wrapper for each uncalled command.
+- **`perfDiagnostics` still has no panel.** The field has no source in the config frame (`P2.3`),
+  so the Settings tab shows the two facts it can measure (event period, tick period) rather than a
+  row of dashes.
+- **`window_control` remains the one untested command** (`P2.4`); the title bar is its only caller.
+- **`crates/aoko-tauri/src/host/ops.rs` is 573 lines**, over the 500-line cap that
+  `TAURI_ORCHESTRATOR_PLAYBOOK.md` sets for a file in this migration (407 lines excluding its
+  test module, which starts at `:408`). It was 573 at `0478aad` as well: Phase 3 may not touch Rust, so this is reported
+  for the file-size gate, not fixed here.
+- **No file in this phase’s diff exceeds 500 lines.** `styles/controls.css` reached 526 once the slider
+  rules landed, so the slider moved to `styles/slider.css` (116 lines) and `styles/index.css` imports it
+  directly after `controls.css`: the cascade order is unchanged, and the built stylesheet is the same
+  42.12 kB before and after the split. The tallest file left under `ui/src` is `styles/shell.css` at 498.
+- **`ui/shots/` and `ui/dist/` are gitignored.** The captures in `P3.5` are produced by
+  `npm --prefix ui run shots` against a preview server on `localhost:4173`, and the live half by an
+  Xvfb helper that lives outside the repository, into `ui/shots/live/`; the images themselves are not
+  committed. The mocked run clears `ui/shots/` before it starts, so the two halves are taken in that
+  order.
+- **The live captures run through `devUrl`, not the embedded asset protocol.** A `cargo build`
+  (debug or `--release`) binary of this crate loads `http://localhost:5173`, so the live pass
+  served the same `ui/dist` from `vite preview` on that port while the window ran against the real
+  host: the real `bootstrap`, the real 62.5 Hz tick, real `list_targets` / `profile_list` calls,
+  and WebKitGTK — not Chromium — as the renderer. What that does *not* prove is the packaged asset
+  path, because it cannot be built here:
+  `crates/aoko-tauri/tauri.conf.json:7` sets `frontendDist` to `"../ui/dist"`, which Tauri resolves
+  relative to the configuration file (`crates/ui/dist`) and not the workspace `ui/dist`, so
+  `cargo build --release -p aoko-tauri --features tauri/custom-protocol` dies in
+  `generate_context!` with *"The `frontendDist` configuration is set to `../ui/dist` but this path
+  doesn't exist"*. The fix is one path in one Rust file — Phase 3 may not change Rust — so it is
+  reported for Phase 4's packaging step, which is also where `tauri build` replaces this manual
+  invocation. The playbook's "from the live Tauri build" is met in substance (real host, real
+  window, real engine) and not in packaging: recorded here rather than glossed.
+- **What the live pass caught, after the Chromium pass had approved every tab.**
+  (a) WebKitGTK collapses a bare `input[type=range]` to an intrinsic stub and ignores a background
+  on the input, so every slider in the live window was a 10 px dot while Chromium drew it
+  correctly. The gradient moved to `::-webkit-slider-runnable-track` with a `::-webkit-slider-thumb`
+  offset, plus `::-moz-*` equivalents (`styles/slider.css:38-93`), and both engines are now
+  captured.
+  (b) The dock printed the host's notes as a run of shrinkable flex items, so two long Linux notes
+  overprinted the counters beside them. The notes are one ellipsising cell with a `title`
+  (`shell/Chrome.tsx:152-157`, `styles/shell.css:463-499`).
+  (c) Five cards used command names as kickers (`profile_list · profile_load · …`,
+  `reloadMappingsNonce`, `list_targets`), which render as raw identifiers in the UI. They read as
+  words now (`configs`, `bridge`, `windows`, `session`, `store`, `samples`, `theme`).
+  The first two are defects no Chromium-only gate could have found, which is the argument for the
+  live half of the gate existing at all.
+- **Four labels a reviewer caught that every capture pass had approved.** The Accounts status line
+  printed the command names it sends (`getSession: command #1 ...`), the command search printed a
+  profile key under each setting hit (`setting · minCPS`), the HUD card named `hudLayout` in a note,
+  and the refusal chip printed the wire code `notBacked`. They read as words now (a session name,
+  `module setting` / `client setting`, a sentence about the stored layout, and `not backed` with the
+  raw code kept in the chip’s `title`; the refusal banner takes the same label table, so the one place
+  a code could reach the banner prints a word too). None of the seven inspection boxes would have caught these,
+  because none of them is clipped, mis-sized or missing a state — which is why the ledger carries them
+  as fixed rather than as passing on the first look.
+
+## P3.5 Gate record
+
+Run in `/home/debian/.t3/worktrees/aoko-client/t3-rust-phase3-ba8dbfa7cea601f3`.
+
+| Gate | Command | Result |
+| --- | --- | --- |
+| Typecheck | `npm --prefix ui run typecheck` | `tsc --noEmit`, no diagnostics, `EXIT=0` |
+| Build | `npm --prefix ui run build` | 59 modules; `dist/assets/index-CjqQ5cCM.css` 42.12 kB (gzip 11.70 kB), `index-DQWlNMtj.js` 303.44 kB (gzip 95.49 kB), 13 woff2 subsets; `EXIT=0`. The stylesheet came out at exactly the size the pre-split run emitted (`index-774TxfzT.css`, 42.12 kB), which is what makes the `slider.css` split provably cosmetic; the script hash moved once more when the last three strings changed |
+| IPC contract, Rust side | `cargo test -p aoko-tauri --test ipc_contract` | `test result: ok. 9 passed; 0 failed; 0 ignored`, `EXIT=0` |
+| IPC contract, TS side | `npm --prefix ui run test:contract` | `# pass 6`, `# fail 0`, `EXIT=0` |
+| Host compiles | `cargo check -p aoko-tauri` | `Finished dev profile [optimized + debuginfo] target(s) in 2m 01s`, `EXIT=0` |
+| Snapshot currency | `cargo run -q -p aoko-tauri --bin ipc_snapshot` then `git diff --exit-code -- ui/src/ipc/contract.snapshot.json` | the regenerated bytes equal the committed ones, `SNAPSHOT-DIFF-EXIT=0` |
+| Workspace tests | `cargo test --workspace` | 39 suites, **1540 passed, 0 failed, 5 ignored by design**, `EXIT=0` — the totals `0478aad` reported; see the flake note below |
+| Workspace clippy | `cargo clippy --workspace --all-targets -- -D warnings` | `Finished dev profile [optimized + debuginfo] target(s) in 3m 06s`, no `warning` or `error` diagnostic, `EXIT=0` |
+| Captures, mocked IPC | `npm --prefix ui run shots` against `vite preview` on `localhost:4173` | 32 PNGs at 1020x760 (27 = 9 tabs × Slate/Nord/Cherry, plus loader, `Ctrl+K`, window picker, colour picker and dev-mode Beta), 32 at 1280x820, 9 contact sheets — 73 files, every one inspected against the seven boxes |
+| Disabled-control tooltips | Xvfb, the built window, `xdotool mousemove` onto a disabled button, `import -window root` | the reason renders as a GTK tooltip in WebKitGTK (“The attached bridge does not offer the mappings reload, so a nonce would change nothing. Update aoko.”), so inspection box 7 is evidenced rather than assumed. This check also caught an identifier leak: that tooltip used to name the command `reloadMappings` |
+| Captures, live host | `_live-shots.sh`: Xvfb, the built `target/debug/aoko-tauri`, `vite preview` on `localhost:5173` | 21 PNGs: the nine tabs, loader, `Ctrl+K` and window picker at 1020x760, the nine tabs at 1280x820 — WebKitGTK against the real host (`42 modules`, `offline`, `not injected`), every one inspected |
+
+**The one flake, and what it was.** The first `cargo test --workspace` of this gate came back red:
+`test result: FAILED. 324 passed; 1 failed` in `aoko-core`'s own lib, on
+`runtime::tests::actions::account_and_server_commands_reach_the_link`, which waits up to 5 s for a frame
+on a memory duplex and found only the `config` line. That run shared the machine with the compile of 39
+test binaries and a screenshot pass: the same 325-test binary took 5.15 s under it and 0.12–0.14 s when
+re-run alone, and two isolated `cargo test -p aoko-core --lib` runs gave 325 passed each. The full
+`cargo test --workspace` then returned 39 suites / 1540 passed / 0 failed / 5 ignored with `EXIT=0`. A
+wall-clock deadline starved of a thread is the likely cause, and no Phase 3 change can be responsible:
+`git diff t3/rust-phase2 -- crates/` is empty, so every Rust source here is byte-identical to the
+predecessor's. Recorded rather than smoothed over: the first workspace run of this gate was red.
+

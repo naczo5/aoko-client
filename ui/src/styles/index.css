@@ -1,0 +1,18 @@
+/* The stylesheet entry. Imported in cascade order: tokens and reset, the frame, the card shell,
+ * the controls, the surfaces, then the overlays built from all of them.
+ *
+ * The fonts are bundled through `@fontsource-variable` (OFL), so the window needs no network and
+ * the Tauri CSP's `default-src 'self'` is satisfied: three families, no fallback to a distro
+ * sans, and no `LiberationSans` anywhere in this window. */
+
+@import '@fontsource-variable/manrope';
+@import '@fontsource-variable/jetbrains-mono';
+@import '@fontsource-variable/fraunces';
+
+@import './base.css';
+@import './shell.css';
+@import './cards.css';
+@import './controls.css';
+@import './slider.css';
+@import './surfaces.css';
+@import './overlays.css';

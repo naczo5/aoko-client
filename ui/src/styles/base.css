@@ -1,0 +1,152 @@
+/* Base layer: the type scale, the surfaces' shared arithmetic, and the platform reset.
+ *
+ * The colours are NOT here. Every value that belongs to a palette arrives as a custom property
+ * from `theme/palette.ts`, so switching theme is one `style` write and never a stylesheet swap.
+ * What is here is what survives a palette change: spacing, radii, motion, and the two font
+ * stacks.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* Families. Manrope and JetBrains Mono are bundled (OFL); Fraunces is the brand face. */
+  --font-sans: 'Manrope Variable', 'Manrope', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'Cascadia Mono', monospace;
+  --font-serif: 'Fraunces Variable', 'Fraunces', 'Iowan Old Style', Georgia, serif;
+
+  /* Spacing: a 4 px scale, used as padding/gap everywhere so cards align across tabs. */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s7: 32px;
+
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Motion. The managed templates ran 0.12-0.25 s on one curve. */
+  --fast: 120ms;
+  --medium: 200ms;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --rail-width: 196px;
+  --titlebar-height: 46px;
+
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+ul,
+ol {
+  margin: 0;
+  font-weight: inherit;
+}
+
+button,
+input,
+select {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+code,
+.mono {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+}
+
+/* A 4 px scrollbar with a tracking thumb; the gutter is reserved so a scrollbar can never sit
+ * on top of a right-aligned value. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--slider-fg) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--slider-fg) 88%, var(--accent) 12%);
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--slider-fg) 55%, var(--accent) 45%);
+  background-clip: content-box;
+}
+
+::selection {
+  background: var(--accent-dim);
+  color: var(--text);
+}
+
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 2px;
+}
+
+/* The eyebrow: tracked uppercase mono, used for kickers and section labels. */
+.eyebrow {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--dim-text);
+}
+
+/* Screen-reader-only text, for the labels a glyph-only control still needs. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+}
