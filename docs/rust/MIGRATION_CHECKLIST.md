@@ -423,3 +423,178 @@ wall-clock deadline starved of a thread is the likely cause, and no Phase 3 chan
 `git diff t3/rust-phase2 -- crates/` is empty, so every Rust source here is byte-identical to the
 predecessor's. Recorded rather than smoothed over: the first workspace run of this gate was red.
 
+
+---
+
+# Phase 4 — packaging, the deletion, and the Windows gate
+
+[`TAURI_ORCHESTRATOR_PLAYBOOK.md`](TAURI_ORCHESTRATOR_PLAYBOOK.md) section 3 Phase 4, in the ledger
+shape `PHASE_CHAIN.md` section 6 asks for. Phase 4 is the first phase since Phase 1 that may change
+Rust: it repairs the packaged asset path, deletes the GPUI crate, and stops there. It adds no module
+behaviour, changes no IPC command, and ships no window code.
+
+## P4.0 Step 0: the Phase 3 review
+
+Re-run on `5a40734` (the Phase 3 tip) before any Phase 4 change, in
+`/home/debian/.t3/worktrees/aoko-client/t3-rust-phase4-d83b0905d1fd0ee9`. Raw log in the handoff.
+
+| Gate | Command | Result |
+| --- | --- | --- |
+| Typecheck | `npm --prefix ui run typecheck` | `EXIT=0` |
+| Build | `npm --prefix ui run build` | 59 modules; `index-CjqQ5cCM.css` 42.12 kB (gzip 11.70), `index-DQWlNMtj.js` 303.44 kB (gzip 95.49), 13 woff2; `EXIT=0` |
+| IPC contract, Rust | `cargo test -p aoko-tauri --test ipc_contract` | 9 passed, 0 failed; `EXIT=0` |
+| IPC contract, TS | `npm --prefix ui run test:contract` | `# pass 6`, `# fail 0` |
+| Host compiles | `cargo check -p aoko-tauri` | `Finished` in 1m 53s; `EXIT=0` |
+| Snapshot currency | `cargo run -q -p aoko-tauri --bin ipc_snapshot` + `git diff --exit-code` | `SNAPSHOT-DIFF-EXIT=0` |
+| Workspace tests | `cargo test --workspace` | 39 suites, **1540 passed, 0 failed, 5 ignored**; `EXIT=0` |
+| Clippy | `cargo clippy --workspace --all-targets -- -D warnings` | no diagnostics; `EXIT=0` |
+
+Every command passed with the counts Phase 3 reported, so the predecessor's *gate* is reproducible
+from a clean worktree. Its **diff** is not approvable as it stands. `git diff t3/rust-phase2..HEAD`
+is 46 files, all under `ui/` plus this checklist — no Rust, no out-of-scope file, nothing over 500
+lines, no `any`/`@ts-ignore`/`todo!()` — and it contains five defects, each read on disk:
+
+1. **`list_targets` is re-issued at 20 Hz** while the loader or the window picker is mounted.
+   `ui/src/views/Targets.tsx:87-95` keys its effect on `[host, nonce]`, and `host` is the context
+   value that `ui/src/host/HostProvider.tsx:163-178` re-memoises on every `state` update, which the
+   host emits every 50 ms (`crates/aoko-tauri/src/ipc/mod.rs`, `STATE_EVENT_PERIOD_MS = 50`). The
+   mocked capture cannot show it because `ui/src/host/mock.ts` publishes state only on mutation.
+2. **The `Injecting…` state is unreachable** and its guard is dead: `ui/src/views/Targets.tsx:62`
+   sets `pending` and `:72` clears it in the same handler, so `:58` (`disabled={pending !== null}`)
+   and `:75` never observe it, and a second Inject can fire into the same process.
+3. **The Stats tab freezes after one Reset.** `ui/src/views/StatsTab.tsx:16-17` prefers `override`
+   over the live `state.stats` and never clears it, so after `stats_reset` the tab ignores every
+   later frame.
+4. **Disabled settings have no tooltip.** `Setting.disabledReason` (`ui/src/data/settings.ts:31`) is
+   read at `ui/src/components/Card.tsx:113` and set by no setting, so every disabled slider,
+   select and checkbox renders `title={undefined}`. Playbook section 3 P3.3 ("disabled controls show
+   a tooltip explaining why") and inspection box 7 are unmet for settings; buttons do carry one.
+5. **Two hardcoded colours where a palette token exists.** `ui/src/styles/controls.css:49` paints the
+   on-state switch thumb `#f5f8fb` although `--accent-text` (`ui/src/theme/palette.ts:105`,
+   `onColor(accent)`) exists for exactly that, and `ui/src/styles/shell.css:105` hardcodes `#1a0705`.
+   Both are illegible on the light accents in the shipped table.
+
+Verdict: **REJECT** for the Phase 3 diff. Phase 4's scope excludes the window (`PHASE_CHAIN.md`
+section 2), so these are recorded and not repaired here. The one Phase 3 claim that could not be
+checked at all is reachable evidence: `ui/shots/` is gitignored, so the 73 captures are not on disk
+and the mocked half needs `npm --prefix ui run shots` to regenerate.
+
+## P4.1 Playbook section 3 Phase 4, item by item
+
+| # | Item | Phase | Ground truth ref | Where it lands | Verified how | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `frontendDist` resolves, so the packaged asset protocol can build (the defect `P3.4` inherited) | 4 | playbook §3 P4.1; `MIGRATION_CHECKLIST.md` P3.4 | `crates/aoko-tauri/tauri.conf.json:7` `../../ui/dist`; `:9-10` the two hooks, which the CLI runs from the repository root while `frontendDist` resolves from the config's own directory; `crates/aoko-tauri/Cargo.toml:19-23` the `custom-protocol` feature `tauri build` passes | `cargo build -p aoko-tauri --release --features custom-protocol` → `Finished`, 7.7 MB binary; running that binary under Xvfb with **nothing on 5173** renders the panel (`42 modules`, `live host`, Combat) — the embedded bytes, not a dev server | WIRED |
+| 2 | Run the Windows build and produce one runnable folder/zip with `Aoko.exe`, both bridges and the bundled assets | 4 | playbook §3 P4.1 | `scripts/package-windows.mjs` (staging + a store-only zip writer); `.github/workflows/package-windows.yml` (bridges → `npm ci`/`build` → `cargo build --features custom-protocol` → the same script → six-name assertion → upload/attach) | `cargo build -p aoko-tauri --release --features custom-protocol --target x86_64-pc-windows-gnu` → `aoko-tauri.exe` (see P4.4); the folder's contents and the zip are listed there | **PARTIAL** — the executable builds and the folder stages, but `bridge.dll` / `bridge_261.dll` cannot be produced on this workstation (they need MinGW-w64 + JDK 17 headers on Windows), so the two DLLs and the live launch are unmet here. The script exits 2 rather than staging a bundle without them |
+| 3 | Delete `crates/aoko-app` and remove `gpui` / `gpui_platform` from the workspace manifest and lockfile | 4 | playbook §3 P4.2 | 66 files deleted; `Cargo.toml:2-7` members; the `gpui`, `gpui_platform` and `image` entries removed (the last two only that crate used); `Cargo.lock`: 4874 deletions, 227 insertions, `grep -c gpui` 41 → 0 | `cargo metadata` + `cargo test --workspace` green afterwards (P4.4) | WIRED |
+| 4 | Update `AGENTS.md`, `README.md` and the CI workflows for the Rust + Tauri build | 4 | playbook §3 P4.3 | `AGENTS.md` (overview, toolchain, build, lint, debugging, config-sync layers, coding style); `README.md` (requirements, quick start, a "not in this build" section, build, tests, structure, architecture, third-party assets); `.github/workflows/rust.yml` (Tauri system deps, npm, contract + snapshot + packaged-path gates, the gpui `capture` job deleted); `package-windows.yml` (Tauri host, script staging); `release.yml` (the stop message now names the live smoke gate) | reviewed against the commands this phase actually ran; no command in the files is invented | WIRED |
+| 5 | `docs/rust/WINDOWS_SMOKE.md`: the manual/live checklist, recorded | 4 | playbook §3 P4.4 | the file: eight rows, prerequisites, the known gaps a human should expect, and the mechanical checks that do *not* replace it | written; **every row is `not run`** — this is a Linux workstation with no Minecraft, no bridge and no Win32 hooks | **UNMET** (cannot be met here, reported not weakened) |
+| 6 | Delete nothing else, wire nothing new: the host keeps its 36 commands | 4 | `PHASE_CHAIN.md` §2 | `crates/aoko-tauri/src/lib.rs` handler list untouched | `cargo test -p aoko-tauri --test ipc_contract` → 9 passed, including `the_registered_handlers_are_exactly_the_commands_the_ui_calls` | WIRED |
+
+## P4.2 The deletion's consequences, corrected rather than hidden
+
+Deleting the only implementation of a feature changes what the product can say about it. Every
+user-facing sentence that named `crates/aoko-app` as a live writer was corrected in the same commit,
+because after the deletion it would be false. The files, and the one rule they follow:
+
+| Site | What it said | What it says |
+| --- | --- | --- |
+| `crates/aoko-tauri/src/host/snapshot.rs:24-33` (`UNBACKED_STORES`, rendered in both tabs) | "still lives in crates/aoko-app, which the Tauri migration deletes in Phase 4" | "was deleted with the GPUI host (crates/aoko-app) … this build has no replacement; it reads and writes neither accounts.json nor servers.json" |
+| `crates/aoko-tauri/src/commands/accounts.rs:84`, `servers.rs:63` (the per-command refusal) | "is written by views::file_store in crates/aoko-app, which Phase 4 deletes" | "has no store in this build: its only writer went with the GPUI host (crates/aoko-app)" |
+| `crates/aoko-tauri/src/host/ops.rs:236-242` (`custom_palette_refusal`) | "stored by views::palette_store in crates/aoko-app" | "user palettes have no store in this build" |
+| `ui/src/host/mock.ts:21-42` | the three sentences above, quoted verbatim so a mocked capture cannot disagree with a live one | the same three, re-quoted |
+| doc comments: `commands/accounts.rs:1-6`, `commands/servers.rs:1-6`, `commands/palettes.rs:1-8`, `ipc/errors.rs:29-33`, `ipc/bootstrap.rs:157-159` | present tense | past tense, with the gap named |
+
+**The regression this is.** Accounts, saved servers and user palettes are *gone from the build*, not
+merely unwired: `views::file_store`, `views::store_recovery` and `views::palette_store` were the only
+writers of `accounts.json`, `servers.json` and the palette store, and they left with the crate. The
+tabs say so and the commands refuse; nothing pretends otherwise. Restoring them is a port of those
+three modules into `aoko-platform` plus a writer in the host — a feature, not a packaging step, and
+deliberately not smuggled into this phase. The code is recoverable from
+`git show t3/rust-phase3:crates/aoko-app/src/views/file_store.rs` and its neighbours.
+
+## P4.3 Corrections to earlier phases, each provable
+
+- **Phase 1's row 3b overstates the panic path.** It says "`Runtime::panic` … raises the shell flag;
+  the shell's `take_panic_request` closes the window". `Runtime::take_panic_request`
+  (`crates/aoko-core/src/runtime/actions.rs:242`) has **no caller outside `#[cfg(test)]`** in either
+  host: `crates/aoko-app/src/shell.rs` never mentions it (its `Shell::panic` at `:3685` calls
+  `panic_reset` directly), and `crates/aoko-tauri` does not either. So the panic *key* disarms the
+  modules and stops the session — that half is real and tested — but nothing closes the window. The
+  managed `Application.Shutdown()` (`Clicker.cs:598-605`) still has no counterpart. `WINDOWS_SMOKE.md`
+  row 6 tells the human to expect the window to stay open.
+- **The `cargo fmt` and `cargo doc` gates in `rust.yml` were red on `5a40734`.** Phase 1 and Phase 2
+  never ran them (their gate lists do not include either). On the Phase 3 tip: `cargo fmt --all --
+  --check` exits 1 with diffs in `crates/aoko-core/tests/runtime_e2e/{binds,link,modules}.rs`,
+  `crates/aoko-core/src/loops/mod.rs`, `crates/aoko-protocol/src/palettes.rs`,
+  `crates/aoko-platform/src/windows/*` and `crates/aoko-tauri/src/ipc/*`; `RUSTDOCFLAGS="-D warnings"
+  cargo doc --no-deps --workspace` exits 101 with twelve errors — nine unresolved or private
+  intra-doc links in `aoko-core` (`loops/mod.rs:195,223`, `runtime/commands.rs:11,14`,
+  `runtime/keys.rs:87,88`, `runtime/supervision.rs:118,285`, `runtime/surfaces.rs:80`,
+  `runtime/mod.rs:273`, `app.rs:1903`). `AGENTS.md`'s claim that every command in those files had
+  been run by hand was therefore false. Phase 4 ran `cargo fmt --all` and reworded the ten link
+  sites; both gates are green in P4.4.
+
+## P4.4 Regressions and open items
+
+- **The live gate is unmet, and is the reason this phase cannot be called green.** Playbook §3 P4.4
+  needs Windows, Minecraft, Lunar, both bridges and a human. `docs/rust/WINDOWS_SMOKE.md` carries the
+  eight rows; all are `not run`.
+- **The two bridge DLLs cannot be built here.** `build_dll.bat` needs MinGW-w64 and JDK 17 headers on
+  Windows. `.gitignore` excludes `*.dll`, so a checkout has none, and `scripts/package-windows.mjs`
+  therefore exits 2 (or stages an explicitly-marked incomplete folder with
+  `--allow-missing-bridges`).
+- **The bundle produced in this phase is the executable half only.** Its `Aoko.exe` is a
+  `x86_64-pc-windows-gnu` build — the target this workspace can compile and run under wine — not the
+  MSVC build `package-windows.yml` produces on `windows-latest`. The workflow is the shippable path;
+  the local bundle is the proof that the same script and the same feature set work end to end.
+- **Inherited debt, unchanged and still open:** the eight `CORE_AUDIT.md` §5 symbols with no
+  production caller; `perfDiagnostics` with no config-frame key; the aim-assist/triggerbot/chest
+  stealer/refill/pixel-party e2e gap; the `actions::account_and_server_commands_reach_the_link`
+  flake; `window_control` with no test; `scripts/New-GitHubRelease.ps1` still calling the deleted
+  `build_release.bat`.
+- **The 500-line cap now holds in `aoko-tauri` too.** `host/ops.rs` was 573 lines at `0478aad` and
+  595 after this phase's string edits; its `#[cfg(test)] mod tests` moved to
+  `crates/aoko-tauri/src/host/ops/tests.rs`, leaving `ops.rs` at 419 and the test module at 175. The
+  move is mechanical: same tests, same names, 39 `aoko-tauri` lib tests before and after.
+- **`crates/aoko-protocol/src/gtb.rs:77-81` still says the wordlist "lives in `Aoko/Data/`; `aoko-app`
+  ships it".** It lives in `crates/aoko-core/assets/gtb_wordlist.js` now
+  (`crates/aoko-core/src/runtime/gtb.rs:34`). Pre-existing and outside this phase's files; recorded
+  rather than fixed.
+
+## P4.5 Gate record
+
+Run in `/home/debian/.t3/worktrees/aoko-client/t3-rust-phase4-d83b0905d1fd0ee9`, in this order, on
+the committed tree's content. Raw log in the handoff.
+
+| Gate | Command | Result |
+| --- | --- | --- |
+| Formatting | `cargo fmt --all -- --check` | no diff; `EXIT=0` (`EXIT=1` on `5a40734`, see P4.3) |
+| Lints | `cargo clippy --workspace --all-targets -- -D warnings` | `Finished` in 12.20 s, no diagnostics; `EXIT=0` |
+| Documentation | `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace` | `EXIT=0` (`EXIT=101` on `5a40734`, see P4.3) |
+| Types | `npm --prefix ui run typecheck` | `EXIT=0` |
+| Bundle | `npm --prefix ui run build` | 59 modules; `index-CjqQ5cCM.css` 42.12 kB (gzip 11.70), `index-BvgsPX25.js` 303.49 kB (gzip 95.49), 13 woff2; `EXIT=0` |
+| Tests | `cargo test --workspace` | **36 suites, 978 passed, 0 failed, 0 ignored**; `EXIT=0`. The drop from `5a40734`'s 39 / 1540 / 5 ignored is the deleted crate: `aoko-app` owned 561 of those tests and all five ignores |
+| IPC contract, Rust | `cargo test -p aoko-tauri --test ipc_contract` | 9 passed, 0 failed; `EXIT=0` |
+| IPC contract, TS | `npm --prefix ui run test:contract` | `# pass 6`, `# fail 0`; `EXIT=0` |
+| Snapshot currency | `cargo run -q -p aoko-tauri --bin ipc_snapshot` then `git diff --exit-code -- ui/src/ipc/contract.snapshot.json` | `SNAPSHOT-DIFF-EXIT=0` — no DTO moved, so no snapshot byte changed |
+| Packaged host, Linux | `cargo build -p aoko-tauri --release --features custom-protocol` | `Finished`, 7.7 MB binary; `EXIT=0` |
+| Packaged host serves the embedded UI | the release binary under Xvfb `:97`, `vite` not running, nothing on 5173 | the window rendered Combat with `42 modules`, `live host`, `offline`, Manrope + its serif wordmark, and the rail's footer read `version 13.0.0` — the bytes compiled into the binary, because a `devUrl` fetch would have failed with no server |
+| Packaged host, Windows | `cargo build -p aoko-tauri --release --features custom-protocol --target x86_64-pc-windows-gnu` | `Finished`, `WIN-PKG-EXIT=0`; `aoko-tauri.exe` 7,322,112 bytes, `PE32+ executable (GUI) x86-64` |
+| Bundle folder | `node scripts/package-windows.mjs --out dist/Aoko --triple x86_64-pc-windows-gnu --zip dist/aoko-windows.zip --allow-missing-bridges` | `STAGE-EXIT=0`: `Aoko.exe` 7,322,112; `Manrope-Medium.ttf` 144,696; `Manrope-OFL.md` 4,480; `README.txt` 1,059 |
+| The script refuses an incomplete bundle | the same command without `--allow-missing-bridges` | `STRICT-EXIT=2`, naming both bridge DLLs — the behaviour the workflow's six-name assertion also depends on |
+| Zip | `unzip -t dist/aoko-windows.zip` | `No errors detected`, 4 files, 7,472,773 bytes, sha256 `c82b057ddf3aa524…` |
+| Windows platform suite | `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine cargo test -p aoko-platform --target x86_64-pc-windows-gnu` | 238 passed + 1 passed, 0 failed; `EXIT=0` — the same counts Phase 2 reported |
+
+**What this gate does not prove, and must not be read as proving.** No Windows machine ran this
+workstation's bundle; `bridge.dll` and `bridge_261.dll` were not built or launched; no Minecraft
+client was injected; and the eight live rows in `docs/rust/WINDOWS_SMOKE.md` are all `not run`. The
+playbook's Phase 4 exit condition includes that live pass, so **the phase's exit gate is unmet** —
+the chain's rule for a gate that cannot be met in this environment, reported rather than weakened.
+
+The diff to review is `git diff t3/rust-phase3..HEAD`, in four commits: the packaged asset path with
+the staging script and the workflows; the GPUI crate's deletion with the strings it invalidated; the
+`cargo fmt` pass and the ten doc links it could not fix; and this phase's record plus
+`WINDOWS_SMOKE.md`, `AGENTS.md` and `README.md`. Two thirds of the Rust file count in that range is
+`cargo fmt --all` on `aoko-core`, `aoko-platform` and `aoko-protocol`: `git diff -w` over those three
+crates shows 414 insertions and 294 deletions against 2878 and 2758 without it, i.e. nothing in them
+changed but line breaks.

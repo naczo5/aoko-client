@@ -15,7 +15,7 @@ aoko client is an open-source Windows utility client and external overlay for Lu
 - Supported versions: **26.3**, **26.2**, **26.1**, **1.21.x**, and **1.8.9**.
 - Supported environments: **Lunar Client** as well as **standalone Minecraft instances** (1.8.9 on Forge, modern versions on Fabric).
 - On **modern 26.2+** the game can present via OpenGL or the new **Vulkan** renderer; `bridge_261.dll` auto-detects OpenGL vs Vulkan at runtime and renders the overlay natively on either (kill-switch: set `AOKO_BRIDGE261_VULKAN=0` to force-disable the Vulkan path).
-- The external GUI uses hardware rendering by default; set `AOKO_SOFTWARE_RENDERING=1` to force software rendering (e.g. broken GPU drivers or RDP capture issues).
+- The external GUI is a Rust + Tauri window rendered by WebView2 (Edge on Windows 10/11). It needs no runtime download: the UI, its fonts and the GTB word list are compiled into `Aoko.exe`.
 
 ## Features (current)
 
@@ -44,8 +44,8 @@ aoko client is an open-source Windows utility client and external overlay for Lu
 - Profiles saved in `%AppData%\Aoko\profiles\`
 - GUI customization (slate palettes, module list style, client watermark)
 - Module search (Search button, Ctrl+K, or start typing in the window; Enter jumps to the card, Ctrl+Space toggles it)
-- Accounts tab (imports Localts tokens, Netscape `cookies.txt`, cookie headers, access tokens, or cracked usernames; switches the live session and restores the launch account)
-- Servers tab (saved list with MOTD, latency and player counts, direct connect, joins through the client's own connect path)
+- Accounts tab (asks the bridge for the live session and restores the launch account; the saved-token store is not part of this build)
+- Servers tab (direct connect through the client's own join path; the saved list and server pings are not part of this build)
 
 ## Screenshots
 
@@ -54,25 +54,35 @@ aoko client is an open-source Windows utility client and external overlay for Lu
 
 ## Requirements
 
-- Windows 10/11 x64
+- Windows 10/11 x64 with the WebView2 runtime (shipped with Windows; Microsoft Edge WebView2
+  Runtime is the install for images without it)
 - Lunar Client
-- .NET 8 SDK (build only)
-- MinGW-w64 + JDK 17 headers (native build only)
+- Rust 1.100.0 (pinned by `rust-toolchain.toml`) and Node 22 + npm, to build
+- MinGW-w64 + JDK 17 headers, to build the native bridges
 
 ## Quick start
 
 1. Start Lunar Client.
-2. Run `Aoko.exe`.
-3. Click **Inject**.
+2. Run `Aoko.exe` from the bundle folder, keeping `bridge.dll`, `bridge_261.dll` and
+   `Manrope-Medium.ttf` beside it.
+3. Click **Inject** (or pick the window yourself under **Windows**).
 4. Use the external GUI.
 
 _Inject while in a server or world so modules initialize cleanly._
 
+## Accounts, servers and palettes: not in this build
+
+The Rust + Tauri host answers `notBacked` for the saved-account, saved-server and user-palette
+commands, and the tabs print the host's reason where the control would be. Their file layer lived in
+the GPUI host that this migration deleted. What does work in those tabs: the bridge session commands
+(`getSession`, `restoreSession`) and direct server join, plus the 18 built-in palettes.
+
 ## Accounts and servers
 
-The **Accounts** tab keeps saved logins for switching the session the game runs, and the **Servers** tab keeps a saved list to join from. Both drive the game through the bridge: switching and joining need the client injected and connected, while the saved lists and server pings work without it.
-
-Switching or restoring a session needs the main menu; the tab refuses while you are in a world. Saved credentials are stored unencrypted in `%AppData%\Aoko\accounts.json` on this machine.
+The **Accounts** tab asks the bridge for the session the game is running and switches back to the
+launch account; the **Servers** tab joins an address through the client's own connect path. Both
+need the client injected and connected. Switching or restoring a session needs the main menu, so
+the tab refuses while you are in a world.
 
 ## Install and update with Scoop
 
@@ -91,11 +101,22 @@ scoop update aoko
 ```
 
 To remove it, run `scoop uninstall aoko`. Scoop updates only the application
-files; your profiles and custom palettes stay in `%AppData%\Aoko`.
+files; your profiles stay in `%AppData%\Aoko`.
 
 ## Build
 
 Run from repository root unless noted.
+
+### The window (Rust + Tauri)
+
+- Install the toolchain both sides need: `rustup show` (picks up `rust-toolchain.toml`) and
+  `npm --prefix ui ci`.
+- Debug host, hot-reloading UI: `npm --prefix ui run dev` in one terminal, `cargo run -p aoko-tauri`
+  in another.
+- Packaged host (the UI is embedded, no dev server needed):
+  `npm --prefix ui run build` then `cargo build -p aoko-tauri --release --features custom-protocol`.
+- Same through the Tauri CLI from the repository root:
+  `npx tauri build -c crates/aoko-tauri/tauri.conf.json --no-bundle`.
 
 ### Native bridge DLLs
 
@@ -103,21 +124,23 @@ Run from repository root unless noted.
 - Build 26.1 only: `McInjector\build_261.bat`
 - Build 1.8.9 only: `McInjector\build.bat`
 
-### Loader (C#)
+### The runnable Windows folder
 
-- Debug build: `dotnet build Aoko\Aoko.csproj`
-- Release build: `dotnet build -c Release Aoko\Aoko.csproj`
-- Run: `dotnet run --project Aoko\Aoko.csproj`
-- Publish release exe: `build_exe.bat`
-
-### Full release pipeline
-
-- `build_release.bat`
+`node scripts/package-windows.mjs --out dist/Aoko` stages `Aoko.exe`, both bridges, the overlay
+font and its licence, and a README; add `--zip dist/aoko-windows.zip` for the archive. CI runs the
+same script (`.github/workflows/package-windows.yml`), so a local bundle and a released one have the
+same contents.
 
 ## Tests
 
-- Run C# tests: `dotnet test Aoko.Tests\Aoko.Tests.csproj`
-- Run native harness tests: `McInjector\run_tests.bat`
+- Rust: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo fmt --all -- --check`.
+- The window's IPC contract: `cargo test -p aoko-tauri --test ipc_contract` and
+  `npm --prefix ui run test:contract`.
+- UI: `npm --prefix ui run typecheck`, `npm --prefix ui run build`.
+- Windows platform suite from Linux:
+  `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine cargo test -p aoko-platform --target x86_64-pc-windows-gnu`.
+- Native harness tests: `McInjector\run_tests.bat`.
 
 ## Notes on versions
 
@@ -127,30 +150,34 @@ Run from repository root unless noted.
 
 ```text
 aoko/
-|- Aoko/              # WPF loader + external GUI (.NET 8)
-|  |- Core/                    # Clicker, hooks, profile, TCP client
-|  |  |- Accounts/             # Saved logins, cookie/JWT parsing, Microsoft auth
-|  |  `- Servers/              # Saved servers, address/SRV resolution, server list ping
-|  |- Views/                   # Accounts and Servers tabs, module search overlay
-|  |- MainWindow.xaml(.cs)     # Main UI
-|  |- bridge.dll               # 1.8.9 bridge (legacy)
-|  `- bridge_261.dll           # 26.1 bridge
+|- crates/
+|  |- aoko-protocol/          # Wire codecs, module catalog, profile, palettes, GTB, stats
+|  |- aoko-platform/          # OS traits + Windows/Linux: input, windows, processes, bridge, TCP
+|  |- aoko-core/              # Module controllers, loops, keybinds, the headless runtime
+|  `- aoko-tauri/             # Tauri v2 host: commands, host state, typed IPC contract
+|- ui/                        # React + TypeScript window (Vite, plain CSS custom properties)
 |- McInjector/
-|  |- build.bat                # 1.8.9 bridge build (legacy)
-|  |- build_261.bat            # 26.1 bridge build
-|  |- src/main/java/           # Embedded Java helper (session switch, join)
-|  `- src/main/cpp/            # Native bridge sources
-|- website/                    # Docs site (Astro + Starlight) + landing page in public/
+|  |- build.bat               # 1.8.9 bridge build (legacy)
+|  |- build_261.bat           # 26.1 bridge build
+|  |- assets/                 # Overlay font + its licence, ship beside the DLLs
+|  |- src/main/java/          # Embedded Java helper (session switch, join)
+|  `- src/main/cpp/           # Native bridge sources
+|- scripts/package-windows.mjs # Stages the runnable Windows folder
+|- website/                   # Docs site (Astro + Starlight) + landing page in public/
 `- README.md
 ```
 
 ## Architecture
 
-- The C# loader injects the bridge DLL into Lunar and manages settings/UI.
-- Bridge and loader communicate over TCP (`25590`).
+- The Rust host (`crates/aoko-tauri`) owns the window and the IPC surface; every gameplay decision
+  lives in `aoko-core`, every OS call in `aoko-platform`, every wire type in `aoko-protocol`.
+- The window is a React control panel. It sends one command per press and repaints from the answer;
+  a coalesced `aoko://state` event carries the live counters at 20 Hz.
+- The host injects the bridge DLL into Lunar and talks to it over TCP (`25590`).
 - Bridge renders overlays through OpenGL/ImGui and reads game state via JNI.
-- Input actions are usually sent through Win32 `SendInput`.
+- Input actions are usually sent through Win32 `SendInput`, from the hook thread.
 - Bridge capabilities gate version-specific modules and controls.
+
 
 ## Contributions
 
@@ -166,4 +193,6 @@ ETH - `0x04166c3bec4e2e28799AdFa0b336b0159d90c699`
 
 ## Third-party assets
 
-- Manrope font (`Aoko/Data/Manrope-Medium.ttf`), SIL Open Font License 1.1. The license text is bundled at `Aoko/Data/Manrope-OFL.md`.
+- Manrope font (`McInjector/assets/Manrope-Medium.ttf`), SIL Open Font License 1.1. The license text
+  is bundled at `McInjector/assets/Manrope-OFL.md`. Both files ship beside the bridge DLLs, which
+  load the face by name; `scripts/package-windows.mjs` copies them into every bundle.
