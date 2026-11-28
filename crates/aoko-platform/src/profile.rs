@@ -212,6 +212,29 @@ impl ProfileStore {
         self.profile_path(name).is_some_and(|path| path.is_file())
     }
 
+    /// Removes a named profile.
+    ///
+    /// The Tauri host's `profileDelete`. Unlike `Profile.DeleteProfile` (`Profile.cs:556`),
+    /// which silently no-ops when the file is gone, a missing file is
+    /// [`PlatformError::NotFound`]: the card reports what actually happened, which is
+    /// architecture note 10 in `MIGRATION_ARCHITECTURE.md`.
+    ///
+    /// # Errors
+    /// - [`PlatformError::InvalidArgument`] when `name` sanitises to nothing.
+    /// - [`PlatformError::NotFound`] when no such profile exists.
+    /// - [`PlatformError::PermissionDenied`] / [`PlatformError::Os`] when the file or
+    ///   directory refuses the removal.
+    pub fn delete_profile(&self, name: &str) -> Result<(), PlatformError> {
+        let path = self.profile_path(name).ok_or_else(|| invalid_name(name))?;
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(
+                PlatformError::not_found(format!("there is no config named '{name}'")),
+            ),
+            Err(error) => Err(map_io("delete profile", error)),
+        }
+    }
+
     /// User-facing profile names, excluding the internal auto-save slot, sorted
     /// case-insensitively.
     ///
@@ -423,6 +446,33 @@ mod tests {
             r#"{"name":"Daily"}"#
         );
         assert!(store.profile_exists("Daily"));
+    }
+
+    #[test]
+    fn deleting_a_profile_removes_it_and_a_second_delete_reports_the_miss() {
+        let (_root, store) = store();
+        store
+            .write_profile("Daily", r#"{"name":"Daily"}"#)
+            .expect("write");
+
+        store.delete_profile("Daily").expect("the file exists");
+        assert!(!store.profile_exists("Daily"));
+        assert!(
+            store.list_profiles().expect("list").is_empty(),
+            "the listing follows the delete"
+        );
+
+        // The managed card reported "Deleted" for a file that was already gone; the port
+        // reports the miss, which is architecture note 10.
+        let error = store.delete_profile("Daily").expect_err("gone");
+        assert!(matches!(error, PlatformError::NotFound { .. }));
+    }
+
+    #[test]
+    fn deleting_an_unsanitised_name_is_an_invalid_argument() {
+        let (_root, store) = store();
+        let error = store.delete_profile("   ").expect_err("blank name");
+        assert!(matches!(error, PlatformError::InvalidArgument { .. }));
     }
 
     #[test]

@@ -5,6 +5,7 @@ members = [
     "crates/aoko-platform",
     "crates/aoko-core",
     "crates/aoko-app",
+    "crates/aoko-tauri",
 ]
 
 [workspace.package]

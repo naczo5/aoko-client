@@ -360,3 +360,71 @@ use crate::runtime::keys::mouse_virtual_key;
         assert!(game.move_relative(4, 0).is_ok());
         assert!(game.key_press(Key::Char('a')).is_ok());
     }
+
+/// A capture owns the next press: the key that becomes a bind must not also toggle the module
+/// it is being bound to, and a mouse side button has to be recordable because a WebView can
+/// never see one.
+#[test]
+fn a_capture_takes_the_press_instead_of_dispatching_it() {
+    let (mut runtime, input, controller) =
+        keybind_runtime(Some(window("Minecraft 1.8.9", "java")));
+    bind(&controller, "autoclicker", 0x41);
+
+    runtime.begin_key_capture(crate::runtime::keys::KeyCapture::Module(
+        "triggerbot".to_owned(),
+    ));
+    assert!(runtime.capture_target().is_some(), "the prompt knows what it is for");
+
+    // The press is recorded, and the module the key is already bound to does not move.
+    input.press(Key::Char('a'));
+    assert_eq!(runtime.poll_module_keys(), 0, "a captured press flips nothing");
+    assert!(!runtime.module_enabled("autoclicker"));
+
+    let (target, code) = runtime
+        .take_captured_key()
+        .expect("the capture recorded the press");
+    assert_eq!(target.target(), "triggerbot");
+    assert_eq!(code, 0x41);
+    assert!(runtime.take_captured_key().is_none(), "one-shot");
+    assert!(runtime.capture_target().is_none(), "disarmed by the press");
+
+    // With the capture spent, the same key dispatches again.
+    input.press(Key::Char('a'));
+    assert_eq!(runtime.poll_module_keys(), 1);
+    assert!(runtime.module_enabled("autoclicker"));
+}
+
+/// A mouse side button is the code the profile stores (`VK_XBUTTON2` = `0x06`), which is the
+/// whole reason the capture lives on the hook rather than in the WebView.
+#[test]
+fn a_capture_records_a_mouse_side_button_by_its_virtual_key() {
+    let (mut runtime, input, _controller) =
+        keybind_runtime(Some(window("Minecraft 1.8.9", "java")));
+    runtime.begin_key_capture(crate::runtime::keys::KeyCapture::Action("autoRod".to_owned()));
+
+    input.press_button(MouseButton::X2);
+    assert_eq!(runtime.poll_module_keys(), 0);
+    let (target, code) = runtime.take_captured_key().expect("recorded");
+    assert_eq!(target, crate::runtime::keys::KeyCapture::Action("autoRod".to_owned()));
+    assert_eq!(target.target(), "action:autoRod");
+    assert_eq!(code, 0x06);
+}
+
+/// Cancelling leaves the next press dispatching, which is what the button's second press means.
+#[test]
+fn a_cancelled_capture_leaves_the_key_dispatched() {
+    let (mut runtime, input, controller) =
+        keybind_runtime(Some(window("Minecraft 1.8.9", "java")));
+    bind(&controller, "autoclicker", 0x41);
+
+    runtime.begin_key_capture(crate::runtime::keys::KeyCapture::Module(
+        "aimassist".to_owned(),
+    ));
+    runtime.cancel_key_capture();
+    assert!(runtime.capture_target().is_none());
+
+    input.press(Key::Char('a'));
+    assert_eq!(runtime.poll_module_keys(), 1);
+    assert!(runtime.module_enabled("autoclicker"));
+    assert!(runtime.take_captured_key().is_none());
+}

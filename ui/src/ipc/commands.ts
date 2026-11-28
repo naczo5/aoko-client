@@ -1,0 +1,147 @@
+// The typed wrapper over `invoke`.
+//
+// One function per Rust command, named the way a component wants to call it. The Rust side is
+// snake_case with camelCase arguments (`#[tauri::command(rename_all = "camelCase")]`), so every
+// mapping lives here and no component has to remember a wire name.
+//
+// A rejected promise carries a `CommandError`, so `refusal()` turns any thrown value into one:
+// a component that renders `error.message` then shows the host's own sentence, never
+// "undefined".
+
+import { invoke } from '@tauri-apps/api/core';
+import type {
+  Bootstrap,
+  Capture,
+  CommandError,
+  Keybinds,
+  ModuleState,
+  Palette,
+  StateEvent,
+  Stats,
+  Target,
+  Injection,
+  ErrorCode,
+} from './contract';
+
+/** The IPC commands, by the name the host registers. */
+export const COMMANDS = {
+  bootstrap: 'bootstrap',
+  paletteList: 'palette_list',
+  paletteApply: 'palette_apply',
+  paletteSave: 'palette_save',
+  paletteDelete: 'palette_delete',
+  setModuleEnabled: 'set_module_enabled',
+  moduleList: 'module_list',
+  updateProfile: 'update_profile',
+  getProfile: 'get_profile',
+  setModuleKeybind: 'set_module_keybind',
+  setActionKeybind: 'set_action_keybind',
+  startKeybindCapture: 'start_keybind_capture',
+  cancelKeybindCapture: 'cancel_keybind_capture',
+  keybindList: 'keybind_list',
+  profileList: 'profile_list',
+  profileLoad: 'profile_load',
+  profileSave: 'profile_save',
+  profileDelete: 'profile_delete',
+  openConfigsFolder: 'open_configs_folder',
+  listTargets: 'list_targets',
+  injectTarget: 'inject_target',
+  reloadMappings: 'reload_mappings',
+  accountGetSession: 'account_get_session',
+  accountRestoreSession: 'account_restore_session',
+  accountList: 'account_list',
+  accountSave: 'account_save',
+  accountRemove: 'account_remove',
+  accountUse: 'account_use',
+  serverJoin: 'server_join',
+  serverList: 'server_list',
+  serverSave: 'server_save',
+  serverRemove: 'server_remove',
+  statsReset: 'stats_reset',
+  stateSnapshot: 'state_snapshot',
+  windowControl: 'window_control',
+} as const;
+
+/** Turns anything thrown by `invoke` into the host's error shape. */
+export function refusal(error: unknown): CommandError {
+  if (typeof error === 'object' && error !== null && 'code' in error && 'message' in error) {
+    const candidate = error as { code: unknown; message: unknown };
+    if (typeof candidate.code === 'string' && typeof candidate.message === 'string') {
+      return { code: candidate.code as ErrorCode, message: candidate.message };
+    }
+  }
+  return { code: 'internal', message: String(error) };
+}
+
+export const bootstrap = (): Promise<Bootstrap> => invoke(COMMANDS.bootstrap);
+export const paletteList = (): Promise<Palette[]> => invoke(COMMANDS.paletteList);
+
+export const paletteApply = (name: string): Promise<Record<string, unknown>> =>
+  invoke(COMMANDS.paletteApply, { name });
+
+export const paletteSave = (name: string): Promise<Record<string, unknown>> =>
+  invoke(COMMANDS.paletteSave, { name });
+
+export const paletteDelete = (name: string): Promise<Record<string, unknown>> =>
+  invoke(COMMANDS.paletteDelete, { name });
+export const moduleList = (): Promise<ModuleState[]> => invoke(COMMANDS.moduleList);
+export const getProfile = (): Promise<Record<string, unknown>> => invoke(COMMANDS.getProfile);
+export const stateSnapshot = (): Promise<StateEvent> => invoke(COMMANDS.stateSnapshot);
+export const keybindList = (): Promise<Keybinds> => invoke(COMMANDS.keybindList);
+export const profileList = (): Promise<string[]> => invoke(COMMANDS.profileList);
+export const listTargets = (): Promise<Target[]> => invoke(COMMANDS.listTargets);
+export const statsReset = (): Promise<Stats> => invoke(COMMANDS.statsReset);
+
+export const setModuleEnabled = (id: string, enabled: boolean): Promise<ModuleState> =>
+  invoke(COMMANDS.setModuleEnabled, { id, enabled });
+
+export const updateProfile = (patch: Record<string, unknown>): Promise<Record<string, unknown>> =>
+  invoke(COMMANDS.updateProfile, { patch });
+
+export const setModuleKeybind = (id: string, vk: number): Promise<ModuleState> =>
+  invoke(COMMANDS.setModuleKeybind, { id, vk });
+
+export const setActionKeybind = (action: string, vk: number): Promise<Keybinds> =>
+  invoke(COMMANDS.setActionKeybind, { action, vk });
+
+export const startKeybindCapture = (target: string): Promise<string | null> =>
+  invoke(COMMANDS.startKeybindCapture, { target });
+
+export const cancelKeybindCapture = (): Promise<void> => invoke(COMMANDS.cancelKeybindCapture);
+
+export const profileLoad = (name: string): Promise<Record<string, unknown>> =>
+  invoke(COMMANDS.profileLoad, { name });
+
+export const profileSave = (name: string): Promise<string> => invoke(COMMANDS.profileSave, { name });
+
+export const profileDelete = (name: string): Promise<string[]> =>
+  invoke(COMMANDS.profileDelete, { name });
+
+export const openConfigsFolder = (): Promise<void> => invoke(COMMANDS.openConfigsFolder);
+
+export const injectTarget = (pid: number, version: string | null): Promise<Injection> =>
+  invoke(COMMANDS.injectTarget, { pid, version });
+
+export const reloadMappings = (): Promise<number> => invoke(COMMANDS.reloadMappings);
+
+export const accountGetSession = (): Promise<number> => invoke(COMMANDS.accountGetSession);
+
+export const accountRestoreSession = (): Promise<number> =>
+  invoke(COMMANDS.accountRestoreSession);
+
+export const accountList = (): Promise<unknown[]> => invoke(COMMANDS.accountList);
+
+export const serverJoin = (hostName: string, port: number): Promise<number> =>
+  invoke(COMMANDS.serverJoin, { hostName, port });
+
+export const serverList = (): Promise<unknown[]> => invoke(COMMANDS.serverList);
+
+export type WindowAction = 'minimize' | 'maximize' | 'close' | 'drag';
+
+export const windowControl = (action: WindowAction): Promise<void> =>
+  invoke(COMMANDS.windowControl, { action });
+
+/** A capture the host reported, ready to store or to clear. */
+export function captureValue(capture: Capture): number {
+  return capture.unbind ? 0 : capture.vk;
+}

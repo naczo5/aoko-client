@@ -639,6 +639,37 @@ impl Default for Profile {
 }
 
 impl Profile {
+    /// The bind already holding `vk`, as `module:<id>` or `action:<name>`.
+    ///
+    /// The managed rule, in one place: `InputHooks.SetAutoRodActionKey` (`:136-145`) and
+    /// `SetThrowpotActionKey` (`:147-156`) refuse a key that is already a module bind, and the
+    /// module binder refuses a key an action holds. Both hosts ask this rather than each
+    /// carrying half the rule — a key bound twice dispatches the first match and leaves the
+    /// other control looking broken, which is the defect the managed check existed to prevent.
+    ///
+    /// `0` is "unbound" in every bind table, so it never owns anything. Two modules on one key
+    /// is reported by id, sorted, so the message is stable.
+    #[must_use]
+    pub fn keybind_owner(&self, vk: i32) -> Option<String> {
+        if vk <= 0 {
+            return None;
+        }
+        if self.auto_rod_action_key == vk {
+            return Some("action:autoRod".to_owned());
+        }
+        if self.throwpot_action_key == vk {
+            return Some("action:throwpot".to_owned());
+        }
+        let mut owners: Vec<&str> = self
+            .module_keys
+            .iter()
+            .filter(|(_, code)| **code == vk)
+            .map(|(id, _)| id.as_str())
+            .collect();
+        owners.sort_unstable();
+        owners.first().map(|id| format!("module:{id}"))
+    }
+
     /// Click randomisation mode actually applied.
     #[must_use]
     pub fn randomization_mode(&self) -> ClickRandomizationMode {
@@ -1942,6 +1973,189 @@ fn round_half_even(value: f32) -> f32 {
         }
     } else {
         value.round()
+    }
+}
+
+/// The result of applying a partial profile document over an existing profile.
+///
+/// [`profile`](Self::profile) is `None` when the patch was refused — a non-object, or a key
+/// this schema does not know — and then [`unknown`](Self::unknown) or
+/// [`problems`](Self::problems) says which.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProfilePatch {
+    /// The clamped profile, or `None` when the patch was refused.
+    pub profile: Option<Profile>,
+    /// Keys the document does not carry. A patch naming one is refused whole.
+    pub unknown: Vec<String>,
+    /// What the loader reported while decoding, e.g. a value of the wrong type.
+    pub problems: Vec<String>,
+}
+
+/// Applies a partial profile document over `current`, clamping exactly like a file load.
+///
+/// The one path a settings control takes: `aoko-tauri`'s `updateProfile` receives the keys the
+/// user moved, merges them into the current document and runs the result through
+/// [`load_profile`], so a slider drag is validated by the same code that validates a config
+/// file on disk. That is deliberate — a second per-field clamp table would be a second answer
+/// to "what is the maximum reach distance", and the two would drift.
+///
+/// A patch naming a key the document does not carry is refused **whole** rather than applied
+/// partially: a typo must not persist the fields around it while the field the user moved is
+/// silently dropped.
+#[must_use]
+pub fn apply_patch(current: &Profile, patch: &Value) -> ProfilePatch {
+    let Some(patch) = patch.as_object() else {
+        return ProfilePatch {
+            profile: None,
+            unknown: Vec::new(),
+            problems: vec!["the patch is not a JSON object".to_owned()],
+        };
+    };
+
+    let mut document = match serde_json::to_value(ProfileDocument {
+        schema_version: PROFILE_SCHEMA_VERSION,
+        profile: current,
+    }) {
+        Ok(Value::Object(document)) => document,
+        _ => {
+            return ProfilePatch {
+                profile: None,
+                unknown: Vec::new(),
+                problems: vec!["the current profile did not serialise to an object".to_owned()],
+            }
+        }
+    };
+
+    let known: Vec<String> = document.keys().cloned().collect();
+    let mut unknown: Vec<String> = Vec::new();
+    for (key, value) in patch {
+        if !known.iter().any(|existing| existing == key) {
+            unknown.push(key.clone());
+            continue;
+        }
+        document.insert(key.clone(), value.clone());
+    }
+    if !unknown.is_empty() {
+        unknown.sort();
+        return ProfilePatch {
+            profile: None,
+            unknown,
+            problems: Vec::new(),
+        };
+    }
+
+    let text = serde_json::to_string(&Value::Object(document)).unwrap_or_default();
+    let loaded = load_profile(&text);
+    ProfilePatch {
+        profile: loaded.profile,
+        unknown,
+        problems: loaded.problems.iter().map(ToString::to_string).collect(),
+    }
+}
+
+/// The `updateProfile` patch keys: every key a profile document carries.
+///
+/// Read from a default profile's own document, so the list cannot drift from the schema. The
+/// IPC contract test compares this with the TypeScript `ProfilePatchKey` union.
+#[must_use]
+pub fn patch_keys() -> Vec<String> {
+    match serde_json::to_value(ProfileDocument {
+        schema_version: PROFILE_SCHEMA_VERSION,
+        profile: &Profile::default(),
+    }) {
+        Ok(Value::Object(document)) => document.keys().cloned().collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod keybind_tests {
+    use super::*;
+
+    #[test]
+    fn a_key_already_held_reports_its_owner_so_a_second_bind_can_be_refused() {
+        let mut profile = Profile::default();
+        profile.module_keys.insert("autoclicker".to_owned(), 0x41);
+        profile.auto_rod_action_key = 0x52;
+
+        assert_eq!(profile.keybind_owner(0x41).as_deref(), Some("module:autoclicker"));
+        assert_eq!(profile.keybind_owner(0x52).as_deref(), Some("action:autoRod"));
+        assert_eq!(profile.keybind_owner(0x99), None, "an unbound key owns nothing");
+        assert_eq!(profile.keybind_owner(0), None, "zero is the unbind sentinel");
+        assert_eq!(profile.keybind_owner(-1), None);
+    }
+
+    #[test]
+    fn a_clicked_button_and_a_keyboard_key_share_one_table() {
+        // The capture stores `VK_XBUTTON1` for a mouse side button, so the rule has to answer
+        // for a code that is a button as well as a keystroke.
+        let mut profile = Profile::default();
+        profile.module_keys.insert("triggerbot".to_owned(), 0x05);
+        assert_eq!(profile.keybind_owner(0x05).as_deref(), Some("module:triggerbot"));
+    }
+}
+
+#[cfg(test)]
+mod apply_patch_tests {
+    use super::*;
+
+    #[test]
+    fn a_moved_slider_is_clamped_by_the_same_rules_a_file_load_uses() {
+        let current = Profile::default();
+        let patch = serde_json::json!({ "autoRodExtensionTicks": 999 });
+        let applied = apply_patch(&current, &patch);
+        let profile = applied.profile.expect("a known key applies");
+        assert!(applied.problems.is_empty());
+        assert_eq!(profile.auto_rod_extension_ticks(), 40, "clamped to the maximum");
+
+        let under = apply_patch(&current, &serde_json::json!({ "autoRodExtensionTicks": -5 }));
+        assert_eq!(
+            under.profile.expect("a known key applies").auto_rod_extension_ticks(),
+            1,
+            "clamped to the minimum"
+        );
+    }
+
+    #[test]
+    fn a_patch_naming_a_key_the_schema_does_not_carry_is_refused_whole() {
+        let current = Profile::default();
+        let before = to_profile_json(&current);
+        let applied = apply_patch(
+            &current,
+            &serde_json::json!({ "guiTheme": "Nord", "notAProfileKey": 1 }),
+        );
+        assert!(applied.profile.is_none(), "nothing is applied");
+        assert_eq!(applied.unknown, vec!["notAProfileKey".to_owned()]);
+        assert_eq!(to_profile_json(&current), before, "the current profile is untouched");
+    }
+
+    #[test]
+    fn a_patch_of_the_wrong_shape_is_a_problem_not_a_panic() {
+        let applied = apply_patch(&Profile::default(), &serde_json::json!([1, 2, 3]));
+        assert!(applied.profile.is_none());
+        assert_eq!(applied.problems.len(), 1);
+    }
+
+    #[test]
+    fn the_patch_keys_are_the_document_keys_and_cover_the_settings_cards() {
+        let keys = patch_keys();
+        for key in ["guiTheme", "moduleKeys", "autoRodActionKey", "throwpotActionKey"] {
+            assert!(keys.iter().any(|existing| existing == key), "{key} must be patchable");
+        }
+        // Every catalog setting's frame key is a document key, which is what lets a settings
+        // card patch its own value without a per-field table in the host. The catalog's
+        // `property` is the clicker property name and is *not* the document key:
+        // `VelocityHorizontal` is stored as `velocityHorizontal`.
+        for entry in crate::module_catalog::ALL {
+            for setting in entry.settings {
+                assert!(
+                    keys.iter().any(|existing| existing == setting.wire_key),
+                    "{}::{} is not a patch key",
+                    entry.id,
+                    setting.wire_key
+                );
+            }
+        }
     }
 }
 

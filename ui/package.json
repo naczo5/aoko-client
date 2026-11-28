@@ -1,0 +1,26 @@
+{
+  "name": "aoko-ui",
+  "private": true,
+  "version": "13.0.0",
+  "type": "module",
+  "description": "Aoko's control panel: a dumb, typed view over the Rust host.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "contract:snapshot": "cargo run -q -p aoko-tauri --bin ipc_snapshot --manifest-path ../Cargo.toml > src/ipc/contract.snapshot.json",
+    "test:contract": "node --test scripts/contract.test.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.12.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "typescript": "5.9.3",
+    "vite": "^7.3.8"
+  }
+}

@@ -1,0 +1,158 @@
+//! The Tauri v2 host: a thin shell around `aoko-core`'s headless runtime.
+//!
+//! What lives here and nowhere else: the window, the IPC commands, and the throttled
+//! `aoko://state` emitter. Every gameplay decision — click loops, aim assist, triggerbot, chest
+//! stealer, refill, Pixel Party, keybinds, action binds, the bridge link, config persistence —
+//! is in `aoko-core`, `aoko-platform` or `aoko-protocol`, so the whole automation surface is
+//! testable without launching a window (`crates/aoko-core/tests/runtime_e2e.rs`).
+//!
+//! The rules this crate answers to are `docs/rust/TAURI_ORCHESTRATOR_PLAYBOOK.md` sections 1
+//! and 3, Phase 2.
+
+pub mod commands;
+pub mod host;
+pub mod ipc;
+
+use std::sync::Arc;
+
+use aoko_core::app::AppController;
+use aoko_core::runtime::Runtime;
+use aoko_protocol::profile::{load_profile, AUTO_SAVE_CONFIG_NAME};
+use tauri::{Emitter, Manager};
+
+use crate::host::core::Core;
+use crate::host::profiles::Configs;
+use crate::host::{Host, StateSink};
+use crate::ipc::StateEventDto;
+
+/// The window label the capability file grants the IPC surface to.
+pub const MAIN_WINDOW: &str = "main";
+
+/// Builds the window and runs until it closes.
+///
+/// # Errors
+/// Whatever Tauri reports while building or running the application.
+pub fn run() -> Result<(), tauri::Error> {
+    install_logging();
+
+    tauri::Builder::default()
+        .setup(|app| {
+            let host = build_host(app.handle().clone());
+            app.manage(host);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::bootstrap::bootstrap,
+            commands::bootstrap::palette_list,
+            commands::palettes::palette_apply,
+            commands::palettes::palette_save,
+            commands::palettes::palette_delete,
+            commands::modules::set_module_enabled,
+            commands::modules::module_list,
+            commands::profile::update_profile,
+            commands::profile::get_profile,
+            commands::keybinds::set_module_keybind,
+            commands::keybinds::set_action_keybind,
+            commands::keybinds::start_keybind_capture,
+            commands::keybinds::cancel_keybind_capture,
+            commands::keybinds::keybind_list,
+            commands::configs::profile_list,
+            commands::configs::profile_load,
+            commands::configs::profile_save,
+            commands::configs::profile_delete,
+            commands::configs::open_configs_folder,
+            commands::targets::list_targets,
+            commands::targets::inject_target,
+            commands::targets::reload_mappings,
+            commands::accounts::account_get_session,
+            commands::accounts::account_restore_session,
+            commands::accounts::account_list,
+            commands::accounts::account_save,
+            commands::accounts::account_remove,
+            commands::accounts::account_use,
+            commands::servers::server_join,
+            commands::servers::server_list,
+            commands::servers::server_save,
+            commands::servers::server_remove,
+            commands::stats::stats_reset,
+            commands::stats::state_snapshot,
+            commands::window::window_control,
+        ])
+        .run(tauri::generate_context!())
+}
+
+/// Builds the runtime the window drives, with the auto-save slot loaded and the link dialling.
+///
+/// The order is `Shell::from_system`'s (`crates/aoko-app/src/shell.rs:649-662`): adopt the
+/// saved profile, probe the machine once, dial the bridge, switch supervision on, then start
+/// the playtime session. Supervision is what makes a module switch start a loop, so it must be
+/// on before the first IPC call can flip one.
+fn build_host(handle: tauri::AppHandle) -> Host {
+    let capabilities = aoko_platform::probe_capabilities();
+    let controller = Arc::new(AppController::new(capabilities));
+    let configs = Configs::from_system();
+    adopt_auto_save(&controller, &configs);
+
+    let mut runtime = Runtime::new(Arc::clone(&controller));
+    runtime.connect_bridge();
+    runtime.start_supervision();
+    runtime.start_session();
+
+    let sink: StateSink = Arc::new(move |event| emit_state(&handle, event));
+    Host::start(Core::new(runtime, configs), sink)
+}
+
+/// Loads `config.json` into the controller, which is the managed startup profile.
+///
+/// A missing or unreadable slot is not an error at startup: the first launch has none, and the
+/// default profile is the same one the managed host started with.
+fn adopt_auto_save(controller: &AppController, configs: &Configs) {
+    let Ok(document) = configs.read(AUTO_SAVE_CONFIG_NAME) else {
+        return;
+    };
+    match load_profile(&document).profile {
+        Some(profile) => {
+            controller.replace_profile(profile);
+        }
+        None => tracing::warn!("the auto-save slot is not a profile document"),
+    }
+}
+
+/// Emits one state event, unless the window cannot show it.
+///
+/// Suppression is the playbook's rule 3: a minimised or hidden window gets no snapshot, and the
+/// runtime keeps ticking underneath because keybinds must work while the app is out of the way.
+fn emit_state(handle: &tauri::AppHandle, event: StateEventDto) {
+    if let Some(window) = handle.get_webview_window(MAIN_WINDOW) {
+        let minimized = window.is_minimized().unwrap_or(false);
+        let visible = window.is_visible().unwrap_or(true);
+        if minimized || !visible {
+            return;
+        }
+    }
+    if let Err(error) = handle.emit(ipc::STATE_EVENT, event) {
+        tracing::debug!(%error, "the state event was not delivered");
+    }
+}
+
+/// Installs the `tracing` subscriber once, honouring `RUST_LOG`.
+fn install_logging() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_target(false)
+        .try_init();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_main_window_label_is_the_one_the_capability_file_grants() {
+        // A mismatch silently denies every command at runtime, so the label is pinned here and
+        // repeated by `capabilities/default.json`.
+        assert_eq!(MAIN_WINDOW, "main");
+    }
+}

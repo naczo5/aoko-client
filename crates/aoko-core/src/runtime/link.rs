@@ -93,6 +93,18 @@ impl Runtime {
             .is_some_and(|started| self.now_ms() - started < CONNECT_DEADLINE_MS)
     }
 
+    /// What the attached bridge advertises: modules, settings, state fields and actions.
+    ///
+    /// A snapshot rather than a guard, because the readers are a UI payload that is built once
+    /// per frame at most and a `BridgeCapabilities` is four `Vec<String>`s — a cell whose guard
+    /// outlived the read would block the reader thread that fills it. The Tauri host sends these
+    /// lists in `bootstrap` so a capability-gated control can disable itself with a reason,
+    /// which is the same question [`Runtime::action_supported`] answers one name at a time.
+    #[must_use]
+    pub fn advertised_capabilities(&self) -> aoko_protocol::capabilities::BridgeCapabilities {
+        advertised_read(&self.advertised).clone()
+    }
+
     /// Why the link is down, or `None` while it is up or still being dialled.
     ///
     /// Three facts in one place, in this order: what the reader reported, whether the controller's

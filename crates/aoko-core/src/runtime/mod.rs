@@ -73,6 +73,9 @@ pub mod surfaces;
 #[cfg(test)]
 mod tests;
 
+/// What a pending keybind capture is for, re-exported from [`keys`].
+pub use keys::KeyCapture;
+
 
 /// How long a bridge dial may stay unanswered before the port calls it failed.
 ///
@@ -175,6 +178,14 @@ pub struct Runtime {
     /// leave a control held for the life of the session and cost that one bind, so past the cap
     /// the oldest entry is dropped instead of the newest press.
     keys_held: Vec<i32>,
+    /// The pending keybind capture, armed by [`Runtime::begin_key_capture`].
+    ///
+    /// `None` is the shipped state: every press dispatches. While a capture is armed the next
+    /// press is recorded instead of dispatched, which is what keeps a bind button from toggling
+    /// the module it is binding.
+    capture: Option<crate::runtime::keys::KeyCapture>,
+    /// The key the capture recorded, waiting for [`Runtime::take_captured_key`].
+    captured: Option<(crate::runtime::keys::KeyCapture, i32)>,
     /// The three action binds' latches and request ids: AutoRod, Throwpot, panic.
     ///
     /// One object because they are one key path: the same drain that flips a module switch
@@ -238,6 +249,8 @@ impl Runtime {
             connect_started_ms: None,
             key_events: Vec::new(),
             keys_held: Vec::new(),
+            capture: None,
+            captured: None,
             binds: ActionBinds::new(),
             request_ids: BridgeRequestIdSource::new(),
             commands: CommandSender::new(),

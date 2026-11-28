@@ -38,6 +38,30 @@ pub(crate) fn mouse_virtual_key(button: MouseButton) -> i32 {
     }
 }
 
+/// What a pending keybind capture is for.
+///
+/// The host stores the code it receives in the matching profile field, which is why the target
+/// is named here rather than in the UI: a capture that did not say where its answer goes would
+/// hand back a number the caller has to guess about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyCapture {
+    /// A module's `keybind` button: `Profile.ModuleKeys[id]`.
+    Module(String),
+    /// An action bind: `Profile.AutoRodActionKey` or `Profile.ThrowpotActionKey`.
+    Action(String),
+}
+
+impl KeyCapture {
+    /// The target as the IPC surface spells it: a module id, or `action:<name>`.
+    #[must_use]
+    pub fn target(&self) -> String {
+        match self {
+            Self::Module(module) => module.clone(),
+            Self::Action(action) => format!("action:{action}"),
+        }
+    }
+}
+
 impl Runtime {
     /// One frame's worth of module keybind edges, dispatched to the controller.
     ///
@@ -105,11 +129,15 @@ impl Runtime {
         for event in &events {
             match event {
                 InputEvent::KeyDown(key) => {
-                    if key
-                        .virtual_key()
-                        .is_some_and(|code| self.press_virtual_key(code))
-                    {
-                        flipped += 1;
+                    if let Some(code) = key.virtual_key() {
+                        // A capture owns the next press and nothing else: the keystroke that
+                        // records a bind must not also toggle the module it is being bound to.
+                        if self.capture_press(code) {
+                            continue;
+                        }
+                        if self.press_virtual_key(code) {
+                            flipped += 1;
+                        }
                     }
                 }
                 InputEvent::KeyUp(key) => {
@@ -123,7 +151,11 @@ impl Runtime {
                 // The arm is the whole enumeration rather than a wildcard, so a button the
                 // platform starts reporting cannot be dropped here in silence.
                 InputEvent::ButtonDown(button) => {
-                    if self.press_virtual_key(mouse_virtual_key(*button)) {
+                    let code = mouse_virtual_key(*button);
+                    if self.capture_press(code) {
+                        continue;
+                    }
+                    if self.press_virtual_key(code) {
                         flipped += 1;
                     }
                 }
@@ -138,6 +170,47 @@ impl Runtime {
         self.key_events = events;
         // An action frame is a repaint too: the card shows the pending request.
         flipped + self.take_action_frames()
+    }
+
+    /// Arms the next press for a bind capture instead of dispatching it.
+    ///
+    /// The managed host captured a key by letting the next `KeyDown` in its own hook handler
+    /// become the bind (`InputHooks.CaptureKey`), which is why the capture lives on this path
+    /// and not in the UI: a mouse side button only exists as the pseudo-key `0x05`/`0x06`
+    /// here, and a WebView has no such code. [`Runtime::poll_module_keys`] hands the press to
+    /// this and returns before any dispatch, so binding a module never toggles it.
+    pub fn begin_key_capture(&mut self, target: KeyCapture) {
+        self.capture = Some(target);
+    }
+
+    /// Drops a pending capture, leaving the next press to dispatch as usual.
+    pub fn cancel_key_capture(&mut self) {
+        self.capture = None;
+    }
+
+    /// What the pending capture is for, so a UI can label its prompt.
+    #[must_use]
+    pub fn capture_target(&self) -> Option<&KeyCapture> {
+        self.capture.as_ref()
+    }
+
+    /// Takes the captured press, if the hook has delivered one since the request.
+    ///
+    /// One-shot: the capture is disarmed when the press arrives, so a caller that misses the
+    /// value cannot keep re-recording on every key. The code is the virtual-key code the
+    /// profile stores, mouse buttons included; `Escape` is `0x1B` and the caller decides that
+    /// it means "unbind" rather than storing it as a bind.
+    pub fn take_captured_key(&mut self) -> Option<(KeyCapture, i32)> {
+        self.captured.take()
+    }
+
+    /// Records a press for the pending capture. Returns whether it consumed the press.
+    fn capture_press(&mut self, code: i32) -> bool {
+        let Some(target) = self.capture.take() else {
+            return false;
+        };
+        self.captured = Some((target, code));
+        true
     }
 
     /// One press of a virtual key or a mouse button: latched, then dispatched.
