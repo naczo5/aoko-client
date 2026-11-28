@@ -36,7 +36,7 @@ Some modules are version-gated. For example, **Triggerbot**, **AutoTotem**, and 
 
 1. Start Lunar Client or Minecraft and join a world.
 2. Run `Aoko.exe`.
-3. Click the status at the top right, which reads **Not connected**, and choose **Connect** on your game window.
+3. Click **Connect** at the top right. With one game running it connects on its own; with none, or several, it asks which window to use.
 4. Switch modules on in the list, and set the keys with each module's **Bind** button.
 
 :::tip

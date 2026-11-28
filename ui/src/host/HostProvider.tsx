@@ -47,6 +47,14 @@ export interface RunOptions {
   readonly keepsRefusal?: boolean;
 }
 
+/**
+ * What one `Connect` press decided.
+ *
+ * `ambiguous` means the scan found none of the game, or several: that is a choice only the user
+ * can make, so the caller shows the picker. `failed` means the refusal slot already says why.
+ */
+export type ConnectOutcome = 'injected' | 'ambiguous' | 'failed';
+
 /** What the window needs from the host. */
 export interface HostView {
   readonly api: HostApi;
@@ -63,6 +71,11 @@ export interface HostView {
   ) => Promise<void>;
   readonly dismiss: () => void;
   readonly reload: () => Promise<void>;
+  /**
+   * The status press while disconnected: one scan, then one injection when exactly one process
+   * is the game, so a single window is joined without opening the picker.
+   */
+  readonly connect: () => Promise<ConnectOutcome>;
   /** Arms a capture for `target` (a module id, or `action:autoRod`). */
   readonly capture: (target: string) => Promise<void>;
   /** Applies a profile document the host returned, so every reader sees the clamp. */
@@ -130,6 +143,31 @@ export function HostProvider({
       { keepsRefusal: true },
     );
   }, [api, run]);
+
+  const connect = useCallback(async (): Promise<ConnectOutcome> => {
+    try {
+      const targets = await api.listTargets();
+      // `likely` is the platform's own `confidence >= 60`, the flag that already means
+      // "auto-selectable". One of them is the game and nothing is left to choose; zero or several
+      // is a decision the window puts to the user.
+      const detected = targets.filter((target) => target.likely);
+      if (detected.length !== 1) {
+        return 'ambiguous';
+      }
+      const only = detected[0];
+      await api.injectTarget(only.pid, only.version);
+      if (mounted.current) {
+        setError(null);
+        void reload();
+      }
+      return 'injected';
+    } catch (thrown) {
+      if (mounted.current) {
+        setError(ipc.refusal(thrown));
+      }
+      return 'failed';
+    }
+  }, [api, reload]);
 
   const capture = useCallback(
     async (target: string) => {
@@ -204,11 +242,12 @@ export function HostProvider({
       run,
       dismiss: () => setError(null),
       reload,
+      connect,
       capture,
       adoptProfile,
       adoptModules,
     }),
-    [api, bootstrap, state, error, capturing, run, reload, capture, adoptProfile, adoptModules],
+    [api, bootstrap, state, error, capturing, run, reload, connect, capture, adoptProfile, adoptModules],
   );
 
   return <HostContext.Provider value={view}>{children}</HostContext.Provider>;

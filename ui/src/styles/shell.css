@@ -101,7 +101,7 @@
   white-space: nowrap;
 }
 
-.status:hover {
+.status:hover:not(:disabled) {
   background: var(--tab-hover);
   color: var(--text);
 }
@@ -130,6 +130,13 @@
 
 .status[data-failed='true'] .status__dot {
   background: var(--warn);
+  opacity: 1;
+}
+
+/* A press that is scanning or injecting outranks the state it is trying to fix: while the
+ * window waits on the host, the dot is the accent and the label reads `Connecting…`. */
+.status[data-busy='true'] .status__dot {
+  background: var(--accent);
   opacity: 1;
 }
 

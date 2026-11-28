@@ -5,7 +5,7 @@
 // pick a game window. There is no footer and no per-tab header: a tab's name is already highlighted
 // in the bar above it.
 
-import type { MouseEvent } from 'react';
+import { useState, type MouseEvent } from 'react';
 
 import { useHost } from '../host/HostProvider';
 import type { WindowAction } from '../ipc/commands';
@@ -20,6 +20,22 @@ const TAB_ORDER: ReadonlyArray<readonly TabId[]> = [
 /** Whether a mouse event landed on a button, which keeps its own click. */
 const onButton = (event: MouseEvent<HTMLElement>): boolean =>
   (event.target as HTMLElement).closest('button') !== null;
+
+/**
+ * The word on the status: what the link is, or what the press is doing.
+ *
+ * A disconnected window reads `Connect` rather than `Not connected`, because the press no longer
+ * only opens a picker: with one game process found, it is the whole connect action.
+ */
+function statusLabel(connected: boolean, version: string | null, connecting: boolean): string {
+  if (connecting) {
+    return 'Connecting…';
+  }
+  if (!connected) {
+    return 'Connect';
+  }
+  return version === null ? 'Connected' : `Minecraft ${version}`;
+}
 
 /** Window controls, wired to `window_control`. */
 function WindowButtons() {
@@ -63,6 +79,33 @@ export function TitleBar({
   const connected = host.state?.connected === true;
   const version = host.state?.version ?? null;
   const failure = host.state?.linkFailure?.message ?? null;
+  const [connecting, setConnecting] = useState(false);
+
+  /**
+   * The status press.
+   *
+   * Connected, it opens the picker to change target. Disconnected, it is `Connect`: the host
+   * scans once and injects the single process it is sure of, and only a scan that found none or
+   * several comes back `ambiguous` — that is the one case that still needs the picker. The press
+   * stays disabled until its own answer arrives, so a second scan cannot start behind the first.
+   */
+  const pressStatus = async (): Promise<void> => {
+    if (connecting) {
+      return;
+    }
+    if (connected) {
+      onTargets();
+      return;
+    }
+    setConnecting(true);
+    try {
+      if ((await host.connect()) === 'ambiguous') {
+        onTargets();
+      }
+    } finally {
+      setConnecting(false);
+    }
+  };
 
   /** Dragging the empty part of the bar moves the window; a double click maximises it. */
   const drag = (event: MouseEvent<HTMLElement>): void => {
@@ -115,11 +158,14 @@ export function TitleBar({
         className="status"
         data-connected={connected}
         data-failed={failure !== null}
+        data-busy={connecting}
+        aria-busy={connecting}
         title={failure ?? undefined}
-        onClick={onTargets}
+        disabled={connecting}
+        onClick={() => void pressStatus()}
       >
         <span className="status__dot" aria-hidden="true" />
-        {connected ? (version === null ? 'Connected' : `Minecraft ${version}`) : 'Not connected'}
+        {statusLabel(connected, version, connecting)}
       </button>
 
       <WindowButtons />
