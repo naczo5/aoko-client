@@ -32,6 +32,12 @@
 //! refused parks instead of being blocked (`:200-205`, `:304-306`: the managed `-1`
 //! elapsed-time sentinel means "not clicked", so no cooldown is recorded).
 //!
+//! A missing client rect is **not** one of those gate failures. The managed
+//! `GetMinecraftClientRectOnScreen()` returning nothing left the retry blocks alone
+//! (`:190-192`), so this body releases the synthetic Shift and parks for [`IDLE_POLL_MS`]
+//! without forgetting a single cooldown: a window that reads empty for one frame must not let
+//! the slot it just clicked come back early.
+//!
 //! ## The click
 //!
 //! `ClickSlotAsync` (`:296-338`) is five steps, and every one of them is here: an absolute
@@ -104,9 +110,14 @@ pub fn run(
         // The slot geometry is mapped through the window's client rect, so a session that
         // cannot report one parks instead of clicking at a guessed position
         // (`ChestStealerCoordinateMapper.cs:20-23`).
+        //
+        // Only the synthetic Shift is given back here. The retry blocks are **not** cleared:
+        // a window whose client area reads empty for a frame is a transient condition, and
+        // `ChestStealerController.cs:190-192` keeps the per-slot cooldowns across it. Dropping
+        // them let the slot just clicked come back one tick early and be clicked twice inside
+        // one [`crate::chest_stealer::SLOT_RETRY_COOLDOWN_MS`] window.
         let Some(rect) = sense.client_rect() else {
             release_shift(input, &mut shift);
-            tracker.reset(&mut blocked);
             if !runtime.park(Duration::from_millis(IDLE_POLL_MS)) {
                 break;
             }

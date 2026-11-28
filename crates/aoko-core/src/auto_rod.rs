@@ -161,13 +161,15 @@ impl ActionGates {
 }
 
 /// What to do on one frame of the action key.
+///
+/// A press carries no `requestId` because this type does not own one: the ids come from the
+/// single `moduleAction` counter the bind layer keeps for both AutoRod and Throwpot
+/// ([`crate::runtime::actions`]). A second counter here is exactly what let an AutoRod press and
+/// a Throwpot press hand out the same number (`WIRE_CONTRACT.md:266-271`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionStep {
     /// Send the press frame and remember it as pending.
-    Press {
-        /// Request id to put in the frame.
-        request_id: u32,
-    },
+    Press,
     /// The key is still held and the press is already out: nothing to send.
     Hold,
     /// Send the release frame.
@@ -176,11 +178,14 @@ pub enum ActionStep {
     Idle,
 }
 
-/// Coordinates the action latch, the runtime gates and the send sequence.
+/// Coordinates the action latch and the runtime gates.
+///
+/// The request id is not here: `Interlocked.Increment(ref _nextActionRequestId)`
+/// (`GameStateClient.cs:111-139`) is one counter for every `moduleAction` the host sends, so it
+/// belongs to the bind layer that sends both of them, not to one of the two actions.
 #[derive(Debug, Default)]
 pub struct AutoRodAction {
     latch: crate::clicker::latch::PressLatch,
-    next_request_id: u32,
 }
 
 impl AutoRodAction {
@@ -199,11 +204,7 @@ impl AutoRodAction {
         if down {
             let begin = self.latch.begin(gates.allows());
             if begin.trigger {
-                // Request ids start at 1: zero is the "nothing pending" sentinel.
-                self.next_request_id = self.next_request_id.wrapping_add(1).max(1);
-                return ActionStep::Press {
-                    request_id: self.next_request_id,
-                };
+                return ActionStep::Press;
             }
             if begin.consume {
                 return ActionStep::Hold;
@@ -435,16 +436,16 @@ mod tests {
 
     /// `AutoRodManagedTests.ActionLatch_TriggersOnceUntilReleaseAndKeepsConsumptionPaired`,
     /// end to end through the gate.
+    ///
+    /// The step says *whether* to send, never *what number*: the one `moduleAction` request id
+    /// sequence lives in the bind layer (`crate::runtime::actions`), which is what keeps AutoRod
+    /// and Throwpot from colliding.
     #[test]
     fn the_action_triggers_once_per_press_and_releases_when_owned() {
         let mut action = AutoRodAction::new();
         let gates = open_gates();
 
-        let first = action.on_key(true, &gates);
-        let ActionStep::Press { request_id } = first else {
-            panic!("first frame must press: {first:?}");
-        };
-        assert_eq!(request_id, 1);
+        assert_eq!(action.on_key(true, &gates), ActionStep::Press);
         assert!(action.is_down());
 
         // Key repeat frames do not press again.
@@ -456,11 +457,8 @@ mod tests {
         // A second release frame has nothing to send.
         assert_eq!(action.on_key(false, &gates), ActionStep::Idle);
 
-        // The next press gets a fresh id.
-        assert_eq!(
-            action.on_key(true, &gates),
-            ActionStep::Press { request_id: 2 }
-        );
+        // The next press is a fresh one.
+        assert_eq!(action.on_key(true, &gates), ActionStep::Press);
     }
 
     /// A press that starts while the gate is closed is passed through and never

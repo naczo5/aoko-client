@@ -37,11 +37,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_PRIOR, VK_RBUTTON, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetSystemMetrics, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK,
-    KBDLLHOOKSTRUCT, MSLLHOOKSTRUCT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1, XBUTTON2,
+    CallNextHookEx, GetCursorInfo, GetSystemMetrics, SetWindowsHookExW, UnhookWindowsHookEx,
+    CURSORINFO, HHOOK, KBDLLHOOKSTRUCT, MSLLHOOKSTRUCT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1, XBUTTON2,
 };
 
 use crate::error::PlatformError;
@@ -672,10 +672,19 @@ impl InputBackend for WindowsInputBackend {
     }
 
     fn mouse_position(&self) -> Option<(i32, i32)> {
-        // The managed host read the pointer only through `GetCursorInfo`; there is
-        // no cheap absolute-position sample in the current hook path, so report
-        // nothing instead of a stale value.
-        None
+        // `GetCursorInfo` is the one absolute-position sample the managed host
+        // trusted (`WindowDetection`'s cursor read): it answers in screen
+        // coordinates regardless of where the cursor is on the virtual desktop,
+        // and it fails only when the session has no desktop at all — the same
+        // `None` the Linux backend returns without an X11 connection.
+        let mut info = CURSORINFO {
+            cbSize: u32::try_from(core::mem::size_of::<CURSORINFO>()).ok()?,
+            ..Default::default()
+        };
+        // SAFETY: `info` is a live `CURSORINFO` with `cbSize` set, which is the
+        // documented precondition of `GetCursorInfo`.
+        unsafe { GetCursorInfo(&mut info) }.ok()?;
+        Some((info.ptScreenPos.x, info.ptScreenPos.y))
     }
 }
 

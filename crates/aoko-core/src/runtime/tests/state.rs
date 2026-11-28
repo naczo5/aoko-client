@@ -74,9 +74,13 @@ fn ids_without_a_boolean_are_ignored() {
     assert!(runtime.take_panic_request());
 
     assert!(!runtime.flip_module("no-such-module"));
-    // `PANIC_ON` turns the left clicker on (`Clicker.cs:544` `LeftClickEnabled = true`),
-    // so the count after a panic is that one flag and the unknown id changes nothing.
-    assert_eq!(runtime.enabled_count(), 1);
+    // `PANIC_ON` turns the left clicker on (`Clicker.cs:544` `LeftClickEnabled = true`), and a
+    // panic then clears every loop-driving switch beside the bundle it stopped
+    // ([`Runtime::panic`]), because this port merged `IsArmed` and `LeftClickEnabled` into the
+    // one flag `armed()` reads: an arm flag on with no bundle behind it is a clicker that says
+    // armed and never clicks. So the count after a panic is zero, and the unknown id changes
+    // nothing either way.
+    assert_eq!(runtime.enabled_count(), 0);
 }
 
 /// Ids are matched case-insensitively, as `canonical_id` is, and a key that is not

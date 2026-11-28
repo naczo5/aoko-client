@@ -1,10 +1,13 @@
 //! Process discovery, injection and the mapping-reload nonce.
 //!
 //! The three calls the Loader screen makes. Discovery and injection are the platform's: this
-//! module chooses the implementation for the OS and converts the report, nothing more.
+//! module chooses the implementation for the OS and converts the report, nothing more — plus the
+//! bridge-port guard, which is the one decision the managed host made between discovery and
+//! injection (`GameStateClient.InjectAsync`, `Aoko/Core/GameStateClient.cs:276-306`).
 
 use aoko_platform::{
-    host_executable_dir, inject_bridge, sort_targets, DiscoveryTarget, ProcessInspector,
+    bridge_library_path, host_executable_dir, inject_bridge, sort_targets, DiscoveryTarget,
+    ProcessInspector, TcpPortProbe,
 };
 use serde::{Deserialize, Serialize};
 
@@ -70,25 +73,79 @@ impl Core {
     /// `resolve_bridge_library` chooses `bridge.dll` against `bridge_261.dll` from it — the
     /// same choice the managed host made from `InjectionTarget.DetectedVersion`.
     ///
+    /// Before anything is loaded, the bridge port is asked who owns it, which is
+    /// `GameStateClient.InjectAsync`'s guard (`Aoko/Core/GameStateClient.cs:276-306`) over
+    /// `TcpPortHelper.TryGetListeningProcessId`: a port the *selected* pid already holds means its
+    /// bridge is loaded, so the press dials instead of loading a second copy; a port another pid
+    /// holds means injecting would leave two bridges fighting for one listener, so the press is
+    /// refused with the managed sentence.
+    ///
+    /// The dial is `Runtime::reconnect_bridge` rather than `connect_bridge`: the reader started
+    /// at launch may still be inside its retry window, and the guarded call would leave the bridge
+    /// that has just bound waiting on it.
+    ///
     /// # Errors
-    /// [`CommandError::UNAVAILABLE`] when injection cannot work in this build or session, or
-    /// the library is not beside the executable.
+    /// [`CommandError::UNAVAILABLE`] when injection cannot work in this build or session, the
+    /// library is not beside the executable, or another process holds the bridge port.
     pub fn inject_target(
         &mut self,
         pid: u32,
         version: Option<&str>,
     ) -> Result<InjectionDto, CommandError> {
-        let injector = injector();
         let exe_dir = host_executable_dir().map_err(|error| {
             CommandError::unavailable(format!("cannot locate the bridge library: {error}"))
         })?;
+
+        // `TcpPortProbe::probe` answers `Ok(None)` when `netstat` is missing, and the managed
+        // helper swallowed every other failure too: the guard is a shortcut that avoids a wrong
+        // injection, never a gate that blocks a right one.
+        let listener = TcpPortProbe::new()
+            .probe(aoko_protocol::BRIDGE_PORT)
+            .unwrap_or_else(|error| {
+                tracing::debug!(
+                    %error,
+                    "the bridge port probe failed; injecting without the port-owner guard"
+                );
+                None
+            });
+
+        match port_ownership(listener, pid) {
+            PortOwnership::Other(owner) => {
+                let message = port_conflict_message(aoko_protocol::BRIDGE_PORT, owner);
+                tracing::warn!(%message, "refusing an injection the bridge port rules out");
+                return Err(CommandError::unavailable(message));
+            }
+            PortOwnership::AlreadyLoaded => {
+                // The target's own bridge is listening, so the library is already in it. A second
+                // `LoadLibrary` would only bump the reference count and start a second listener
+                // (see `open_target`'s duplicate check), and the press wants a link, not a load.
+                tracing::info!(
+                    pid,
+                    "the bridge is already listening; reconnecting instead of injecting"
+                );
+                self.runtime_mut().reconnect_bridge();
+                return Ok(InjectionDto {
+                    pid,
+                    library: bridge_library_path(version, &exe_dir).display().to_string(),
+                    remote_base: None,
+                    report: format!(
+                        "the bridge for pid {pid} is already listening on port {}; reconnected \
+                         without injecting",
+                        aoko_protocol::BRIDGE_PORT
+                    ),
+                });
+            }
+            PortOwnership::Free => {}
+        }
+
+        let injector = injector();
         let report = inject_bridge(injector.as_ref(), pid, version, &exe_dir).map_err(|error| {
             CommandError::unavailable(format!("injection into pid {pid} failed: {error}"))
         })?;
         // The bridge binds its socket as it loads, so the dial belongs here rather than to the
         // next tick: the reader retries on its own, and a press that injected must not leave
         // the panel saying "not connected" until something else happens.
-        self.runtime_mut().connect_bridge();
+        self.runtime_mut().reconnect_bridge();
         Ok(InjectionDto {
             pid: report.pid,
             library: report.library.clone(),
@@ -125,6 +182,45 @@ fn target_dto(target: &DiscoveryTarget) -> TargetDto {
         label: target.display_label(),
         likely: target.is_likely_minecraft(),
     }
+}
+
+/// What the bridge port says about a press that is about to inject.
+///
+/// The three answers `GameStateClient.InjectAsync` acted on, in the order it acted on them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PortOwnership {
+    /// Nothing is listening: the press has to load the library.
+    Free,
+    /// The target pid owns the port, so its bridge is already loaded and wants a dial.
+    AlreadyLoaded,
+    /// Another pid owns the port. Injecting would leave two bridges on one listener.
+    Other(u32),
+}
+
+/// `TcpPortHelper.TryGetListeningProcessId`'s decision, as three cases.
+///
+/// The probe's answer and the pid the user picked, nothing else: the managed host compared the
+/// two and took one of three branches, and keeping the comparison free of the spawn is what lets
+/// it be tested without a `netstat` on the machine.
+fn port_ownership(listener: Option<u32>, pid: u32) -> PortOwnership {
+    match listener {
+        None => PortOwnership::Free,
+        Some(owner) if owner == pid => PortOwnership::AlreadyLoaded,
+        Some(owner) => PortOwnership::Other(owner),
+    }
+}
+
+/// The refusal `GameStateClient.InjectAsync` printed when another process holds the port.
+///
+/// The managed sentence minus the `ERROR:` prefix it carried in `StatusMessage`
+/// (`GameStateClient.cs:304`), with the port and the owning pid filled in. It names the remedy
+/// because the cause is another Minecraft window, which the user closes — not a fault in this
+/// press.
+fn port_conflict_message(port: u16, owner: u32) -> String {
+    format!(
+        "Bridge port {port} is already in use by PID {owner}. Close the other Java/Minecraft \
+         window first."
+    )
 }
 
 /// The session's process inspector.
@@ -179,5 +275,39 @@ mod tests {
         let error = core.reload_mappings().expect_err("nothing advertised");
         assert_eq!(error.code, CommandError::UNAVAILABLE);
         assert!(error.message.contains("reload"));
+    }
+
+    /// `GameStateClient.InjectAsync`'s three branches, without a `netstat` on the machine.
+    #[test]
+    fn the_port_guard_separates_the_three_cases() {
+        assert_eq!(
+            port_ownership(None, 77),
+            PortOwnership::Free,
+            "nothing listening means the press loads the library"
+        );
+        assert_eq!(
+            port_ownership(Some(77), 77),
+            PortOwnership::AlreadyLoaded,
+            "the selected pid's own bridge is already up"
+        );
+        assert_eq!(
+            port_ownership(Some(88), 77),
+            PortOwnership::Other(88),
+            "another window owns the port, so the press is refused"
+        );
+    }
+
+    /// The refusal is the managed sentence, port and owner included, because a user acts on it.
+    #[test]
+    fn another_process_on_the_bridge_port_is_refused_with_the_managed_sentence() {
+        assert_eq!(
+            port_conflict_message(25590, 4242),
+            "Bridge port 25590 is already in use by PID 4242. Close the other Java/Minecraft \
+             window first."
+        );
+        assert!(
+            port_conflict_message(aoko_protocol::BRIDGE_PORT, 1).contains("25590"),
+            "the guard names the port the bridge actually listens on"
+        );
     }
 }

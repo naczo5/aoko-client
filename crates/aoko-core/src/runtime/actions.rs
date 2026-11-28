@@ -29,7 +29,9 @@ use crate::auto_rod::{ActionGates, ActionStep, ActionTracker, AutoRodAction, Aut
 use crate::clicker::latch::PressLatch;
 use crate::runtime::foreground::any_game_screen_open;
 use crate::runtime::foreground::game_is_foreground;
+use crate::runtime::supervision::loop_for;
 use crate::runtime::Runtime;
+use aoko_protocol::module_catalog;
 
 /// The catalog id of the AutoRod switch, `ModuleCatalog`'s `autorod`.
 const AUTO_ROD_MODULE: &str = "autorod";
@@ -56,11 +58,12 @@ pub fn throw_pot_message(request_id: u32) -> String {
 
 /// The three action binds' own state, one object.
 ///
-/// `AutoRodAction` owns the AutoRod press latch, `PressLatch` the two one-shot binds, and
-/// `ActionTracker` the pending AutoRod request id that a `lastActionId` observation answers.
+/// `AutoRodAction` owns the AutoRod press latch, `PressLatch` the two one-shot binds,
+/// `ActionTracker` the pending request id that a `lastActionId` observation answers, and
+/// `next_action_request` the single id sequence both sending binds draw from.
 #[derive(Debug, Default)]
 pub(crate) struct ActionBinds {
-    /// The AutoRod hold/release latch and its request ids.
+    /// The AutoRod hold/release latch.
     auto_rod: AutoRodAction,
     /// The Throwpot press latch: one frame per physical press, no release frame.
     throw_pot: PressLatch,
@@ -72,13 +75,27 @@ pub(crate) struct ActionBinds {
     pub(crate) sent: usize,
     /// A panic press the shell has not consumed yet.
     panic_requested: bool,
-    /// The AutoRod request id in flight, `None` before the first press.
-    next_action_request: Option<u32>,
+    /// The last `moduleAction` request id handed out, `0` before the first press.
+    ///
+    /// **One counter for both binds** (`Interlocked.Increment(ref _nextActionRequestId)`,
+    /// `GameStateClient.cs:111-139`, `docs/rust/WIRE_CONTRACT.md:266-271`). AutoRod and Throwpot
+    /// share the wire, and the bridge acknowledges by the last id it saw
+    /// (`SetLastActionResult` ignores an id lower than the last recorded one), so two counters
+    /// would let an AutoRod press and a Throwpot press hand out the same number: the second
+    /// acknowledgement would then be dropped as stale and the frame it belonged to left pending.
+    /// Ids start at 1 because zero is the "nothing pending" sentinel on both ends.
+    next_action_request: u32,
 }
 
 impl ActionBinds {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// The next `moduleAction` request id, strictly increasing across both binds.
+    fn next_request(&mut self) -> u32 {
+        self.next_action_request = self.next_action_request.wrapping_add(1).max(1);
+        self.next_action_request
     }
 }
 
@@ -111,7 +128,8 @@ impl Runtime {
         let gates = self.action_gates(AUTO_ROD_MODULE, settings.enabled);
 
         match self.binds.auto_rod.on_key(down, &gates) {
-            ActionStep::Press { request_id } => {
+            ActionStep::Press => {
+                let request_id = self.binds.next_request();
                 let line = crate::auto_rod::action_message(settings, request_id);
                 let sent = self.send_command(&line);
                 if sent {
@@ -152,8 +170,7 @@ impl Runtime {
             return false;
         }
 
-        let request_id = self.next_action_request().wrapping_add(1).max(1);
-        self.binds.next_action_request = Some(request_id);
+        let request_id = self.binds.next_request();
         let line = throw_pot_message(request_id);
         let sent = self.send_command(&line);
         if sent {
@@ -195,11 +212,6 @@ impl Runtime {
         }
     }
 
-    /// The last request id an action bind handed out, `0` before the first.
-    fn next_action_request(&self) -> u32 {
-        self.binds.next_action_request.unwrap_or(0)
-    }
-
     /// Panic: the managed `Clicker.TriggerPanic` (`Clicker.cs:530-615`) at the state layer.
     ///
     /// The order matters and follows the managed method: stop the click streams first, so no
@@ -208,11 +220,30 @@ impl Runtime {
     /// close the window (the managed `Disconnect` + `Application.Shutdown()` `:598-605` are the
     /// shell's half of the same action).
     ///
-    /// Returns whether the reset moved anything, which is what the caller repaints on.
+    /// **The reset's own arming is undone here, deliberately.** The managed reset applies
+    /// `PANIC_ON = [autoclicker]` (`Clicker.cs:543`), so it leaves the merged arm/left-click flag
+    /// on — and this port merged the two bits managed kept apart, so that one flag is also what
+    /// [`Runtime::armed`] and the loop supervisor read. A flag left on beside a bundle that was
+    /// just stopped is the defect this closes: the title chip and the frame said armed, and the
+    /// clicker could not click until the switch was pressed twice. Clearing every loop driver is
+    /// the managed `Disarm()`'s half of the same action, expressed in the one bit the port has:
+    /// after a panic, `loops == None` and no loop-driving module is on.
+    ///
+    /// Returns whether the panic moved anything, which is what the caller repaints on.
     pub fn panic(&mut self) -> bool {
         self.stop_loops("panic");
         self.stop_session();
-        let changed = self.controller.panic_reset();
+        let mut changed = self.controller.panic_reset();
+        // `module_catalog::ALL` rather than a list here, and `loop_for` rather than a name
+        // table: the set of flags that can raise a body is the supervisor's, so a new loop
+        // cannot be stopped by the switch and missed by the panic.
+        for entry in module_catalog::ALL.iter() {
+            if loop_for(entry.enabled_flag).is_some() {
+                changed |= self
+                    .controller
+                    .set_module_enabled(entry.enabled_flag, false);
+            }
+        }
         self.binds.panic_requested = true;
         self.binds.tracker.clear();
         changed
@@ -270,5 +301,57 @@ impl Runtime {
     /// Forgets the pending request, e.g. on a reconnect.
     pub fn clear_pending_action(&mut self) {
         self.binds.tracker.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Both sending binds draw from one counter, so a press of either takes the next id.
+    ///
+    /// `Interlocked.Increment(ref _nextActionRequestId)` (`GameStateClient.cs:111-139`): one
+    /// sequence for every `moduleAction`, which is what makes the bridge's "ignore an id lower
+    /// than the last one" acknowledgement rule safe. Two counters handed out 1, 1, 2, 2 for
+    /// strictly alternating presses, so the second acknowledgement looked stale.
+    #[test]
+    fn the_two_sending_binds_share_one_request_id_sequence() {
+        let mut binds = ActionBinds::new();
+        assert_eq!(
+            (1..=4).map(|_| binds.next_request()).collect::<Vec<_>>(),
+            vec![1, 2, 3, 4]
+        );
+        // Zero is the "nothing pending" sentinel on both ends, so the sequence never wraps to it.
+        binds.next_action_request = u32::MAX;
+        assert_eq!(binds.next_request(), 1);
+    }
+
+    /// The panic ends the session **and** leaves the switches agreeing with it.
+    ///
+    /// Managed kept `IsArmed` and `LeftClickEnabled` apart, so its `TriggerPanic` could leave the
+    /// `PANIC_ON` arming (`Clicker.cs:543`) in place beside a clicker it had just stopped. This
+    /// port merged the two bits into the one flag `armed()` and the supervisor read, so the same
+    /// state became `armed() == true` with no bundle behind it: the chip and the frame said armed,
+    /// and no press could click until the switch was flipped twice.
+    #[test]
+    fn the_panic_leaves_no_armed_switch_beside_a_stopped_bundle() {
+        let mut runtime = Runtime::headless();
+        runtime.set_module_enabled("autoclicker", true);
+        runtime.set_module_enabled("refill", true);
+        assert!(runtime.armed(), "the fixture armed the clicker");
+        assert!(runtime.wants_loops(), "the fixture turned a second body on");
+
+        assert!(runtime.panic(), "the panic moved state");
+
+        assert!(!runtime.armed(), "the merged armed flag still reads on");
+        assert!(
+            !runtime.wants_loops(),
+            "a loop-driving module survived the panic"
+        );
+        assert!(
+            runtime.loop_names().is_empty(),
+            "no bundle survives a panic"
+        );
+        assert!(runtime.take_panic_request(), "the shell has to close");
     }
 }

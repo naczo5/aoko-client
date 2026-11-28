@@ -151,11 +151,13 @@ impl Runtime {
                 // The arm is the whole enumeration rather than a wildcard, so a button the
                 // platform starts reporting cannot be dropped here in silence.
                 InputEvent::ButtonDown(button) => {
-                    let code = mouse_virtual_key(*button);
-                    if self.capture_press(code) {
+                    // Left and Right are gameplay buttons: they dispatch, they are
+                    // never captured. Only the side and middle buttons are.
+                    let capturable = !matches!(button, MouseButton::Left | MouseButton::Right);
+                    if capturable && self.capture_press(mouse_virtual_key(*button)) {
                         continue;
                     }
-                    if self.press_virtual_key(code) {
+                    if self.press_virtual_key(mouse_virtual_key(*button)) {
                         flipped += 1;
                     }
                 }

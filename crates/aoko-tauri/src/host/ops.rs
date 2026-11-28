@@ -50,6 +50,12 @@ impl Core {
     /// The patch is merged and validated by `aoko_protocol::profile::apply_patch`, so the
     /// bounds a settings card enforces are the bounds a config file is loaded with.
     ///
+    /// The result is adopted through `Runtime::patch_profile`, which updates the profile in
+    /// place and then reconciles the loop supervisor. An edit is not an apply: routing it
+    /// through `Runtime::apply_profile` reseeded the switches from the profile the document was
+    /// built from, so moving a slider with the AutoClicker on turned the module off and stopped
+    /// its bundle. Only a named config replaces a profile (`Self::load_config`).
+    ///
     /// # Errors
     /// [`CommandError::INVALID`] naming the keys the document does not carry, or the values it
     /// refused, when the patch is not usable.
@@ -59,7 +65,7 @@ impl Core {
         let Some(profile) = applied.profile else {
             return Err(patch_refusal(&applied.unknown, &applied.problems));
         };
-        self.runtime().controller().replace_profile(profile);
+        self.runtime_mut().patch_profile(profile);
         self.persist_auto();
         Ok(self.profile_json())
     }
@@ -154,6 +160,11 @@ impl Core {
 
     /// Loads a named config into the controller.
     ///
+    /// The document goes in through `Runtime::apply_profile`, the replace semantics a config
+    /// load has: the switches are reseeded from the file, so a config whose switches differ from
+    /// the running ones starts or stops the loop bundle it describes. A settings patch takes
+    /// `Runtime::patch_profile` instead, because an edit must leave the switches alone.
+    ///
     /// # Errors
     /// A miss for a name that is not on disk, or a document that will not parse.
     pub fn load_config(&mut self, name: &str) -> Result<Value, CommandError> {
@@ -171,7 +182,7 @@ impl Core {
                 "a config loaded with fields this build did not decode"
             );
         }
-        self.runtime().controller().replace_profile(profile);
+        self.runtime_mut().apply_profile(profile);
         self.persist_auto();
         Ok(self.profile_json())
     }

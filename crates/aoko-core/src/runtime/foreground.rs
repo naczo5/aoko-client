@@ -10,28 +10,33 @@ use std::sync::Arc;
 /// Why a synthetic action is refused by the foreground gate.
 const GAME_NOT_FOREGROUND: &str = "the game is not the confirmed foreground window";
 
-/// Whether the game is the foreground window, by the managed rule.
+/// Whether the game is the foreground window.
 ///
-/// `WindowDetection.IsMinecraftActive` (`WindowDetection.cs:184-204`) is **title-only**: the
-/// foreground window is the game when its title contains one of `GameTitles` (`Minecraft`,
-/// `Lunar Client`, `Badlion`, ordinal substring). [`aoko_platform::is_game_window`] is that
-/// rule, and it is the whole test here.
+/// Two facts, both required. The title test first: the foreground window's title
+/// must contain one of the managed `GameTitles` (`Minecraft`, `Lunar Client`,
+/// `Badlion`, ordinal substring), which is [`aoko_platform::is_game_window`] and
+/// `WindowDetection.IsMinecraftActive`'s test (`WindowDetection.cs:184-204`).
 ///
-/// **The process-name half was this port's addition and is deliberately gone.** The guard used
-/// to require `foreground.is_jvm()` as well. The managed host never required it on the acting
-/// path — the click loop, the four assist loops and both container controllers gate on
-/// `IsMinecraftActive`/`IsMinecraftForeground`, both title-based — so a client whose process
-/// name the platform cannot resolve (a permission-restricted `/proc`, a Wine/Proton wrapper, a
-/// renamed launcher) passed the managed check and failed this one: every loop parked, every
-/// synthetic click was refused, and the only symptom was a module that did nothing. Parity wins
-/// over the extra strictness here because the strictness was never in the reference.
+/// Then the process name, when the backend could resolve one. The managed host
+/// is title-only, but the port's window sources answer for every top-level
+/// window, not just the game's own, so the name is the second factor that keeps
+/// a browser tab or an editor titled `Minecraft 1.8.9` from passing. A name is
+/// accepted when it is a JVM launcher (`java`, `javaw`, and their `.exe`
+/// spellings) or a known game client's executable — Lunar Client, Badlion and
+/// Feather run the game as their own executable, and requiring a JVM name there locked
+/// every keybind, action bind and synthetic click out of those clients
+/// (`is_game_process_name` below). An unreadable name (`process_name: None`, a
+/// permission-restricted `/proc`, a Wine/Proton wrapper) is not evidence against
+/// the title, so it passes: exactly one unverifiable fact, and the title already
+/// matched.
 ///
-/// The case the pair used to catch is still caught by the title test, which is why it is kept:
-/// a focused IDE on a mod workspace (`fabric-mod-template - IntelliJ IDEA`) names no game and is
-/// refused. What a title test cannot catch — an editor whose *project* is called `minecraft-…`
-/// — is a residual of the managed rule too, so this port inherits it rather than inventing an
-/// IDE blocklist; closing it needs the managed cached-handle comparison against a full window
-/// enumeration, which is `select_loop_surfaces`' window surface and not this function.
+/// What the pair still catches: a focused IDE on a mod workspace
+/// (`fabric-mod-template - IntelliJ IDEA`) names no game and is refused. What it
+/// cannot catch — an editor whose *project* is called `minecraft-…` — is a
+/// residual of the managed rule too, so this port inherits it rather than
+/// inventing an IDE blocklist; closing it needs the managed cached-handle
+/// comparison against a full window enumeration, which is
+/// `select_loop_surfaces`' window surface and not this function.
 ///
 /// A missing window surface, a foreground the backend cannot read, and a window with no title
 /// all answer `false`: this is still a guard, so it fails closed.
@@ -54,9 +59,29 @@ pub fn game_is_foreground(windows: &dyn WindowInspector) -> bool {
     // silently stopped acting in a real session. An unreadable name is not evidence against the
     // title, so it passes: exactly one unverifiable fact, and the title already matched.
     match foreground.process_name.as_deref() {
-        Some(name) if !name.is_empty() => aoko_platform::is_java_process_name(name),
+        Some(name) if !name.is_empty() => is_game_process_name(name),
         _ => true,
     }
+}
+
+/// The process names of the known Minecraft clients beyond the JVM launchers.
+///
+/// Lunar Client, Badlion and Feather run the game as their own executable, so
+/// a window owned by one of them passes the title test and would still fail a
+/// JVM-only name test. Everything else keeps the JVM requirement.
+const GAME_CLIENT_NAME_MARKERS: &[&str] = &["lunar", "badlion", "feather"];
+
+/// Whether a resolved process name belongs to a client the gate accepts.
+///
+/// A JVM launcher name, or an executable whose name carries one of the known
+/// client markers. Anything else — `explorer.exe`, `chrome.exe`, an editor —
+/// is rejected even when the window title matched.
+fn is_game_process_name(name: &str) -> bool {
+    let lowered = name.to_ascii_lowercase();
+    aoko_platform::is_java_process_name(&lowered)
+        || GAME_CLIENT_NAME_MARKERS
+            .iter()
+            .any(|marker| lowered.contains(marker))
 }
 
 /// `InputHooks.IsAnyGameScreenOpen` (`InputHooks.cs:166-175`): whether the game is showing a

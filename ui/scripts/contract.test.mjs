@@ -95,7 +95,7 @@ test('the error codes are the union the UI branches on', () => {
 test('every Rust command has a wrapper, and every wrapper names a real command', () => {
   // The command names the host registers, as written in `crates/aoko-tauri/src/commands/`.
   const rustNames = new Set(
-    [...readRustCommands().matchAll(/pub fn (\w+)\(/g)].map((match) => match[1]),
+    [...readRustCommands().matchAll(/pub (?:async )?fn (\w+)\(/g)].map((match) => match[1]),
   );
   assert.ok(rustNames.size >= 30, 'the Rust surface is found');
 

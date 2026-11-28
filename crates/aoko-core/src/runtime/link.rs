@@ -38,20 +38,41 @@ impl Runtime {
     /// Starts the bridge reader on its own thread, once per attempt.
     ///
     /// The dial itself happens on the worker (`crate::ingest::Ingest::spawn`), so this call
-    /// returns without waiting for a bridge that is not there. A live link is never dialled again,
-    /// and neither is an attempt that has answered nothing and still has time on its deadline —
-    /// that is the same dial the panel is already waiting for, and two readers interleaving their
-    /// `connected` writes on one store is what the guard exists to prevent.
+    /// returns without waiting for a bridge that is not there. Two things make it a no-op, and
+    /// both are the reader the panel is already waiting for: a live link, which needs no second
+    /// dial, and an attempt whose reader is still inside its retry window — two readers
+    /// interleaving their `connected` writes on one store is what the guard exists to prevent.
     ///
-    /// An attempt that *has* answered (the reader published a failure) or that has outlived
-    /// [`CONNECT_DEADLINE_MS`] is replaced instead, because the press that follows a failure is a
-    /// retry and has to actually dial. The reader being replaced is *stopped* before the
-    /// replacement dials, not detached: dropping its handle raises its stop flag and shuts the
-    /// socket it holds down (`Ingest`'s `Drop`), so it cannot keep the bridge's single accept slot
-    /// while the new reader dials for it — which is what left the panel saying `connected` about a
-    /// link the old reader no longer read.
+    /// An attempt that *has* answered (the reader published a failure) is replaced instead,
+    /// because the press that follows a failure is a retry and has to actually dial. So is one
+    /// whose worker is gone, which is the only thing [`CONNECT_DEADLINE_MS`] is left for: a
+    /// reader that could not start, or one that ended without publishing, has nobody left to
+    /// answer. See `Runtime::attempt_is_live`.
+    ///
+    /// [`Runtime::reconnect_bridge`] is the unguarded form, for the press that has just loaded
+    /// the bridge: that one must dial even while the launch attempt is still retrying.
     pub fn connect_bridge(&mut self) {
         self.connect_bridge_at(aoko_platform::BRIDGE_ADDRESS);
+    }
+
+    /// Dials the bridge again, replacing whatever attempt is in flight.
+    ///
+    /// The call after an injection: `host/targets.rs` loads the DLL and then asks for a dial, and
+    /// the guarded [`Runtime::connect_bridge`] can answer with nothing at all — the reader started
+    /// at launch retries for fifteen seconds (`DIAL_ATTEMPTS` × `DIAL_RETRY`, in
+    /// `crate::runtime::ingest`'s dial module), so a press during that window used to leave the
+    /// freshly loaded bridge waiting on a reader that was already giving up, with the panel still
+    /// saying the bridge never answered.
+    ///
+    /// Only the in-flight guard is skipped. A link the store already reports as up is still left
+    /// alone: reconnecting over a live session would drop the frames the game is sending for
+    /// nothing, and the bridge that just bound is a different question from the reader holding it.
+    ///
+    /// The reader being replaced is *stopped* before the replacement dials, not detached: dropping
+    /// its handle raises its stop flag and shuts the socket it holds down (`Ingest`'s `Drop`), so
+    /// it cannot keep the bridge's single accept slot while the new reader dials for it.
+    pub fn reconnect_bridge(&mut self) {
+        self.connect_bridge_at_force(aoko_platform::BRIDGE_ADDRESS, true);
     }
 
     /// [`Runtime::connect_bridge`] against an explicit endpoint.
@@ -61,14 +82,22 @@ impl Runtime {
     /// and the config-frame write are exercised for real without taking the port a developer's
     /// own game holds.
     pub fn connect_bridge_at(&mut self, address: std::net::SocketAddr) {
-        if self.controller.store().is_connected() || self.attempt_is_live() {
+        self.connect_bridge_at_force(address, false);
+    }
+
+    /// The one dial path: `force` skips the in-flight guard, never the live-link one.
+    fn connect_bridge_at_force(&mut self, address: std::net::SocketAddr, force: bool) {
+        if self.controller.store().is_connected() || (!force && self.attempt_is_live()) {
             return;
         }
 
-        // Disposed of as its own statement, before the new reader exists. `Ingest::spawn`
-        // evaluates its dial when it is called, so assigning over the old handle would keep the
-        // previous reader - and its socket - alive for the whole of the new attempt's first dial,
-        // and the two would race for the one connection the bridge accepts.
+        // Disposed of as its own statement, before the new reader exists: assigning over the old
+        // handle would create the replacement first and drop the previous reader only afterwards,
+        // so that reader - its socket, and its dial still retrying on its own thread - would be
+        // alive while the new one dials the same port, and the two would race for the one
+        // connection the bridge accepts. Dropping the handle here raises its stop flag and shuts
+        // the socket it holds down (`Ingest`'s `Drop`), so it is gone before the replacement
+        // starts.
         self.ingest = None;
 
         // A new attempt supersedes the last answer, and its deadline starts now.
@@ -86,10 +115,20 @@ impl Runtime {
         ));
     }
 
-    /// Whether an unanswered dial still has time on its deadline.
+    /// Whether an unanswered attempt is still being worked on.
+    ///
+    /// A published reason ends it: the reader has answered, and the press that follows a failure
+    /// is a retry. Otherwise the reader is the authority — `Ingest::dial_is_live` is true for the
+    /// whole retry window its dial module sets, fifteen seconds — and [`CONNECT_DEADLINE_MS`] is
+    /// the net under a reader that cannot answer at all: a thread the OS refused to start, or one
+    /// that ended without publishing. Without the reader's half, a press during those fifteen
+    /// seconds would spawn a second dial for a reader that is already dialling.
     fn attempt_is_live(&self) -> bool {
         if self.link_report.read().is_some() {
             return false;
+        }
+        if self.ingest.as_ref().is_some_and(Ingest::dial_is_live) {
+            return true;
         }
         self.connect_started_ms
             .is_some_and(|started| self.now_ms() - started < CONNECT_DEADLINE_MS)
@@ -109,20 +148,37 @@ impl Runtime {
 
     /// Why the link is down, or `None` while it is up or still being dialled.
     ///
-    /// Three facts in one place, in this order: what the reader reported, whether the controller's
-    /// store says the link is up, and whether the dial has outlived its deadline. The report wins
-    /// because it is the socket's own answer; the store answers "is it up"; the deadline is the
-    /// only thing anyone can say about a dial nobody answered.
+    /// Four facts in one place, in this order: what the reader reported, whether the controller's
+    /// store says the link is up, whether a dial worker is still retrying, and whether the attempt
+    /// has outlived [`CONNECT_DEADLINE_MS`]. The report wins because it is the socket's own
+    /// answer; the store answers "is it up"; a live worker means the attempt has not answered yet
+    /// and still has its retry window to run, which is a dial in progress rather than a failure;
+    /// the deadline is the net under a reader that cannot answer at all.
+    ///
+    /// The third fact is the one this used to get wrong. The deadline is three seconds and the
+    /// worker's window is fifteen, so a bridge that took four seconds to bind was reported as
+    /// `ConnectFailed` while the reader was still dialling — and the panel then flipped to
+    /// `connected` under the same attempt. A reader that is still working keeps the panel on
+    /// "connecting", which is what it is doing.
     #[must_use]
     pub fn link_failure(&self) -> Option<LinkFailure> {
         if let Some(reported) = self.link_report.read() {
             return Some(reported);
         }
 
-        let started = self.connect_started_ms?;
         if self.controller.store().is_connected() {
             return None;
         }
+
+        // The reader publishes `ConnectFailed` itself when its retry window closes, so nothing is
+        // synthesized while it is still dialling: the failure it names would be one the reader has
+        // not reached and may still disprove. `attempt_is_live` carries the same test and its doc
+        // says why the deadline stays as the net underneath.
+        if self.ingest.as_ref().is_some_and(Ingest::dial_is_live) {
+            return None;
+        }
+
+        let started = self.connect_started_ms?;
         (self.now_ms() - started >= CONNECT_DEADLINE_MS).then_some(LinkFailure::ConnectFailed {
             port: aoko_protocol::BRIDGE_PORT,
         })
@@ -187,5 +243,98 @@ impl Runtime {
             return None;
         }
         store.snapshot()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::CONNECT_DEADLINE_MS;
+    use std::time::Duration;
+
+    /// Waits until the attached reader has claimed the link, so a later write on `connected` is
+    /// the last word and the assertions are about the branch they name rather than a race.
+    fn wait_for_the_reader(runtime: &Runtime) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !runtime.ingest_status().connected {
+            assert!(
+                Instant::now() < deadline,
+                "the reader never claimed the link"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// A reader that is still working is not a failed dial, however old the attempt is.
+    ///
+    /// This is the state the loader panel painted as `ConnectFailed` three seconds in. The dial
+    /// worker retries for fifteen (`DIAL_ATTEMPTS` × `DIAL_RETRY` in `crate::runtime::ingest`'s
+    /// dial module), so the deadline named a failure the reader had not reached — and a bridge
+    /// that bound a second later flipped the same attempt back to `connected`. The open duplex
+    /// gives the reader a live transport and no frames, which is exactly "dialling, no answer
+    /// yet" for a worker that is not a socket.
+    #[test]
+    fn a_reader_still_working_keeps_a_dial_from_reading_as_a_failure() {
+        let (mut runtime, clock) = Runtime::stepped();
+        let (transport, peer) = aoko_protocol::transport::memory::duplex_open();
+        runtime.attach_ingest(transport);
+        wait_for_the_reader(&runtime);
+
+        // The reader claims `connected` on its first line. Nothing writes it again until the
+        // worker exits, so this is the "no answer yet" half.
+        runtime.controller().store().set_connected(false);
+        clock.advance(Duration::from_millis(
+            u64::try_from(CONNECT_DEADLINE_MS).expect("a positive deadline") + 1,
+        ));
+
+        assert!(
+            runtime.ingest.as_ref().is_some_and(Ingest::dial_is_live),
+            "the reader's worker is still running, which is the fact under test"
+        );
+        assert_eq!(
+            runtime.link_failure(),
+            None,
+            "a reader that is still working has not answered, so nothing may name a failure for it"
+        );
+
+        peer.close();
+    }
+
+    /// The press after an injection dials even while the launch attempt is still working.
+    ///
+    /// `connect_bridge` is the guarded call: the reader it would replace is the one already
+    /// dialling, so it leaves it alone. A press that has just loaded the bridge cannot accept
+    /// that — the reader it was waiting on may be seconds from giving up — which is why
+    /// [`Runtime::reconnect_bridge`] replaces it outright. Both halves are asserted on the worker:
+    /// the guarded call leaves the live one in place, the post-inject call stops it.
+    #[test]
+    fn reconnecting_replaces_the_reader_the_guarded_press_leaves_alone() {
+        let (mut runtime, _clock) = Runtime::stepped();
+        let (transport, peer) = aoko_protocol::transport::memory::duplex_open();
+        runtime.attach_ingest(transport);
+        wait_for_the_reader(&runtime);
+
+        // The state a press arrives in: a reader with an open transport that has not been told
+        // about a bridge yet, so the store is not connected.
+        runtime.controller().store().set_connected(false);
+
+        runtime.connect_bridge();
+        assert!(
+            runtime.ingest.as_ref().is_some_and(Ingest::dial_is_live),
+            "the guarded press must not replace a reader that is still working"
+        );
+
+        runtime.reconnect_bridge();
+        assert!(
+            !runtime.ingest.as_ref().is_some_and(Ingest::dial_is_live),
+            "the post-inject press replaces it: a test build's reader has no worker"
+        );
+        assert_eq!(
+            runtime.link_failure(),
+            None,
+            "the replacement attempt starts unanswered, not failed"
+        );
+
+        peer.close();
     }
 }

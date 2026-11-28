@@ -401,6 +401,11 @@ pub fn run_with_stream(
             // `Task.Delay` (`Clicker.cs:501`): the stream emits nothing more, and the top of the
             // loop drops the deadline and the claim.
             ClickWait::Released => continue,
+            // The module was switched off during the wait, which is `Disarm`'s `StopClicking`
+            // (`Clicker.cs:459`) without the release edge. The top of the loop drops the phase
+            // and parks, so a switch turned off mid-interval is noticed at once instead of
+            // after the interval it had already scheduled.
+            ClickWait::SwitchedOff => continue,
             ClickWait::Stopped => break,
         }
     }
@@ -413,23 +418,38 @@ enum ClickWait {
     Due,
     /// The button came up first.
     Released,
+    /// The engine's module was switched off first, which is the managed `Disarm` during a
+    /// scheduled delay (`Clicker.cs:459`, `:516-524`).
+    SwitchedOff,
     /// The runtime was cancelled.
     Stopped,
 }
 
-/// Waits for the next click, ending early when the button comes up or the runtime stops.
+/// Waits for the next click, ending early when the button comes up, the module goes off, or the
+/// runtime stops.
 ///
 /// `await Task.Delay(schedule.DelayMilliseconds, token)` was cancelled by `StopClicking` the
 /// moment the button was released, so a managed stream never emitted a click it had already
 /// scheduled. Slicing the wait at [`HOLD_POLL`] is what reproduces that here; a plain
 /// `park_until` would keep clicking until the sleep ran out, which at one click per second is a
 /// whole extra click after the user let go.
+///
+/// The module switch is re-read on every slice for the same reason. `Disarm` cancelled the
+/// stream's delay along with the switch (`Clicker.cs:459`, `:516-524`), so switching the
+/// AutoClicker or the right clicker off stopped it then; a wait that only checked the button
+/// kept the body parked for the rest of its interval — up to ten seconds at the slowest
+/// cadence.
 fn wait_for_next_click(
     runtime: &LoopRuntime,
     sense: &dyn LoopSense,
     left: bool,
     deadline: Instant,
 ) -> ClickWait {
+    let module = if left {
+        super::AUTOCLICKER_MODULE
+    } else {
+        super::RIGHT_CLICK_MODULE
+    };
     loop {
         if runtime.is_cancelled() {
             return ClickWait::Stopped;
@@ -451,6 +471,12 @@ fn wait_for_next_click(
         };
         if !down {
             return ClickWait::Released;
+        }
+
+        // The engine's own switch, re-read: `Disarm` cancelled the managed delay, so a module
+        // switched off mid-wait ends it here rather than at the next deadline.
+        if !sense.module_enabled(module) {
+            return ClickWait::SwitchedOff;
         }
 
         if !runtime.park(remaining.min(HOLD_POLL)) {

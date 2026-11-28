@@ -11,7 +11,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use aoko_platform::{PlatformError, ProfileStore};
 use aoko_protocol::profile::AUTO_SAVE_CONFIG_NAME;
@@ -77,14 +77,21 @@ impl Configs {
     }
 
     /// The bootstrap row.
+    ///
+    /// A listing that fails is surfaced, not defaulted to an empty list: the card shows why
+    /// the names are missing. A store that never opened keeps its own reason, which is the
+    /// more specific of the two sentences.
     #[must_use]
     pub fn status(&self) -> ConfigsDto {
-        let names = self.list().unwrap_or_default();
+        let (names, list_error) = match self.list() {
+            Ok(names) => (names, None),
+            Err(error) => (Vec::new(), Some(error.message)),
+        };
         ConfigsDto {
             supported: self.store.is_some(),
             names,
             directory: self.directory().map(|path| path.display().to_string()),
-            error: self.error.clone(),
+            error: self.error.clone().or(list_error),
         }
     }
 
@@ -169,6 +176,11 @@ fn missing_config(name: &str, error: PlatformError) -> CommandError {
 /// the writer takes whatever is newest and writes it, so a burst of slider moves costs one
 /// pass per write rather than one thread per move.
 ///
+/// Every lock recovers a poison instead of propagating it. A poisoned mutex used to end the
+/// writer's loop outright — `lock().ok()?` answered `None` — and the auto-save slot then
+/// silently stopped for the rest of the session; the document is a plain `String`, so the
+/// recovered data is as trustworthy as any other read of it.
+///
 /// [`Self::progress`] counts completed write attempts. It exists so a test can wait on a
 /// signal the writer produces instead of sleeping a guessed interval — the repository forbids
 /// timing assertions, and a sleep would be exactly that.
@@ -213,17 +225,18 @@ impl AutoSaver {
     /// Queues a document, replacing anything not yet written.
     pub fn queue(&self, document: String) {
         let (lock, condvar) = &*self.slot;
-        if let Ok(mut pending) = lock.lock() {
-            *pending = Some(document);
-            condvar.notify_one();
-        }
+        let mut pending = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        *pending = Some(document);
+        condvar.notify_one();
     }
 
     /// How many write attempts have finished.
     #[must_use]
     pub fn progress(&self) -> u64 {
         let (lock, _) = &*self.written;
-        lock.lock().map(|count| *count).unwrap_or(0)
+        lock.lock()
+            .map(|count| *count)
+            .unwrap_or_else(|poisoned| *poisoned.into_inner())
     }
 
     /// Waits until at least `at_least` write attempts have finished.
@@ -233,29 +246,27 @@ impl AutoSaver {
     #[must_use]
     pub fn wait_for_progress(&self, at_least: u64, timeout: std::time::Duration) -> bool {
         let (lock, condvar) = &*self.written;
-        let Ok(mut count) = lock.lock() else {
-            return false;
-        };
+        let mut count = lock.lock().unwrap_or_else(PoisonError::into_inner);
         let deadline = std::time::Instant::now() + timeout;
         while *count < at_least {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             if remaining.is_zero() {
                 return false;
             }
-            match condvar.wait_timeout(count, remaining) {
-                Ok((next, _)) => count = next,
-                Err(_) => return false,
-            }
+            count = match condvar.wait_timeout(count, remaining) {
+                Ok((next, _)) => next,
+                // The poison wraps the whole `(guard, result)` pair; the guard is `.0`.
+                Err(poisoned) => poisoned.into_inner().0,
+            };
         }
         true
     }
 
     fn finish_one(&self) {
         let (lock, condvar) = &*self.written;
-        if let Ok(mut count) = lock.lock() {
-            *count += 1;
-            condvar.notify_all();
-        }
+        let mut count = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        *count += 1;
+        condvar.notify_all();
     }
 }
 
@@ -263,18 +274,21 @@ impl Drop for AutoSaver {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         let (lock, condvar) = &*self.slot;
-        if let Ok(mut pending) = lock.lock() {
-            // Drop the unwritten document rather than blocking the drop on a disk write.
-            *pending = None;
-            condvar.notify_all();
-        }
+        let mut pending = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        // Drop the unwritten document rather than blocking the drop on a disk write.
+        *pending = None;
+        condvar.notify_all();
     }
 }
 
 /// Blocks until there is a document to write, or the writer is told to stop.
+///
+/// The lock and the wait both recover a poison: this loop is what a panic used to end, which
+/// is how the writer used to die for the rest of the session. The recovered guard comes back
+/// inside the error, so the document queue survives it.
 fn take_pending(slot: &Arc<(Mutex<Option<String>>, Condvar)>, stop: &AtomicBool) -> Option<String> {
     let (lock, condvar) = &**slot;
-    let mut pending = lock.lock().ok()?;
+    let mut pending = lock.lock().unwrap_or_else(PoisonError::into_inner);
     loop {
         if stop.load(Ordering::Acquire) {
             return None;
@@ -282,7 +296,10 @@ fn take_pending(slot: &Arc<(Mutex<Option<String>>, Condvar)>, stop: &AtomicBool)
         if let Some(document) = pending.take() {
             return Some(document);
         }
-        pending = condvar.wait(pending).ok()?;
+        pending = match condvar.wait(pending) {
+            Ok(next) => next,
+            Err(poisoned) => poisoned.into_inner(),
+        };
     }
 }
 
@@ -381,5 +398,60 @@ mod tests {
             store.read_profile(AUTO_SAVE_CONFIG_NAME).expect("the slot"),
             document
         );
+    }
+
+    #[test]
+    fn a_poisoned_slot_does_not_end_the_auto_saver() {
+        let (_root, configs) = store();
+        let store = configs.store.clone().expect("a store");
+        let saver = AutoSaver::start(store.clone());
+
+        // A panic while the slot lock is held: exactly the event that used to end the writer,
+        // because its next `lock().ok()?` answered `None` and the loop returned for good.
+        let slot = Arc::clone(&saver.slot);
+        let _ = std::thread::spawn(move || {
+            let (lock, _) = &*slot;
+            let _guard = lock.lock().expect("held while the panic lands");
+            panic!("the writer died holding the slot lock");
+        })
+        .join();
+
+        saver.queue("{\"name\":\"after the poison\"}".to_owned());
+        assert!(
+            saver.wait_for_progress(1, std::time::Duration::from_secs(5)),
+            "the writer kept going after the poison"
+        );
+        assert_eq!(
+            store.read_profile(AUTO_SAVE_CONFIG_NAME).expect("the slot"),
+            "{\"name\":\"after the poison\"}"
+        );
+    }
+
+    #[test]
+    fn the_status_row_surfaces_a_store_it_could_not_open() {
+        let configs = Configs::unavailable("no app-data directory");
+        let status = configs.status();
+        assert!(!status.supported);
+        assert!(status.names.is_empty());
+        assert!(status
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("no app-data directory")));
+    }
+
+    #[test]
+    fn the_status_row_surfaces_a_listing_that_failed() {
+        // The store "opened", but the profiles path is a regular file, so the listing itself
+        // fails: the row must say so rather than present a quietly empty list.
+        let root = tempfile::tempdir().expect("a scratch root");
+        std::fs::create_dir_all(root.path().join("Aoko")).expect("the parent");
+        std::fs::write(root.path().join("Aoko").join("profiles"), "not a directory")
+            .expect("a file where the directory belongs");
+        let configs = Configs::at(ProfileStore::new(root.path()));
+
+        let status = configs.status();
+        assert!(status.supported, "the store itself opened");
+        assert!(status.names.is_empty());
+        assert!(status.error.is_some(), "the listing failure is surfaced");
     }
 }

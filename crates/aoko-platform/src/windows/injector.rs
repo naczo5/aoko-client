@@ -1,7 +1,8 @@
 //! `LoadLibrary` injection, ported from `Aoko/Core/NativeInjector.cs`.
 //!
-//! The sequence is the managed one, with two additions it lacked: refuse a target
-//! that already holds the module, then open the process with the three rights the
+//! The sequence is the managed one, with three additions it lacked: refuse a target
+//! that already holds the module, refuse a 32-bit target whose address space cannot hold
+//! the 64-bit `LoadLibrary` address, then open the process with the three rights the
 //! injector's own calls need, allocate `path + NUL` in the target, write it, resolve
 //! `LoadLibraryW` from `kernel32` (`LoadLibraryA` only where W cannot be resolved),
 //! create a remote thread on it, wait for the thread, read the module handle it
@@ -26,7 +27,7 @@
 use std::os::windows::ffi::OsStrExt as _;
 use std::path::Path;
 
-use windows::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows::Win32::Foundation::{BOOL, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, MODULEENTRY32W, TH32CS_SNAPMODULE,
     TH32CS_SNAPMODULE32,
@@ -36,9 +37,9 @@ use windows::Win32::System::Memory::{
     VirtualAllocEx, VirtualFreeEx, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE,
 };
 use windows::Win32::System::Threading::{
-    CreateRemoteThread, GetExitCodeThread, OpenProcess, WaitForSingleObject,
-    LPTHREAD_START_ROUTINE, PROCESS_CREATE_THREAD, PROCESS_QUERY_INFORMATION, PROCESS_VM_OPERATION,
-    PROCESS_VM_READ, PROCESS_VM_WRITE,
+    CreateRemoteThread, GetExitCodeThread, IsWow64Process, OpenProcess, WaitForSingleObject,
+    LPTHREAD_START_ROUTINE, PROCESS_CREATE_THREAD, PROCESS_QUERY_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_READ, PROCESS_VM_WRITE,
 };
 
 use crate::{BridgeSupport, InjectionReport, NativeBridgeInjector, PlatformError};
@@ -117,6 +118,11 @@ impl NativeBridgeInjector for WindowsBridgeInjector {
                 ),
             }
         }
+
+        // A 32-bit target is refused here rather than reported by the exit code below: the
+        // address written into it is a 64-bit `LoadLibraryW`, which does not exist in a WOW64
+        // address space, and the managed injector called the resulting zero a success.
+        refuse_wow64_target(pid)?;
 
         // Resolved before the process is opened, so a kernel32 that exports neither entry
         // point costs an error line rather than an allocation in somebody's game.
@@ -232,6 +238,82 @@ impl NativeBridgeInjector for WindowsBridgeInjector {
     fn support(&self) -> BridgeSupport {
         BridgeSupport::Supported
     }
+}
+
+/// Refuses a 32-bit target, whose address space cannot hold the resolved `LoadLibraryW`.
+///
+/// `load_library_entry` resolves the export in *our* kernel32, so the address
+/// `CreateRemoteThread` is given is a 64-bit address. A WOW64 process has a 32-bit address
+/// space: the address either fails to translate or lands on something else, and even if it
+/// loaded, the bridge is a 64-bit DLL the target would refuse. The managed injector never asked
+/// and reported the zero `LoadLibrary` returned as a completed injection, which is the
+/// fifteen-second wait for a bridge that was never there.
+///
+/// A target that cannot be queried is *not* refused, the bargain the duplicate-module check makes
+/// above: a press that would have worked must not be blocked by a diagnostic that could not run.
+/// A pid that is gone is reported, because that is an answer about the target rather than a
+/// failure to ask.
+fn refuse_wow64_target(pid: u32) -> Result<(), PlatformError> {
+    let process = match open_for_query(pid) {
+        Ok(process) => process,
+        Err(error @ PlatformError::NotFound { .. }) => return Err(error),
+        Err(error) => {
+            tracing::debug!(
+                %error,
+                "cannot open pid {pid} to read its bitness; injecting without the check"
+            );
+            return Ok(());
+        }
+    };
+
+    match is_wow64(&process) {
+        Some(true) => Err(PlatformError::unsupported(format!(
+            "pid {pid} is a 32-bit process running under WOW64, and the bridge is a 64-bit x64 \
+             module: the LoadLibrary address this injector writes does not exist in a 32-bit \
+             address space. Start the game with the 64-bit Java that matches the bridge"
+        ))),
+        Some(false) => Ok(()),
+        None => {
+            tracing::debug!(
+                pid,
+                "IsWow64Process did not answer; injecting without the bitness check"
+            );
+            Ok(())
+        }
+    }
+}
+
+/// Whether `process` is a 32-bit target on 64-bit Windows, or `None` when the call did not answer.
+///
+/// `Some(false)` is a native 64-bit target. It is also what a 32-bit *host* sees for everything,
+/// which cannot be this injector: it is built for x64, because the `LoadLibrary` address it writes
+/// has no other meaning.
+fn is_wow64(process: &OwnedHandle) -> Option<bool> {
+    let mut result = BOOL(0);
+    // SAFETY: `result` is a live, correctly sized `BOOL` and `process` is a handle opened with
+    // query access, which is what `IsWow64Process` requires.
+    let probed = unsafe { IsWow64Process(process.get(), &mut result) };
+    probed.ok().map(|()| result.as_bool())
+}
+
+/// Opens `pid` with only the right to ask about it.
+///
+/// `PROCESS_QUERY_LIMITED_INFORMATION` first, which crosses integrity levels where the full query
+/// right is denied, then `PROCESS_QUERY_INFORMATION` for a target that grants the older right and
+/// not the limited one. Kept separate from [`open_target`], which asks for the three rights the
+/// injection calls need and none of the ones they do not.
+fn open_for_query(pid: u32) -> Result<OwnedHandle, PlatformError> {
+    // SAFETY: `OpenProcess` takes the pid and access mask by value and returns an owned handle or
+    // an error.
+    if let Ok(handle) = OwnedHandle::from_result(unsafe {
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+    }) {
+        return Ok(handle);
+    }
+
+    // SAFETY: as above.
+    OwnedHandle::from_result(unsafe { OpenProcess(PROCESS_QUERY_INFORMATION, false, pid) })
+        .map_err(|err| open_error(pid, &err))
 }
 
 /// Opens `pid` with the rights the injection itself needs.
@@ -614,5 +696,32 @@ mod tests {
         }
         assert_eq!(wide_name(&units), "bridge_261.dll");
         assert!(wide_name(&units).eq_ignore_ascii_case("BRIDGE_261.DLL"));
+    }
+
+    /// The bitness probe answers for a real handle and lets a 64-bit target through: this suite
+    /// runs as a 64-bit binary, so it cannot itself be a WOW64 target.
+    #[test]
+    fn a_native_target_passes_the_bitness_check() {
+        let process = open_for_query(std::process::id()).expect("own process handle");
+        assert_eq!(
+            is_wow64(&process),
+            Some(false),
+            "a 64-bit test host is not under WOW64"
+        );
+        assert!(
+            refuse_wow64_target(std::process::id()).is_ok(),
+            "the guard must not refuse a target it does not apply to"
+        );
+    }
+
+    /// A pid that is gone is reported by the check rather than skipped: it is an answer about the
+    /// target, not a probe that failed.
+    #[test]
+    fn a_missing_pid_is_reported_by_the_bitness_check() {
+        let err = refuse_wow64_target(0xFFFF_FFF0).expect_err("no such pid");
+        assert!(matches!(
+            err,
+            PlatformError::NotFound { .. } | PlatformError::PermissionDenied { .. }
+        ));
     }
 }

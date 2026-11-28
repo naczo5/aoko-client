@@ -30,6 +30,45 @@ fn a_slider_patch_is_clamped_and_an_unknown_key_is_refused() {
     assert!(error.message.contains("notAProfileKey"));
 }
 
+/// A settings edit is not an apply: the live switch set and the running bundle survive it.
+///
+/// `update_profile` used to route the patched document through `Runtime::apply_profile`, whose
+/// apply step reseeds the switches from the profile it is handed. The document a patch is built
+/// from is the last adopted one, not the live set a card press or a module key wrote, so moving
+/// a slider with the AutoClicker on turned the module off and stopped every loop body.
+#[test]
+fn a_slider_patch_keeps_the_switches_and_the_running_bundle() {
+    let (runtime, _clock) = aoko_core::runtime::Runtime::stepped();
+    let mut core = Core::with_configs(
+        runtime,
+        crate::host::profiles::Configs::unavailable("test host"),
+    );
+    core.runtime_mut().start_supervision();
+    core.set_module_enabled("autoclicker", true).expect("on");
+    assert_eq!(
+        core.runtime().loops_owned(),
+        7,
+        "the switch started the bundle: {:?}",
+        core.runtime().loop_names()
+    );
+
+    let profile = core
+        .update_profile(&serde_json::json!({ "minCPS": 6.5 }))
+        .expect("applies");
+    assert_eq!(profile["minCPS"], 6.5, "the slider reached the profile");
+
+    assert!(
+        core.runtime().module_enabled("autoclicker"),
+        "the slider edit wiped the live switch set"
+    );
+    assert_eq!(
+        core.runtime().loops_owned(),
+        7,
+        "the slider edit stopped the bundle: {:?}",
+        core.runtime().loop_names()
+    );
+}
+
 #[test]
 fn a_second_bind_on_one_key_is_refused_and_clearing_is_allowed() {
     let mut core = Core::headless();

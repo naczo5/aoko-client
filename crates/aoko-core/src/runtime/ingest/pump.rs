@@ -10,6 +10,7 @@ use super::dial::LinkGuard;
 use super::dial::DIAL_ATTEMPTS;
 use super::dial::DIAL_RETRY;
 use super::dial::RECONNECT_DELAY;
+use super::Ingest;
 use crate::app::AppController;
 use crate::app::ConfigFrame;
 use crate::runtime::commands::CommandSender;
@@ -31,6 +32,26 @@ use std::sync::Arc;
 use std::sync::RwLock;
 use std::sync::RwLockWriteGuard;
 use std::time::Instant;
+
+impl Ingest {
+    /// Whether this reader still has a dial worker that will answer for the attempt.
+    ///
+    /// `false` in the two cases where nobody is going to publish a reason: the thread the OS
+    /// refused to start, which `Ingest::start` returns without, and a worker that has already
+    /// returned — its first round exhausted, or it was replaced. Those are the only cases where
+    /// the runtime's own [`crate::runtime::CONNECT_DEADLINE_MS`] has anything to say; while this
+    /// answers `true` the reader is inside its retry window and owns the answer.
+    ///
+    /// The accessor lives in this file rather than beside the struct because it is *this* file
+    /// that answers it: the worker is finished exactly when [`serve`]'s loop has stopped, and a
+    /// reader that is between dial attempts, inside one, or reading a live link has not.
+    #[must_use]
+    pub(crate) fn dial_is_live(&self) -> bool {
+        self.worker
+            .as_ref()
+            .is_some_and(|worker| !worker.is_finished())
+    }
+}
 
 /// Dials the loopback bridge and reads it, and re-dials for as long as this reader is the live one.
 ///

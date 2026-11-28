@@ -308,6 +308,35 @@ fn the_foreground_needs_a_java_launcher_and_a_game_title() {
     );
 }
 
+/// The client launchers the name half accepts, and the two names it must refuse.
+///
+/// `process.rs` scores Lunar, Badlion and Feather as game clients, and those three run the
+/// game as their own executable, so the gate has to accept exactly the same three; a browser
+/// and an editor stay out even when the window title says Minecraft.
+#[test]
+fn the_name_half_accepts_the_client_launchers_and_refuses_a_browser_or_editor() {
+    fn confirmed(title: &str, process: &str) -> bool {
+        let windows: Arc<dyn WindowInspector> = Arc::new(FakeWindows {
+            foreground: Some(window(title, process)),
+            cursor: None,
+        });
+        game_is_foreground(windows.as_ref())
+    }
+
+    assert!(confirmed("Minecraft 1.8.9", "Lunar Client.exe"));
+    assert!(confirmed("Minecraft 1.8.9", "Badlion Client.exe"));
+    assert!(confirmed("Minecraft 1.8.9", "Feather.exe"));
+
+    assert!(
+        !confirmed("Minecraft 1.8.9", "chrome.exe"),
+        "a browser is not a game client"
+    );
+    assert!(
+        !confirmed("Minecraft 1.8.9", "code.exe"),
+        "an editor is not a game client"
+    );
+}
+
 /// A focused IDE on a mod workspace must not enable injection.
 ///
 /// This is the case the score test missed: `aoko_platform::describe_target`'s markers include
@@ -411,6 +440,59 @@ fn a_capture_records_a_mouse_side_button_by_its_virtual_key() {
     );
     assert_eq!(target.target(), "action:autoRod");
     assert_eq!(code, 0x06);
+}
+
+/// While a capture is armed, Left and Right are still gameplay buttons: they are never
+/// recorded, the armed capture survives them, and a bound one still dispatches. Middle, X1
+/// and X2 are the capture's buttons, recorded by the codes the profile stores.
+#[test]
+fn a_capture_leaves_the_gameplay_buttons_and_takes_the_other_three() {
+    let (mut runtime, input, controller) = keybind_runtime(Some(window("Minecraft 1.8.9", "java")));
+    bind(&controller, "autoclicker", 0x01);
+
+    runtime.begin_key_capture(crate::runtime::keys::KeyCapture::Module(
+        "triggerbot".to_owned(),
+    ));
+
+    // `VK_LBUTTON` is bound to the autoclicker, so the normal dispatch is observable: the
+    // press toggles the module instead of being swallowed by the capture.
+    input.press_button(MouseButton::Left);
+    assert_eq!(
+        runtime.poll_module_keys(),
+        1,
+        "the left button is gameplay, not the capture"
+    );
+    assert!(runtime.module_enabled("autoclicker"));
+    assert!(runtime.take_captured_key().is_none());
+    assert!(
+        runtime.capture_target().is_some(),
+        "the armed capture survives a gameplay button"
+    );
+
+    input.press_button(MouseButton::Right);
+    assert_eq!(runtime.poll_module_keys(), 0, "right is unbound here");
+    assert!(runtime.take_captured_key().is_none());
+    assert!(runtime.capture_target().is_some());
+
+    for (button, code) in [
+        (MouseButton::Middle, 0x04),
+        (MouseButton::X1, 0x05),
+        (MouseButton::X2, 0x06),
+    ] {
+        runtime.begin_key_capture(crate::runtime::keys::KeyCapture::Module(
+            "triggerbot".to_owned(),
+        ));
+        input.press_button(button);
+        assert_eq!(
+            runtime.poll_module_keys(),
+            0,
+            "a captured press flips nothing"
+        );
+        let (target, captured) = runtime.take_captured_key().expect("recorded");
+        assert_eq!(target.target(), "triggerbot");
+        assert_eq!(captured, code);
+        assert!(runtime.capture_target().is_none(), "disarmed by the press");
+    }
 }
 
 /// Cancelling leaves the next press dispatching, which is what the button's second press means.

@@ -143,9 +143,9 @@ pub(crate) fn platform_surfaces(
     let services = aoko_platform::default_services();
     // The observation hook has no other installer: `WindowsInputBackend::new` only reads a
     // queue, so a session that never installs the hook is a session whose queue stays empty and
-    // whose module keybinds are all dead. This is the thread that pumps the window's messages,
-    // which is the thread a `WH_KEYBOARD_LL` hook is delivered on, and the install is
-    // idempotent, so a second surface build costs one branch.
+    // whose module keybinds are all dead. The hooks live on their own dedicated
+    // `aoko-input-hooks` thread, which `install_hooks` spawns and pumps; this thread only
+    // asks for the install.
     #[cfg(windows)]
     {
         if let Err(error) = aoko_platform::install_hooks() {

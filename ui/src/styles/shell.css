@@ -122,6 +122,16 @@
   opacity: 1;
 }
 
+/* The link is down: the dot says so before the banner under the bar is read. */
+.status[data-failed='true'] {
+  color: var(--text);
+}
+
+.status[data-failed='true'] .status__dot {
+  background: var(--warn);
+  opacity: 1;
+}
+
 .winbtns {
   display: flex;
   margin-left: 6px;
@@ -164,6 +174,14 @@
   padding: 9px 14px;
   border-radius: var(--radius);
   background: color-mix(in srgb, var(--danger) 14%, var(--panel));
+}
+
+.banner[data-kind='link'] {
+  background: color-mix(in srgb, var(--warn) 14%, var(--panel));
+}
+
+.banner[data-kind='notice'] {
+  background: var(--wash);
 }
 
 .banner__message {

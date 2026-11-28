@@ -5,7 +5,7 @@
 //! ([`FakeInput::cancel_after_clicks`], [`CancelAfterSleeper`]) or through a
 //! channel. No test asserts an elapsed duration, and no test sleeps.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -28,17 +28,28 @@ struct StaticSense {
     modules: Vec<&'static str>,
     fields: Vec<&'static str>,
     framebuffer: Option<(i32, i32)>,
+    /// The focused game window's client area.
+    ///
+    /// Non-empty on purpose: the chest stealer and refill map a slot through this rect and park
+    /// when it is missing, so a fixture that answered `None` could never exercise either body.
+    /// It matches [`Self::framebuffer`] at 1:1 scaling, which keeps a mapped slot's coordinate
+    /// the slot's own — [`Self::without_rect`] is the case where the window reports nothing.
+    rect: Option<crate::chest_stealer::ScreenRect>,
     /// Module switches the bodies see through [`LoopSense::module_enabled`].
     ///
-    /// `None` is "this fixture models no switches", which is the trait default and keeps a
-    /// direct `run` test ungoverned. `Some(list)` answers from the list, so a body's own gate
-    /// can be driven without adding a flag to every config.
-    switches: Option<Vec<&'static str>>,
+    /// **Empty by default, which is every switch off.** A fixture that silently answered "on"
+    /// would let a test assert a body acted without naming the module that owns it, and a body
+    /// whose guard had been deleted would pass the very same assertion. `with_switches` names the
+    /// modules that are on; nothing else is.
+    switches: Vec<&'static str>,
     /// Live settings handed over through [`LoopSense::loop_configs`]; `None` keeps the settings
     /// the body was started with.
     configs: Option<super::ClickerLoopConfigs>,
     /// The button the user is holding, when this fixture models a mouse at all.
     mouse: Option<Arc<ScriptedMouse>>,
+    /// A switch that turns itself off after a fixed number of reads; `None` for the fixed set in
+    /// [`Self::switches`].
+    scripted_switch: Option<Arc<ScriptedSwitch>>,
 }
 
 /// A mouse whose hold is scripted: down for the first `down_reads` samples, up after.
@@ -82,6 +93,40 @@ impl ScriptedMouse {
     }
 }
 
+/// A switch that turns itself off, so a test can disable a module between two clicks.
+///
+/// The click engines read their own switch once per tick and once per slice of the wait between
+/// clicks, so "the AutoClicker was switched off while the next click was already scheduled" is a
+/// count of reads rather than a clock reading: coupling a disable to a sleep would tie the test
+/// to the sleeper's arithmetic.
+struct ScriptedSwitch {
+    /// The module this switch answers for. Every other id falls through to the sense's list, so
+    /// a guard reading `hitselect` is unaffected.
+    module: &'static str,
+    /// How many reads report the module on.
+    on_reads: usize,
+    reads: AtomicUsize,
+}
+
+impl ScriptedSwitch {
+    /// A switch that is on for the first `on_reads` reads of `module`, off after them.
+    fn off_after(module: &'static str, on_reads: usize) -> Arc<Self> {
+        Arc::new(Self {
+            module,
+            on_reads,
+            reads: AtomicUsize::new(0),
+        })
+    }
+
+    /// The answer for `module`, `None` for an id this switch does not speak for.
+    fn answer(&self, module: &str) -> Option<bool> {
+        if module != self.module {
+            return None;
+        }
+        Some(self.reads.fetch_add(1, Ordering::AcqRel) < self.on_reads)
+    }
+}
+
 impl StaticSense {
     fn new(state: Option<GameState>) -> Self {
         Self {
@@ -98,9 +143,11 @@ impl StaticSense {
             modules: vec!["aimassist", "triggerbot", "pixelpartyassist"],
             fields: vec!["pixelpartyyawdelta"],
             framebuffer: Some((1600, 900)),
-            switches: None,
+            rect: Some(client_rect()),
+            switches: Vec::new(),
             configs: None,
             mouse: None,
+            scripted_switch: None,
         }
     }
 
@@ -116,10 +163,16 @@ impl StaticSense {
 
     /// Answers [`LoopSense::module_enabled`] from `switches`, so only the named modules are on.
     fn with_switches(mut self, switches: &[&'static str]) -> Self {
-        self.switches = Some(switches.to_vec());
+        self.switches = switches.to_vec();
         self
     }
 
+    /// A window that cannot report its client area, which is the transient case both container
+    /// bodies have to wait out without forgetting their slot cooldowns.
+    fn without_rect(mut self) -> Self {
+        self.rect = None;
+        self
+    }
     /// Hands the bodies a live settings set instead of the one they were started with.
     fn with_configs(mut self, configs: super::ClickerLoopConfigs) -> Self {
         self.configs = Some(configs);
@@ -131,7 +184,33 @@ impl StaticSense {
         self.mouse = Some(mouse);
         self
     }
+
+    /// Models one module being switched off partway through the run.
+    fn with_scripted_switch(mut self, switch: Arc<ScriptedSwitch>) -> Self {
+        self.scripted_switch = Some(switch);
+        self
+    }
 }
+
+/// The client rect every fixture reports: the game window's area, 1:1 with the state's own
+/// screen size so a mapped slot keeps the coordinates the bridge reported.
+///
+/// `WindowDetection.GetMinecraftClientRectOnScreen()` (`WindowDetection.cs:256-276`) is what the
+/// two container bodies map a slot through, and 1600x900 is the `screenWidth`/`screenHeight`
+/// these fixtures publish, which is why a slot's x/y arrives unmoved.
+fn client_rect() -> crate::chest_stealer::ScreenRect {
+    crate::chest_stealer::ScreenRect {
+        left: 0,
+        top: 0,
+        right: SCREEN_WIDTH,
+        bottom: SCREEN_HEIGHT,
+    }
+}
+
+/// The GUI-scaled screen a container state reports, 1:1 with [`client_rect`].
+const SCREEN_WIDTH: i32 = 1600;
+/// Height of the same screen.
+const SCREEN_HEIGHT: i32 = 900;
 
 impl LoopSense for StaticSense {
     fn snapshot(&self) -> Option<Arc<crate::app::StateSnapshot>> {
@@ -158,13 +237,22 @@ impl LoopSense for StaticSense {
     fn framebuffer_size(&self) -> Option<(i32, i32)> {
         self.framebuffer
     }
-    /// The switches this fixture models: only the named modules are on. Built without
-    /// [`Self::with_switches`] it models every switch on, which is the "runs as its settings
-    /// say" case — said here because the trait no longer carries a default that means it.
+    fn client_rect(&self) -> Option<crate::chest_stealer::ScreenRect> {
+        self.rect
+    }
+    /// The switches this fixture models: only the named modules are on, and none is on until
+    /// [`Self::with_switches`] names it.
+    ///
+    /// Said here rather than left to a trait default, because a body cannot tell a missing guard
+    /// from a working one: this fixture used to answer "every switch on" for a set it was never
+    /// given, which is the permissive default that lets a dead guard look alive.
     fn module_enabled(&self, module: &str) -> bool {
-        self.switches
-            .as_ref()
-            .is_none_or(|switches| switches.contains(&module))
+        if let Some(switch) = self.scripted_switch.as_ref() {
+            if let Some(answer) = switch.answer(module) {
+                return answer;
+            }
+        }
+        self.switches.contains(&module)
     }
     fn loop_configs(&self) -> Option<super::ClickerLoopConfigs> {
         self.configs
@@ -181,6 +269,9 @@ impl LoopSense for StaticSense {
 struct LiveSense {
     state: GameState,
     clock: Arc<VirtualClock>,
+    /// The modules this bridge reports on; nothing is on until [`Self::with_switches`] says so,
+    /// so a body's own guard has to be named rather than assumed.
+    switches: Vec<&'static str>,
 }
 
 impl LiveSense {
@@ -188,7 +279,14 @@ impl LiveSense {
         Self {
             state,
             clock: Arc::clone(clock),
+            switches: Vec::new(),
         }
+    }
+
+    /// The modules that are switched on.
+    fn with_switches(mut self, switches: &[&'static str]) -> Self {
+        self.switches = switches.to_vec();
+        self
     }
 }
 
@@ -220,10 +318,13 @@ impl LoopSense for LiveSense {
     fn framebuffer_size(&self) -> Option<(i32, i32)> {
         Some((1600, 900))
     }
-    /// A live bridge with no switch table: every body this sense is handed runs as its
-    /// settings say, which is what these freshness tests are about.
-    fn module_enabled(&self, _module: &str) -> bool {
-        true
+    fn client_rect(&self) -> Option<crate::chest_stealer::ScreenRect> {
+        Some(client_rect())
+    }
+    /// The bridge's switch table, which starts empty: these freshness tests name the one module
+    /// they run, so a body that acted on a guard nobody set would fail rather than pass.
+    fn module_enabled(&self, module: &str) -> bool {
+        self.switches.contains(&module)
     }
     fn loop_configs(&self) -> Option<super::ClickerLoopConfigs> {
         None
@@ -308,7 +409,9 @@ fn clicking_state() -> GameState {
 fn a_started_loop_reports_running_and_joins_on_stop() {
     let clock = Arc::new(VirtualClock::new());
     let input = Arc::new(FakeInput::new());
-    let sense = StaticSense::new(Some(clicking_state())).inactive();
+    let sense = StaticSense::new(Some(clicking_state()))
+        .with_switches(&[super::AUTOCLICKER_MODULE])
+        .inactive();
     let sink = Arc::new(CountingSink::default());
     let loop_runtime = runtime(&clock, clock.clone(), 7);
 
@@ -343,6 +446,7 @@ fn the_click_loop_injects_exactly_until_it_is_cancelled() {
     // Held, because the hold gate is not optional: a fixture that models no button no
     // longer clicks on its switch alone.
     let sense = StaticSense::new(Some(clicking_state()))
+        .with_switches(&[super::AUTOCLICKER_MODULE])
         .with_mouse(ScriptedMouse::always_held(true, false));
     let sink = Arc::new(CountingSink::default());
     let loop_runtime = runtime(&clock, clock.clone(), 3);
@@ -461,6 +565,57 @@ fn a_press_starts_the_stream_and_the_release_cancels_the_click_already_scheduled
     );
 }
 
+/// Switching the clicker off during the delay ends it, as `Disarm`'s `StopClicking` did.
+///
+/// `Clicker.Disarm` cancelled the running stream (`Clicker.cs:459`, `:516-524`), so the click
+/// the 100 ms schedule had already placed never fired and the body stopped waiting at once. A
+/// wait that only watched the button kept the body parked for the rest of the interval — at the
+/// slowest cadence that is ten seconds of a module that is already off.
+///
+/// The two waits are distinguishable on the clock rather than by counting: the click wait slices
+/// at `HOLD_POLL` (8 ms) and the module-off park at `CANCEL_SLICE` (25 ms).
+#[test]
+fn switching_the_clicker_off_during_the_delay_ends_the_wait() {
+    let clock = Arc::new(VirtualClock::new());
+    // Eight sleeps: the module-off park is `MODULE_OFF_POLL` (100 ms) in four slices, twice.
+    let sleeper = Arc::new(CancelAfterSleeper::new(clock.clone(), 8));
+    let loop_runtime = LoopRuntime::new(
+        clock.clone(),
+        sleeper.clone(),
+        Box::new(SplitMix64::new(167)),
+    );
+    sleeper.attach(loop_runtime.token().clone());
+
+    // On for the one read the tick makes and off for every read after it: the AutoClicker
+    // switched off between the click and the one the schedule had already placed.
+    let sense = StaticSense::new(Some(clicking_state()))
+        .with_mouse(ScriptedMouse::always_held(true, false))
+        .with_scripted_switch(ScriptedSwitch::off_after(super::AUTOCLICKER_MODULE, 1));
+    let input = FakeInput::new();
+    let sink = CountingSink::default();
+    let mut state = timing();
+
+    super::click::run(
+        &loop_runtime,
+        &sense,
+        &input,
+        &sink,
+        &click_config(true),
+        &mut state,
+    );
+
+    assert_eq!(
+        input.click_count(),
+        1,
+        "the click that was already due landed, and no more"
+    );
+    assert_eq!(
+        clock.gaps(),
+        vec![Duration::from_millis(25); 8],
+        "the wait ran its 8 ms schedule instead of ending on the switch"
+    );
+}
+
 #[test]
 fn the_second_button_never_starts_while_the_first_stream_owns_the_mouse() {
     let input = Arc::new(FakeInput::new());
@@ -537,6 +692,7 @@ fn the_right_click_engine_clicks_the_right_button() {
     let clock = Arc::new(VirtualClock::new());
     let input = Arc::new(FakeInput::new());
     let sense = StaticSense::new(Some(clicking_state()))
+        .with_switches(&[super::RIGHT_CLICK_MODULE])
         .with_mouse(ScriptedMouse::always_held(false, true));
     let sink = Arc::new(CountingSink::default());
     let loop_runtime = runtime(&clock, clock.clone(), 9);
@@ -786,6 +942,7 @@ fn cancelling_mid_sleep_does_not_inject_another_click() {
     let gate = Arc::new(GateSleeper::new());
     let input = Arc::new(FakeInput::new());
     let sense = StaticSense::new(Some(clicking_state()))
+        .with_switches(&[super::AUTOCLICKER_MODULE])
         .with_mouse(ScriptedMouse::always_held(true, false));
     let sink = Arc::new(CountingSink::default());
     let loop_runtime = runtime(&clock, gate.clone(), 5);
@@ -829,6 +986,7 @@ fn stopping_a_blocked_loop_cancels_before_the_thread_joins() {
     let gate = Arc::new(GateSleeper::new());
     let input = Arc::new(FakeInput::new());
     let sense = StaticSense::new(Some(clicking_state()))
+        .with_switches(&[super::AUTOCLICKER_MODULE])
         .with_mouse(ScriptedMouse::always_held(true, false));
     let sink = Arc::new(CountingSink::default());
     let loop_runtime = runtime(&clock, gate.clone(), 13);
@@ -876,7 +1034,9 @@ fn stopping_a_blocked_loop_cancels_before_the_thread_joins() {
 #[test]
 fn a_dropped_handle_stops_its_loop() {
     let clock = Arc::new(VirtualClock::new());
-    let sense = StaticSense::new(Some(clicking_state())).inactive();
+    let sense = StaticSense::new(Some(clicking_state()))
+        .with_switches(&[super::AUTOCLICKER_MODULE])
+        .inactive();
     let input = Arc::new(FakeInput::new());
     let sink = Arc::new(CountingSink::default());
     let loop_runtime = runtime(&clock, clock.clone(), 23);
@@ -909,6 +1069,7 @@ fn a_stopped_loop_never_touches_the_backend_again() {
     let gate = Arc::new(GateSleeper::new());
     let input = Arc::new(FakeInput::new());
     let sense = StaticSense::new(Some(clicking_state()))
+        .with_switches(&[super::AUTOCLICKER_MODULE])
         .with_mouse(ScriptedMouse::always_held(true, false));
     let sink = Arc::new(CountingSink::default());
     let loop_runtime = runtime(&clock, gate.clone(), 47);
@@ -953,6 +1114,7 @@ fn the_click_loop_polls_at_one_hundred_milliseconds_while_not_connected() {
     // Not connected *and* the OS cursor is visible: the only not-connected branch
     // that polls instead of clicking (`Clicker.cs:3175-3183`).
     let sense = StaticSense::new(None)
+        .with_switches(&[super::AUTOCLICKER_MODULE])
         .with_cursor_visible()
         .with_mouse(ScriptedMouse::always_held(true, false));
     let input = FakeInput::new();
@@ -1023,7 +1185,7 @@ fn the_triggerbot_stops_at_the_stale_state_poll() {
     sleeper.attach(loop_runtime.token().clone());
     // A state that has been sitting since the clock's origin: far older than 35 ms
     // after the first slice.
-    let sense = StaticSense::new(Some(clicking_state()));
+    let sense = StaticSense::new(Some(clicking_state())).with_switches(&[super::TRIGGERBOT_MODULE]);
     let input = FakeInput::new();
 
     let config = super::triggerbot::TriggerbotConfig::default();
@@ -1090,7 +1252,9 @@ fn the_aim_loop_uses_sixteen_milliseconds_while_a_gui_owns_the_cursor() {
 
     let mut state = clicking_state();
     state.gui_open = true;
-    let sense = StaticSense::new(Some(state)).with_cursor_visible();
+    let sense = StaticSense::new(Some(state))
+        .with_switches(&[super::AIM_ASSIST_MODULE])
+        .with_cursor_visible();
     let input = FakeInput::new();
     let mut controller = crate::aim_assist::AimAssistMotionController::new();
 
@@ -1138,7 +1302,7 @@ fn the_aim_loop_injects_a_move_and_ticks_eight_milliseconds() {
         name: "Target".to_owned(),
         ..EntityInfo::default()
     }];
-    let sense = StaticSense::new(Some(state));
+    let sense = StaticSense::new(Some(state)).with_switches(&[super::AIM_ASSIST_MODULE]);
     let input = FakeInput::new();
     input.set_left_down(true);
     let mut controller = crate::aim_assist::AimAssistMotionController::new();
@@ -1228,7 +1392,7 @@ fn the_triggerbot_clicks_once_the_reaction_and_cooldown_are_ready() {
     }];
     // A live bridge keeps the state fresh; a frozen snapshot would age out after
     // 35 ms and the loop would never reach the reaction deadline.
-    let sense = LiveSense::new(state, &clock);
+    let sense = LiveSense::new(state, &clock).with_switches(&[super::TRIGGERBOT_MODULE]);
     let input = FakeInput::new();
     input.set_left_down(true);
 
@@ -1269,7 +1433,7 @@ fn the_pixel_party_loop_releases_its_keys_when_cancelled() {
         pixel_party_yaw_delta: 5.0,
         ..GameState::default()
     };
-    let sense = StaticSense::new(Some(state));
+    let sense = StaticSense::new(Some(state)).with_switches(&[super::PIXEL_PARTY_MODULE]);
 
     let loop_runtime = runtime(&clock, gate.clone(), 43);
     let token = loop_runtime.token().clone();
@@ -1327,7 +1491,11 @@ fn the_pixel_party_loop_releases_its_keys_when_cancelled() {
 #[test]
 fn every_body_starts_on_its_own_thread_and_stops_together() {
     let clock = Arc::new(VirtualClock::new());
-    let sense: Arc<dyn LoopSense> = Arc::new(StaticSense::new(Some(clicking_state())).inactive());
+    let sense: Arc<dyn LoopSense> = Arc::new(
+        StaticSense::new(Some(clicking_state()))
+            .with_switches(&[super::AUTOCLICKER_MODULE])
+            .inactive(),
+    );
     let fake = Arc::new(FakeInput::new());
     let input: Arc<dyn InputBackend> = Arc::clone(&fake) as Arc<dyn InputBackend>;
     let sink: Arc<dyn ClickSink> = Arc::new(CountingSink::default());
@@ -1392,7 +1560,9 @@ fn a_missing_snapshot_with_a_hidden_cursor_still_clicks() {
 
     // No snapshot at all, cursor hidden, window active: before the fix this parked
     // forever and standalone clicking was dead.
-    let sense = StaticSense::new(None).with_mouse(ScriptedMouse::always_held(true, false));
+    let sense = StaticSense::new(None)
+        .with_switches(&[super::AUTOCLICKER_MODULE])
+        .with_mouse(ScriptedMouse::always_held(true, false));
     let input = FakeInput::new();
     let sink = CountingSink::default();
     let mut state = timing();
@@ -1427,7 +1597,9 @@ fn a_missing_snapshot_with_a_visible_cursor_never_clicks() {
     );
     sleeper.attach(loop_runtime.token().clone());
 
-    let sense = StaticSense::new(None).with_cursor_visible();
+    let sense = StaticSense::new(None)
+        .with_switches(&[super::AUTOCLICKER_MODULE])
+        .with_cursor_visible();
     let input = FakeInput::new();
     let sink = CountingSink::default();
     let mut state = timing();
@@ -1465,7 +1637,9 @@ fn the_aim_loop_checks_the_gui_before_a_stale_state() {
 
     let mut state = clicking_state();
     state.gui_open = true;
-    let sense = StaticSense::new(Some(state)).with_cursor_visible();
+    let sense = StaticSense::new(Some(state))
+        .with_switches(&[super::AIM_ASSIST_MODULE])
+        .with_cursor_visible();
     // The snapshot is stamped at the clock's origin; a second of virtual time makes
     // it far older than `AIM_STATE_FRESH_MS` (220 ms) without touching the wall
     // clock.
@@ -1512,7 +1686,9 @@ fn the_pixel_party_loop_checks_the_gui_before_a_stale_state() {
 
     let mut state = clicking_state();
     state.gui_open = true;
-    let sense = StaticSense::new(Some(state)).with_cursor_visible();
+    let sense = StaticSense::new(Some(state))
+        .with_switches(&[super::PIXEL_PARTY_MODULE])
+        .with_cursor_visible();
     // Far older than `PIXEL_PARTY_STATE_FRESH_MS` (120 ms).
     clock.advance(Duration::from_secs(1));
 
@@ -1687,7 +1863,8 @@ fn the_aim_loop_does_not_move_while_the_mouse_is_unobservable() {
 
     let input = FakeInput::new();
     input.set_mouse_unobservable(true);
-    let sense = StaticSense::new(Some(aim_target_state()));
+    let sense =
+        StaticSense::new(Some(aim_target_state())).with_switches(&[super::AIM_ASSIST_MODULE]);
     let mut controller = crate::aim_assist::AimAssistMotionController::new();
 
     super::aim::run(
@@ -1730,7 +1907,8 @@ fn the_aim_loop_recovers_when_the_mouse_becomes_observable() {
     sleeper.attach(loop_runtime.token().clone());
     let token = loop_runtime.token().clone();
 
-    let sense = StaticSense::new(Some(aim_target_state()));
+    let sense =
+        StaticSense::new(Some(aim_target_state())).with_switches(&[super::AIM_ASSIST_MODULE]);
     let mut controller = crate::aim_assist::AimAssistMotionController::new();
 
     super::aim::run(
@@ -1762,7 +1940,8 @@ fn the_aim_loop_still_needs_the_hold_when_the_mouse_is_observable() {
     let input = FakeInput::new();
     // Observable and provably *not* held: the guard is unchanged.
     input.set_left_down(false);
-    let sense = StaticSense::new(Some(aim_target_state()));
+    let sense =
+        StaticSense::new(Some(aim_target_state())).with_switches(&[super::AIM_ASSIST_MODULE]);
     let mut controller = crate::aim_assist::AimAssistMotionController::new();
 
     super::aim::run(
@@ -1789,7 +1968,8 @@ fn auto_left_clicking_licenses_the_aim_loop_without_an_observation() {
 
     let input = FakeInput::new();
     input.set_mouse_unobservable(true);
-    let sense = StaticSense::new(Some(aim_target_state()));
+    let sense =
+        StaticSense::new(Some(aim_target_state())).with_switches(&[super::AIM_ASSIST_MODULE]);
     let mut controller = crate::aim_assist::AimAssistMotionController::new();
 
     super::aim::run(
@@ -1852,7 +2032,8 @@ fn the_triggerbot_does_not_fire_while_the_mouse_is_unobservable() {
 
     let input = FakeInput::new();
     input.set_mouse_unobservable(true);
-    let sense = LiveSense::new(triggerbot_target_state(), &clock);
+    let sense = LiveSense::new(triggerbot_target_state(), &clock)
+        .with_switches(&[super::TRIGGERBOT_MODULE]);
 
     super::triggerbot::run(&loop_runtime, &sense, &input, &triggerbot_config(true));
 
@@ -1887,7 +2068,8 @@ fn the_triggerbot_recovers_when_the_mouse_becomes_observable() {
     sleeper.attach(loop_runtime.token().clone());
     let token = loop_runtime.token().clone();
 
-    let sense = LiveSense::new(triggerbot_target_state(), &clock);
+    let sense = LiveSense::new(triggerbot_target_state(), &clock)
+        .with_switches(&[super::TRIGGERBOT_MODULE]);
 
     super::triggerbot::run(&loop_runtime, &sense, backend, &triggerbot_config(true));
 
@@ -1912,11 +2094,753 @@ fn the_triggerbot_ignores_an_unobservable_mouse_when_the_hold_guard_is_off() {
 
     let input = FakeInput::new();
     input.set_mouse_unobservable(true);
-    let sense = LiveSense::new(triggerbot_target_state(), &clock);
+    let sense = LiveSense::new(triggerbot_target_state(), &clock)
+        .with_switches(&[super::TRIGGERBOT_MODULE]);
 
     // `require_click` is what needs the observation; with it off the trigger does
     // not over-block.
     super::triggerbot::run(&loop_runtime, &sense, &input, &triggerbot_config(false));
 
     assert_eq!(input.click_count(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// The two container bodies (`ChestStealerController.cs:143-207`,
+// `RefillController.cs:143-296`).
+//
+// Neither has a click cadence or a hold-to-click gate: each maps one container slot through
+// the window's client rect, holds a synthetic Shift, presses and releases, and then blocks
+// that slot for its retry cooldown (`:77` at 85 ms, `RefillController.cs:83` at 150 ms). What
+// they read per tick is the client rect and the container state, so the fixture below scripts
+// both — a sequence, not a race, which is how "a cooldown survives a tick with no rect" can be
+// asserted at all.
+// ---------------------------------------------------------------------------
+
+/// One call a container body made into the input backend, in order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ContainerCall {
+    /// `move_to(x, y)`, the absolute placement `SetCursorPos` is
+    /// (`ChestStealerController.cs:305`, `RefillController.cs:247`).
+    MoveTo(f32, f32),
+    /// `button_down` (`down: true`) or `button_up`.
+    Button {
+        /// Which button.
+        button: MouseButton,
+        /// Down versus up.
+        down: bool,
+    },
+    /// `key_down`/`key_up` of the synthetic Shift.
+    Key {
+        /// Which key.
+        key: Key,
+        /// Down versus up.
+        down: bool,
+    },
+}
+
+/// The input surface both container bodies need, recording instead of injecting.
+///
+/// The shared [`FakeInput`](crate::testing::FakeInput) implements `click` and `move_relative`,
+/// which is what the click engines call; a container body uses absolute placement, the
+/// press/release pair and the synthetic Shift instead, and it asks `probe_key_state(Shift)`
+/// whether the user is already holding one. Recording all of it is what makes "pressed and
+/// released Shift", "moved onto that slot" and "pressed at all" assertions rather than
+/// inferences.
+struct ContainerInput {
+    /// Every call, with the instant the loop made it, so a cooldown is a difference of two
+    /// readings on the loop's own clock.
+    calls: std::sync::Mutex<Vec<(Instant, ContainerCall)>>,
+    /// What `mouse_position` answers: where the cursor is before the first move.
+    cursor: (i32, i32),
+    /// Whether the *user* is holding Shift, which is what the probe reports.
+    real_shift: AtomicBool,
+    /// The press this run stops on.
+    cancel_after_presses: usize,
+    /// The loop's token, attached once the runtime exists.
+    token: std::sync::Mutex<Option<CancelToken>>,
+    clock: Arc<VirtualClock>,
+}
+
+impl ContainerInput {
+    /// Nothing recorded, the cursor at the origin, the user not holding Shift.
+    fn new(clock: &Arc<VirtualClock>) -> Self {
+        Self {
+            calls: std::sync::Mutex::new(Vec::new()),
+            cursor: (0, 0),
+            real_shift: AtomicBool::new(false),
+            cancel_after_presses: usize::MAX,
+            token: std::sync::Mutex::new(None),
+            clock: Arc::clone(clock),
+        }
+    }
+
+    /// Ends the run on the `presses`-th left press.
+    ///
+    /// A press count rather than a sleep count: the body sleeps a variable number of times per
+    /// click (the settle, the hold, and one or more polls while a slot cools), so counting
+    /// sleeps would tie the test to the RNG's draw. Cancelling from inside the press stops the
+    /// body on the click under test, exactly where the assertion wants it.
+    fn cancel_after_presses(mut self, presses: usize) -> Self {
+        self.cancel_after_presses = presses;
+        self
+    }
+
+    /// Attaches the loop's token, so a recorded press can stop it.
+    fn attach(&self, token: CancelToken) {
+        *self.token.lock().expect("token") = Some(token);
+    }
+
+    /// Says the user is holding Shift themselves, which `EnsureShiftHeld` must leave alone.
+    fn hold_shift(&self, down: bool) {
+        self.real_shift.store(down, Ordering::Release);
+    }
+
+    fn record(&self, call: ContainerCall) {
+        let at = self.clock.now();
+        let presses = {
+            let mut calls = self.calls.lock().expect("calls");
+            calls.push((at, call));
+            calls
+                .iter()
+                .filter(|(_, call)| matches!(call, ContainerCall::Button { down: true, .. }))
+                .count()
+        };
+        if presses >= self.cancel_after_presses {
+            if let Some(token) = self.token.lock().expect("token").as_ref() {
+                token.cancel();
+            }
+        }
+    }
+
+    /// The calls in order, without their timestamps.
+    fn calls(&self) -> Vec<ContainerCall> {
+        self.calls
+            .lock()
+            .expect("calls")
+            .iter()
+            .map(|(_, call)| *call)
+            .collect()
+    }
+
+    /// When each left press landed, on the loop's clock.
+    fn presses(&self) -> Vec<Instant> {
+        self.calls
+            .lock()
+            .expect("calls")
+            .iter()
+            .filter(|(_, call)| matches!(call, ContainerCall::Button { down: true, .. }))
+            .map(|(at, _)| *at)
+            .collect()
+    }
+
+    /// Where the pointer was placed, in order.
+    fn moves(&self) -> Vec<(f32, f32)> {
+        self.calls
+            .lock()
+            .expect("calls")
+            .iter()
+            .filter_map(|(_, call)| match call {
+                ContainerCall::MoveTo(x, y) => Some((*x, *y)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The Shift transitions, in order, as `true` for a press.
+    fn shift_edges(&self) -> Vec<bool> {
+        self.calls
+            .lock()
+            .expect("calls")
+            .iter()
+            .filter_map(|(_, call)| match call {
+                ContainerCall::Key {
+                    key: Key::Shift,
+                    down,
+                } => Some(*down),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+impl InputBackend for ContainerInput {
+    fn probe_mouse_state(&self) -> Option<MouseState> {
+        Some(MouseState::default())
+    }
+
+    /// `GetAsyncKeyState(VK_SHIFT)`: observable, and up unless the test says the user holds it.
+    fn probe_key_state(&self, key: Key) -> Option<bool> {
+        Some(key == Key::Shift && self.real_shift.load(Ordering::Acquire))
+    }
+
+    fn mouse_state(&self) -> MouseState {
+        MouseState::default()
+    }
+
+    fn key_state(&self, key: Key) -> bool {
+        key == Key::Shift && self.real_shift.load(Ordering::Acquire)
+    }
+
+    fn click(&self, button: MouseButton) -> Result<(), aoko_platform::PlatformError> {
+        self.record(ContainerCall::Button { button, down: true });
+        Ok(())
+    }
+
+    fn move_relative(&self, _dx: i32, _dy: i32) -> Result<(), aoko_platform::PlatformError> {
+        Ok(())
+    }
+
+    fn move_to(&self, x: f32, y: f32) -> Result<(), aoko_platform::PlatformError> {
+        self.record(ContainerCall::MoveTo(x, y));
+        Ok(())
+    }
+
+    fn key_press(&self, key: Key) -> Result<(), aoko_platform::PlatformError> {
+        self.record(ContainerCall::Key { key, down: true });
+        self.record(ContainerCall::Key { key, down: false });
+        Ok(())
+    }
+
+    fn key_down(&self, key: Key) -> Result<(), aoko_platform::PlatformError> {
+        self.record(ContainerCall::Key { key, down: true });
+        Ok(())
+    }
+
+    fn key_up(&self, key: Key) -> Result<(), aoko_platform::PlatformError> {
+        self.record(ContainerCall::Key { key, down: false });
+        Ok(())
+    }
+
+    fn button_down(&self, button: MouseButton) -> Result<(), aoko_platform::PlatformError> {
+        self.record(ContainerCall::Button { button, down: true });
+        Ok(())
+    }
+
+    fn button_up(&self, button: MouseButton) -> Result<(), aoko_platform::PlatformError> {
+        self.record(ContainerCall::Button {
+            button,
+            down: false,
+        });
+        Ok(())
+    }
+
+    fn poll_events(
+        &self,
+        _out: &mut Vec<aoko_platform::InputEvent>,
+    ) -> Result<(), aoko_platform::PlatformError> {
+        Ok(())
+    }
+
+    fn mouse_position(&self) -> Option<(i32, i32)> {
+        Some(self.cursor)
+    }
+}
+
+/// A sense the container bodies can be driven through: one state and one client rect per tick.
+///
+/// The switch set is explicit and **starts empty**, so a body can only run because a test named
+/// its module. Both scripts answer their last entry once they run out, so a test writes the
+/// ticks it cares about and lets the rest repeat.
+struct ContainerSense {
+    clock: Arc<VirtualClock>,
+    /// The container state per tick.
+    states: Vec<GameState>,
+    /// How many `snapshot` calls were served.
+    state_reads: AtomicUsize,
+    /// The window's client rect per tick; `None` is the window that reports nothing.
+    rects: Vec<Option<crate::chest_stealer::ScreenRect>>,
+    /// How many `client_rect` calls were served.
+    rect_reads: AtomicUsize,
+    /// The modules this session has on.
+    switches: Vec<&'static str>,
+}
+
+impl ContainerSense {
+    /// One state and one rect for every tick, with `switches` on.
+    fn new(clock: &Arc<VirtualClock>, state: GameState, switches: &[&'static str]) -> Self {
+        Self::scripted(clock, vec![state], vec![Some(client_rect())]).with_switches(switches)
+    }
+
+    /// A per-tick script: `states` and `rects` are read one entry per tick, last one repeating.
+    fn scripted(
+        clock: &Arc<VirtualClock>,
+        states: Vec<GameState>,
+        rects: Vec<Option<crate::chest_stealer::ScreenRect>>,
+    ) -> Self {
+        assert!(!states.is_empty(), "a container sense needs a state");
+        assert!(!rects.is_empty(), "a container sense needs a rect script");
+        Self {
+            clock: Arc::clone(clock),
+            states,
+            state_reads: AtomicUsize::new(0),
+            rects,
+            rect_reads: AtomicUsize::new(0),
+            switches: Vec::new(),
+        }
+    }
+
+    /// The modules that are on.
+    fn with_switches(mut self, switches: &[&'static str]) -> Self {
+        self.switches = switches.to_vec();
+        self
+    }
+
+    /// The next scripted entry, clamped at the last one.
+    fn next<'a, T>(reads: &AtomicUsize, script: &'a [T]) -> &'a T {
+        &script[reads.fetch_add(1, Ordering::AcqRel).min(script.len() - 1)]
+    }
+}
+
+impl LoopSense for ContainerSense {
+    fn snapshot(&self) -> Option<Arc<crate::app::StateSnapshot>> {
+        let index = self
+            .state_reads
+            .fetch_add(1, Ordering::AcqRel)
+            .min(self.states.len() - 1);
+        Some(Arc::new(crate::app::StateSnapshot {
+            state: Arc::new(self.states[index].clone()),
+            at: self.clock.now(),
+        }))
+    }
+
+    fn is_connected(&self) -> bool {
+        true
+    }
+
+    fn is_injected(&self) -> bool {
+        true
+    }
+
+    fn minecraft_active(&self) -> bool {
+        true
+    }
+
+    fn cursor_visible(&self) -> bool {
+        false
+    }
+
+    fn supports_module(&self, _module: &str) -> bool {
+        true
+    }
+
+    fn supports_state_field(&self, _field: &str) -> bool {
+        true
+    }
+
+    fn framebuffer_size(&self) -> Option<(i32, i32)> {
+        Some((SCREEN_WIDTH, SCREEN_HEIGHT))
+    }
+
+    fn client_rect(&self) -> Option<crate::chest_stealer::ScreenRect> {
+        *Self::next(&self.rect_reads, &self.rects)
+    }
+
+    /// Always fresh, stamped with the loop's own clock: these tests are about slot choice and
+    /// retry cooldowns, not about the freshness term of the gate.
+    fn state_age_ms(&self, _now: Instant) -> Option<u64> {
+        Some(0)
+    }
+
+    fn module_enabled(&self, module: &str) -> bool {
+        self.switches.contains(&module)
+    }
+
+    fn loop_configs(&self) -> Option<super::ClickerLoopConfigs> {
+        None
+    }
+
+    fn physical_mouse(&self) -> MouseState {
+        MouseState::default()
+    }
+}
+
+/// A chest state the stealer accepts: a physical chest, `ready`, with `(x, y)` slots.
+///
+/// `guiOpen` is what the gate's `GuiOpen || IsCursorVisible` term needs, and `is_connected`
+/// plus `in_world` are the two state facts the body is not told apart from the snapshot.
+fn chest_state(window_id: i32, slots: &[(i32, i32)]) -> GameState {
+    GameState {
+        is_connected: true,
+        in_world: true,
+        gui_open: true,
+        health: 20.0,
+        chest_stealer_state: Some(aoko_protocol::state::ChestStealerState {
+            ready: true,
+            physical: true,
+            window_id,
+            screen_width: SCREEN_WIDTH,
+            screen_height: SCREEN_HEIGHT,
+            slots: container_slots(slots),
+        }),
+        ..GameState::default()
+    }
+}
+
+/// The refill equivalent: the survival inventory's healing slots (`RefillController.cs:155-156`).
+fn refill_state(window_id: i32, slots: &[(i32, i32)]) -> GameState {
+    GameState {
+        is_connected: true,
+        in_world: true,
+        gui_open: true,
+        health: 20.0,
+        refill_state: Some(aoko_protocol::state::RefillState {
+            ready: true,
+            window_id,
+            screen_width: SCREEN_WIDTH,
+            screen_height: SCREEN_HEIGHT,
+            slots: container_slots(slots),
+        }),
+        ..GameState::default()
+    }
+}
+
+/// `(x, y)` pairs as the bridge's slot list, numbered from one.
+fn container_slots(slots: &[(i32, i32)]) -> Vec<aoko_protocol::state::ChestStealerSlot> {
+    slots
+        .iter()
+        .enumerate()
+        .map(|(index, (x, y))| aoko_protocol::state::ChestStealerSlot {
+            index: i32::try_from(index).expect("a test slot list fits in i32"),
+            slot_number: i32::try_from(index).expect("a test slot list fits in i32") + 1,
+            x: *x,
+            y: *y,
+        })
+        .collect()
+}
+
+/// A container runtime, its recording input and the sleeper that bounds the run.
+///
+/// `presses` is where the run stops (see [`ContainerInput::cancel_after_presses`]); `sleeps` is
+/// the budget that turns "the body never clicked again" into a failing assertion instead of a
+/// hung test. Both cancellations end the same token, and either one is enough.
+fn container_runtime(
+    clock: &Arc<VirtualClock>,
+    presses: usize,
+    sleeps: u32,
+) -> (LoopRuntime, Arc<ContainerInput>, Arc<CancelAfterSleeper>) {
+    let sleeper = Arc::new(CancelAfterSleeper::new(clock.clone(), sleeps));
+    let loop_runtime = LoopRuntime::new(
+        clock.clone(),
+        sleeper.clone(),
+        Box::new(SplitMix64::new(0x00C0_57EA)),
+    );
+    sleeper.attach(loop_runtime.token().clone());
+
+    let input = Arc::new(ContainerInput::new(clock).cancel_after_presses(presses));
+    input.attach(loop_runtime.token().clone());
+    (loop_runtime, input, sleeper)
+}
+
+/// `ChestStealerDelayMs` at its floor (`:249`, clamped 50..=500), so the cadence arithmetic in
+/// these tests is the interval clamp and nothing else.
+fn chest_config() -> super::chest_stealer::ChestStealerLoopConfig {
+    super::chest_stealer::ChestStealerLoopConfig {
+        delay_ms: 50,
+        menu_check: false,
+    }
+}
+
+/// `RefillDelayMs` at a value above the retry cooldown: with 120 ms the body would re-click a
+/// 150 ms block after the wait, which is exactly the tick the cooldown tests need.
+fn refill_config() -> super::refill::RefillLoopConfig {
+    super::refill::RefillLoopConfig { delay_ms: 120 }
+}
+
+/// Every press landed with the synthetic Shift down, and the body gave it back at the end.
+///
+/// `EnsureShiftHeld` *re-sends* an owned press rather than skipping it (`:300-316`), so two
+/// clicks in one container legitimately carry two `key_down`s and one `key_up`. This walks the
+/// calls and checks the invariant instead of counting them.
+fn assert_shift_held_through_the_presses(input: &ContainerInput) {
+    let mut held = false;
+    let mut presses = 0;
+    for call in input.calls() {
+        match call {
+            ContainerCall::Key {
+                key: Key::Shift,
+                down,
+            } => held = down,
+            ContainerCall::Button {
+                button: MouseButton::Left,
+                down: true,
+            } => {
+                assert!(held, "a press landed without the synthetic Shift held");
+                presses += 1;
+            }
+            _ => {}
+        }
+    }
+    assert!(presses > 0, "the body never pressed");
+    assert!(!held, "the body left the synthetic Shift down");
+}
+
+#[test]
+fn the_chest_stealer_clicks_the_nearest_slot_and_holds_shift() {
+    let clock = Arc::new(VirtualClock::new());
+    let (loop_runtime, input, _sleeper) = container_runtime(&clock, 2, 200);
+    // Two slots, the cursor at the origin: the near one is (200, 200) and, once that is
+    // cooling, the far one is next. A body that ignored the cooldown would click the same slot
+    // twice, which is what the two moves below distinguish.
+    let sense = ContainerSense::new(
+        &clock,
+        chest_state(7, &[(200, 200), (1200, 700)]),
+        &[super::CHEST_STEALER_MODULE],
+    );
+
+    super::chest_stealer::run(&loop_runtime, &sense, input.as_ref(), &chest_config());
+
+    let moves = input.moves();
+    assert_eq!(moves.len(), 2, "two presses, one placement each: {moves:?}");
+    // `CURSOR_JITTER_PX` is 2 (`RefillController.cs:46`), so a mapped slot lands within it.
+    assert!(
+        (moves[0].0 - 200.0).abs() <= 2.0 && (moves[0].1 - 200.0).abs() <= 2.0,
+        "the nearer slot was not chosen: {moves:?}"
+    );
+    assert!(
+        (moves[1].0 - 1200.0).abs() <= 2.0 && (moves[1].1 - 700.0).abs() <= 2.0,
+        "the second click did not move on to the other live slot: {moves:?}"
+    );
+
+    // `EnsureShiftHeld` (`:300-316`) before the press and `ReleaseSyntheticShift`
+    // (`:318-326`) when the body ends.
+    assert_shift_held_through_the_presses(&input);
+    assert!(
+        input.calls().iter().any(|call| matches!(
+            call,
+            ContainerCall::Button {
+                button: MouseButton::Left,
+                down: true
+            }
+        )),
+        "the click is a left press"
+    );
+}
+
+#[test]
+fn the_chest_stealer_waits_out_the_slot_retry_cooldown() {
+    let clock = Arc::new(VirtualClock::new());
+    let (loop_runtime, input, _sleeper) = container_runtime(&clock, 2, 400);
+    // One slot, so the only way to press twice is to wait for its block to expire.
+    let sense = ContainerSense::new(
+        &clock,
+        chest_state(7, &[(200, 200)]),
+        &[super::CHEST_STEALER_MODULE],
+    );
+
+    super::chest_stealer::run(&loop_runtime, &sense, input.as_ref(), &chest_config());
+
+    let presses = input.presses();
+    assert_eq!(presses.len(), 2, "the slot came back exactly once");
+    let gap = presses[1].saturating_duration_since(presses[0]);
+    assert!(
+        gap >= Duration::from_millis(crate::chest_stealer::SLOT_RETRY_COOLDOWN_MS),
+        "the same slot was pressed again after {gap:?}, inside its 85 ms block"
+    );
+}
+
+#[test]
+fn a_new_container_window_clears_the_chest_stealers_retry_blocks() {
+    let clock = Arc::new(VirtualClock::new());
+    let (loop_runtime, input, _sleeper) = container_runtime(&clock, 2, 400);
+    // The second tick opens a different container, which is `:178-185`: the retry blocks belong
+    // to the window they were recorded in, so the same slot is fair game again immediately.
+    let sense = ContainerSense::scripted(
+        &clock,
+        vec![chest_state(7, &[(200, 200)]), chest_state(9, &[(200, 200)])],
+        vec![Some(client_rect())],
+    )
+    .with_switches(&[super::CHEST_STEALER_MODULE]);
+
+    super::chest_stealer::run(&loop_runtime, &sense, input.as_ref(), &chest_config());
+
+    let presses = input.presses();
+    assert_eq!(presses.len(), 2);
+    let gap = presses[1].saturating_duration_since(presses[0]);
+    assert!(
+        gap < Duration::from_millis(crate::chest_stealer::SLOT_RETRY_COOLDOWN_MS),
+        "a new container kept the old window's cooldowns: {gap:?}"
+    );
+}
+
+#[test]
+fn the_refill_waits_out_the_slot_retry_cooldown() {
+    let clock = Arc::new(VirtualClock::new());
+    let (loop_runtime, input, _sleeper) = container_runtime(&clock, 2, 600);
+    let sense = ContainerSense::new(
+        &clock,
+        refill_state(5, &[(300, 300)]),
+        &[super::REFILL_MODULE],
+    );
+
+    super::refill::run(&loop_runtime, &sense, input.as_ref(), &refill_config());
+
+    let presses = input.presses();
+    assert_eq!(presses.len(), 2, "the pot came back exactly once");
+    let gap = presses[1].saturating_duration_since(presses[0]);
+    assert!(
+        gap >= Duration::from_millis(crate::refill::SLOT_RETRY_COOLDOWN_MS),
+        "the same slot was pressed again after {gap:?}, inside its 150 ms block"
+    );
+    // The refill body presses and releases the synthetic Shift the same way the stealer does.
+    assert_shift_held_through_the_presses(&input);
+    let moves = input.moves();
+    assert_eq!(moves.len(), 2);
+    assert!(
+        (moves[0].0 - 300.0).abs() <= 2.0 && (moves[0].1 - 300.0).abs() <= 2.0,
+        "the only pot was not the target: {moves:?}"
+    );
+}
+
+#[test]
+fn a_missing_client_rect_keeps_the_refills_retry_blocks() {
+    let clock = Arc::new(VirtualClock::new());
+    let (loop_runtime, input, _sleeper) = container_runtime(&clock, 2, 600);
+    // Tick two is the window that reports no client area (`RefillController.cs:167-172`). It is
+    // transient: the body releases the synthetic Shift and waits 20 ms, and the cooldown it
+    // recorded on tick one has to survive, or the same pot is clicked inside its 150 ms block.
+    let sense = ContainerSense::scripted(
+        &clock,
+        vec![refill_state(5, &[(300, 300)])],
+        vec![Some(client_rect()), None, Some(client_rect())],
+    )
+    .with_switches(&[super::REFILL_MODULE]);
+
+    super::refill::run(&loop_runtime, &sense, input.as_ref(), &refill_config());
+
+    let presses = input.presses();
+    assert_eq!(presses.len(), 2, "the tick with no rect clicked anyway");
+    let gap = presses[1].saturating_duration_since(presses[0]);
+    assert!(
+        gap >= Duration::from_millis(crate::refill::SLOT_RETRY_COOLDOWN_MS),
+        "the missing rect forgot the slot's cooldown: pressed again after {gap:?}"
+    );
+    assert_eq!(
+        input.shift_edges(),
+        vec![true, false, true, false],
+        "the wait released the synthetic Shift and the next click took it again"
+    );
+}
+
+/// A missing client rect is a pause, not a fresh container: it clicks nothing and the slot keeps
+/// its block.
+///
+/// The managed `GetMinecraftClientRectOnScreen()` returning nothing was not one of the gate's
+/// failures (`ChestStealerController.cs:157-176`): the body released the synthetic Shift and
+/// waited, and `:190-192` pruned the retry blocks against the live slots instead of clearing
+/// them. This pins the observable half — the gap presses nothing, gives the Shift back, and the
+/// next press lands only after the slot's 85 ms block has run out.
+///
+/// The block is spent by then however the gap is handled: the body cannot look again before
+/// `interval + IDLE_POLL_MS`, and that is 87 ms at the shortest cadence (`next_interval_ms`
+/// clamps its base at 50 and draws at least -8), above [`SLOT_RETRY_COOLDOWN_MS`]. So unlike the
+/// refill's the same shape cannot fail on a regression that clears the blocks; the retention is
+/// pinned where it lives, in the missing-rect branch of [`super::chest_stealer::run`].
+#[test]
+fn a_missing_client_rect_keeps_the_chest_stealers_retry_blocks() {
+    let clock = Arc::new(VirtualClock::new());
+    let (loop_runtime, input, _sleeper) = container_runtime(&clock, 2, 400);
+    // One slot, so the only way to press twice is to wait for its block to expire, and one
+    // missing rect in the middle, which is the window the block has to outlive.
+    let sense = ContainerSense::scripted(
+        &clock,
+        vec![chest_state(7, &[(200, 200)])],
+        vec![Some(client_rect()), None, Some(client_rect())],
+    )
+    .with_switches(&[super::CHEST_STEALER_MODULE]);
+
+    super::chest_stealer::run(&loop_runtime, &sense, input.as_ref(), &chest_config());
+
+    let presses = input.presses();
+    assert_eq!(presses.len(), 2, "the tick with no rect clicked anyway");
+    let gap = presses[1].saturating_duration_since(presses[0]);
+    assert!(
+        gap >= Duration::from_millis(crate::chest_stealer::SLOT_RETRY_COOLDOWN_MS),
+        "the missing rect forgot the slot's cooldown: pressed again after {gap:?}"
+    );
+    assert_eq!(
+        input.moves().len(),
+        2,
+        "a placement was made for the tick that had no rect"
+    );
+    assert_eq!(
+        input.shift_edges(),
+        vec![true, false, true, false],
+        "the wait released the synthetic Shift and the next click took it again"
+    );
+}
+
+#[test]
+fn the_chest_stealer_parks_while_its_module_is_off() {
+    let clock = Arc::new(VirtualClock::new());
+    // `MODULE_OFF_POLL` is 100 ms, four 25 ms slices: eight sleeps is two polls.
+    let (loop_runtime, input, sleeper) = container_runtime(&clock, 1, 8);
+    let switchless = ContainerSense::new(&clock, chest_state(7, &[(200, 200)]), &[]);
+
+    super::chest_stealer::run(&loop_runtime, &switchless, input.as_ref(), &chest_config());
+
+    assert_eq!(input.calls(), Vec::new(), "a switched-off module clicked");
+    assert_eq!(sleeper.sleeps(), 8, "the body parked at MODULE_OFF_POLL");
+}
+
+#[test]
+fn the_refill_parks_while_its_module_is_off() {
+    let clock = Arc::new(VirtualClock::new());
+    let (loop_runtime, input, sleeper) = container_runtime(&clock, 1, 8);
+    let switchless = ContainerSense::new(&clock, refill_state(5, &[(300, 300)]), &[]);
+
+    super::refill::run(&loop_runtime, &switchless, input.as_ref(), &refill_config());
+
+    assert_eq!(input.calls(), Vec::new(), "a switched-off module clicked");
+    assert_eq!(sleeper.sleeps(), 8, "the body parked at MODULE_OFF_POLL");
+}
+
+#[test]
+fn the_chest_stealer_waits_without_a_client_rect_instead_of_clicking() {
+    let clock = Arc::new(VirtualClock::new());
+    // `IDLE_POLL_MS` is 45 ms, which the 25 ms cancel slice splits in two: four sleeps is two
+    // polls, and neither may reach the input.
+    let sleeper = Arc::new(CancelAfterSleeper::new(clock.clone(), 4));
+    let loop_runtime = LoopRuntime::new(
+        clock.clone(),
+        sleeper.clone(),
+        Box::new(SplitMix64::new(0x00C0_57EB)),
+    );
+    sleeper.attach(loop_runtime.token().clone());
+
+    let sense = StaticSense::new(Some(chest_state(7, &[(200, 200)])))
+        .without_rect()
+        .with_switches(&[super::CHEST_STEALER_MODULE]);
+    let input = ContainerInput::new(&clock);
+
+    super::chest_stealer::run(&loop_runtime, &sense, &input, &chest_config());
+
+    assert_eq!(
+        input.calls(),
+        Vec::new(),
+        "a slot was clicked at a position nothing could map"
+    );
+    assert_eq!(sleeper.sleeps(), 4, "the body parked at IDLE_POLL_MS");
+}
+
+#[test]
+fn the_refill_never_claims_a_genuine_shift_press() {
+    let clock = Arc::new(VirtualClock::new());
+    let (loop_runtime, input, _sleeper) = container_runtime(&clock, 1, 200);
+    let sense = ContainerSense::new(
+        &clock,
+        refill_state(5, &[(300, 300)]),
+        &[super::REFILL_MODULE],
+    );
+    // The user is holding Shift themselves: `EnsureShiftHeld` short-circuits on a genuine press
+    // (`RefillController.cs:300-316`), so the body must send neither a press nor a release.
+    input.hold_shift(true);
+
+    super::refill::run(&loop_runtime, &sense, input.as_ref(), &refill_config());
+
+    assert_eq!(input.presses().len(), 1, "the pot was still clicked");
+    assert!(
+        input.shift_edges().is_empty(),
+        "the body claimed a Shift the user was holding: {:?}",
+        input.shift_edges()
+    );
 }

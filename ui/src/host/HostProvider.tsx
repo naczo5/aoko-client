@@ -4,6 +4,16 @@
 // stores the refusal instead of throwing, and the caller repaints from the document the host
 // returned — never from the value it asked for. That is the rule that keeps a slider honest:
 // `update_profile` clamps, and the clamped document is what comes back.
+//
+// `state` is replaced on every `aoko://state` tick, twenty times a second, so the object this
+// hook returns is new on every tick too. It is a document to render, never a dependency: an
+// effect that lists `host` in its dependency array fires its command at the tick rate, which is
+// what turned the window picker into a `list_targets` storm. `run`, `api`, `reload` and the
+// adopters below never change identity, and those are what an effect may depend on.
+//
+// The refusal slot is one slot, and only a foreground action clears it. A read — a bootstrap
+// reload, a target list — can report a failure but never wipes one, or the next successful poll
+// would erase the injection error within fifty milliseconds of it appearing.
 
 import {
   createContext,
@@ -27,6 +37,16 @@ import type {
 } from '../ipc/contract';
 import { host as defaultHost, type HostApi } from './index';
 
+/** What to keep, or let go, when one call finishes. */
+export interface RunOptions {
+  /**
+   * Leave the refusal slot alone on success. Every read passes this: only a foreground action
+   * supersedes the refusal a previous action raised, or a poll that succeeds would hide a
+   * failure the user has not read yet.
+   */
+  readonly keepsRefusal?: boolean;
+}
+
 /** What the window needs from the host. */
 export interface HostView {
   readonly api: HostApi;
@@ -36,7 +56,11 @@ export interface HostView {
   /** The keybind target a capture is armed for, if any. */
   readonly capturing: string | null;
   /** Runs one call, capturing a refusal instead of throwing. */
-  readonly run: <T>(call: () => Promise<T>, onValue?: (value: T) => void) => Promise<void>;
+  readonly run: <T>(
+    call: () => Promise<T>,
+    onValue?: (value: T) => void,
+    options?: RunOptions,
+  ) => Promise<void>;
   readonly dismiss: () => void;
   readonly reload: () => Promise<void>;
   /** Arms a capture for `target` (a module id, or `action:autoRod`). */
@@ -73,13 +97,19 @@ export function HostProvider({
   }, []);
 
   const run = useCallback(
-    async <T,>(call: () => Promise<T>, onValue?: (value: T) => void): Promise<void> => {
+    async <T,>(
+      call: () => Promise<T>,
+      onValue?: (value: T) => void,
+      options?: RunOptions,
+    ): Promise<void> => {
       try {
         const value = await call();
         if (!mounted.current) {
           return;
         }
-        setError(null);
+        if (options?.keepsRefusal !== true) {
+          setError(null);
+        }
         onValue?.(value);
       } catch (thrown) {
         if (mounted.current) {
@@ -91,10 +121,14 @@ export function HostProvider({
   );
 
   const reload = useCallback(async () => {
-    await run(api.bootstrap, (value) => {
-      setBootstrap(value);
-      setState(value.state);
-    });
+    await run(
+      api.bootstrap,
+      (value) => {
+        setBootstrap(value);
+        setState(value.state);
+      },
+      { keepsRefusal: true },
+    );
   }, [api, run]);
 
   const capture = useCallback(

@@ -55,6 +55,7 @@ use aoko_protocol::capabilities::BridgeCapabilities;
 use aoko_protocol::commands::BridgeRequestIdSource;
 use aoko_protocol::module_catalog::EnabledFlag;
 use aoko_protocol::module_catalog::{self as module_catalog};
+use aoko_protocol::profile::Profile;
 use std::sync::Arc;
 use std::sync::RwLock;
 use std::time::Instant;
@@ -392,6 +393,45 @@ impl Runtime {
         }
     }
 
+    /// Adopts a whole profile: the controller's apply step, then the loop supervisor's.
+    ///
+    /// [`AppController::replace_profile`] is the managed `ApplyToClicker`: it normalises the
+    /// action binds and **seeds the switch set** from the profile, so a loaded config can turn a
+    /// module on or off. That is the half a settings edit does not do, and it is why this cannot
+    /// be a plain `controller().replace_profile(profile)` call: the switches are written behind
+    /// the supervisor's back, and only `Runtime::reconcile_loops` turns them into a running
+    /// bundle. Without that second call a profile that enables the chest stealer left the
+    /// switches on and every body parked — the module was "on" and nothing clicked until some
+    /// unrelated press happened to reconcile again.
+    ///
+    /// Only a named config takes this path (`load_config`): it is an *apply*, and
+    /// [`AppController::replace_profile`] seeds the switch set from the profile, which is what
+    /// makes a config that turns a module off stop it. A settings edit is
+    /// [`Runtime::patch_profile`] instead, because an edit must not touch the switches.
+    pub fn apply_profile(&mut self, profile: Profile) {
+        self.controller.replace_profile(profile);
+        self.reconcile_loops();
+    }
+
+    /// Adopts a settings edit in place: the controller's own update step, then the supervisor's.
+    ///
+    /// [`AppController::update_profile`] writes the one profile the controller holds and leaves
+    /// the live module switch set alone, which is what an edit means: a slider moved while the
+    /// AutoClicker is on must not turn it off. [`AppController::replace_profile`] — the path
+    /// [`Runtime::apply_profile`] takes — reseeds the switches from the profile it is handed, so
+    /// a patch routed through it wiped every switch a card press or a module key had set since
+    /// the profile was last adopted, and the bundle stopped under the user.
+    ///
+    /// The reconcile stays: Dev Mode turned off sweeps the `DevOnly` switches inside the
+    /// controller's update step, and the bundle has to follow that the same way a press does.
+    pub fn patch_profile(&mut self, profile: Profile) {
+        self.controller.update_profile(|current| {
+            *current = profile;
+            true
+        });
+        self.reconcile_loops();
+    }
+
     /// Flips one module's switch, returning whether the id named a module with a
     /// boolean behind it.
     ///
@@ -427,15 +467,15 @@ impl Runtime {
     /// bridge reports for `IsArmed`. There is no separate armed bit on the controller, so this flag
     /// is the only honest source and a second copy would be exactly the split this slice removes.
     ///
-    /// **This is a recorded deviation, not a bug to fix here.** Managed held two bits —
-    /// `IsArmed` and `LeftClickEnabled` (`Clicker.cs`) — so its `Disarm()` left the clicker
-    /// disarmed with left click still enabled, and its chip could say one thing while the other was
-    /// true. The port holds one. Two consequences follow and both are accepted: the title chip's
-    /// `armed` reports the left clicker rather than a separate arm state, and `PANIC_ON` turning this
-    /// flag on is the panic's own definition — it disarms by ending the session, not by clearing a
-    /// second bit that does not exist. Inventing that bit at this stage, to change what an existing
-    /// label counts, would be the larger change; the frame's `armed` is being moved onto this same
-    /// flag, so the chip and the wire will agree with each other even where both differ from managed.
+    /// **This is a recorded deviation.** Managed held two bits — `IsArmed` and
+    /// `LeftClickEnabled` (`Clicker.cs`) — so its `Disarm()` left the clicker disarmed with left
+    /// click still enabled, and its chip could say one thing while the other was true. The port
+    /// holds one, and two consequences follow. The title chip's `armed` reports the left clicker
+    /// rather than a separate arm state; and a panic leaves this flag **off**, because
+    /// [`Runtime::panic`] clears every loop-driving switch beside the bundle it stopped
+    /// (`crate::clicker::toggles::PANIC_ON` alone would leave it on, and a single bit cannot say
+    /// armed while no body exists to click). The frame's `armed` reads this same flag, so the
+    /// chip and the wire agree with each other even where both differ from managed.
     #[must_use]
     pub fn armed(&self) -> bool {
         self.controller.is_module_enabled(EnabledFlag::LeftClick)

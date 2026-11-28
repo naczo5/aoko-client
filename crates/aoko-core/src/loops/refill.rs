@@ -28,8 +28,9 @@
 //!   (`:159-163`), where the chest stealer does both (`ChestStealerController.cs:178-185`).
 //! * The wait is `Math.Max(1, RefillDelayMs - clickElapsedMs)` (`:230`) — a fixed cadence off
 //!   the configured delay, not the chest stealer's distance-adaptive interval.
-//! * No client rect means a 20 ms poll (`:167-172`); no live slot means a 30 ms poll
-//!   (`:222-226`).
+//! * No client rect means a [`NO_RECT_POLL_MS`] poll (`:167-172`) that **keeps** the retry
+//!   blocks, where no live slot means a [`NO_SLOT_POLL_MS`] poll (`:222-226`). A window that
+//!   reads empty for a frame is transient; the cooldowns it recorded still stand.
 //!
 //! The Shift ownership rule, the click shape and the per-slot cooldown come from
 //! [`crate::refill`], which is where the managed constants for them live.
@@ -95,9 +96,14 @@ pub fn run(
 
         // The slot geometry is mapped through the window's client rect
         // (`RefillController.cs:167-172`, `:241-247`).
+        //
+        // A rect that reads empty for a frame is transient, not a closed gate: the managed body
+        // waited [`NO_RECT_POLL_MS`] and kept its retry blocks (`:189-194`), so the slot it just
+        // clicked stays cooling for its full [`crate::refill::SLOT_RETRY_COOLDOWN_MS`]. Clearing
+        // them here brought that slot back a tick early and clicked it twice inside one
+        // cooldown, which is exactly what the block is for.
         let Some(rect) = sense.client_rect() else {
             release_shift(input, &mut shift);
-            window.reset(&mut blocked);
             if !runtime.park(Duration::from_millis(NO_RECT_POLL_MS)) {
                 break;
             }

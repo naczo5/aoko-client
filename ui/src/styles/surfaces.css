@@ -199,7 +199,8 @@
   white-space: nowrap;
 }
 
-.target__version {
+.target__version,
+.target__confidence {
   color: var(--dim-text);
   font-variant-numeric: tabular-nums;
 }

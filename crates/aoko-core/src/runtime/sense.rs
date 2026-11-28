@@ -21,11 +21,9 @@ use std::sync::RwLock;
 /// The read side of a loop body, over the controller's store, its switches and profile, and,
 /// when the capability report allows it, the platform's window surface.
 ///
-/// `crate::app::StoreSense` is the store-and-cursor implementation, but it is built over an
-/// `Arc<StateStore>` and [`AppController::store`] hands out `&StateStore`, so a
-/// `StoreSense` cannot be built here without a second store or a change in `aoko-core`. This
-/// is that read side over the controller, plus the three things the loops lost by not going
-/// through it: the module switch that owns each body
+/// This is the only implementation the shipped path builds, and it exists because the loops are
+/// also handed the things a bare [`StateStore`](crate::app::StateStore) does not carry: the
+/// module switch that owns each body
 /// ([`LoopSense::module_enabled`] → [`AppController::is_module_enabled`]), the clicker settings
 /// ([`LoopSense::loop_configs`] → [`AppController::with_profile`]), and the bridge's advertised
 /// module and state-field lists ([`Runtime::advertised_handle`]).

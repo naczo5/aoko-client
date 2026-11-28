@@ -328,7 +328,11 @@ export const MOCK_PROFILE: Record<string, unknown> = {
   blockEspTargets: [],
 };
 
-/** Two plausible targets: the real `WindowInspector` output shape. */
+/**
+ * Three plausible targets: the real `WindowInspector` output shape. `confidence` is the `u8`
+ * percentage Rust sends, not a `0..1` fraction — the mock has to carry the same unit or the
+ * screenshot gate would show a number the live window never can.
+ */
 export const MOCK_TARGETS: Target[] = [
   {
     pid: 4820,
@@ -336,7 +340,7 @@ export const MOCK_TARGETS: Target[] = [
     processName: 'java',
     client: 'Lunar',
     version: '1.8.9',
-    confidence: 0.94,
+    confidence: 94,
     reason: 'window title names a known client and version',
     label: 'Lunar Client 1.8.9',
     likely: true,
@@ -347,7 +351,7 @@ export const MOCK_TARGETS: Target[] = [
     processName: 'javaw',
     client: 'Vanilla',
     version: '1.21.4',
-    confidence: 0.71,
+    confidence: 71,
     reason: 'window title names Minecraft without a client brand',
     label: 'Minecraft 1.21.4',
     likely: true,
@@ -358,7 +362,7 @@ export const MOCK_TARGETS: Target[] = [
     processName: 'notepad.exe',
     client: '',
     version: null,
-    confidence: 0.0,
+    confidence: 0,
     reason: 'no Java process and no Minecraft window title',
     label: 'Untitled - Notepad',
     likely: false,

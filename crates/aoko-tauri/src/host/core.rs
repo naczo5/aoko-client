@@ -6,11 +6,32 @@
 //! in `aoko-core` polls on its own, which is what lets the same runtime be driven by this
 //! thread, by the GPUI shell's frame, or by a test's step clock.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Instant;
 
 use aoko_core::runtime::{KeyCapture, Runtime};
 
 use crate::host::profiles::{AutoSaver, Configs};
+
+/// The app-close request, called from the tick thread.
+pub type CloseSink = Arc<dyn Fn() + Send + Sync + 'static>;
+
+/// Whether the window could show the last state event, shared by the emitter and the drain.
+///
+/// The emitter writes it outside the host mutex; `Core::take_captured` reads it inside the
+/// lock. An atomic rather than a live window query, because a query from under the mutex
+/// could deadlock against a sync command blocked on that same mutex on the main thread.
+pub type StateGate = Arc<AtomicBool>;
+
+/// The two window-facing hooks the shell wires up, absent from a headless core.
+pub struct ShellHooks {
+    /// Closes the application: the panic key's last act.
+    pub close: CloseSink,
+    /// Whether the window can currently receive a state event. A captured bind parks while
+    /// this is closed and rides the first event the window can actually show.
+    pub shown: StateGate,
+}
 
 /// The host state behind the mutex.
 pub struct Core {
@@ -25,12 +46,14 @@ pub struct Core {
     pending_capture: Option<KeyCapture>,
     /// The recorded press, delivered exactly once.
     captured: Option<(KeyCapture, i32)>,
+    /// The window hooks, `None` for a headless core.
+    shell: Option<ShellHooks>,
 }
 
 impl Core {
     /// Wraps a runtime and a store.
     #[must_use]
-    pub fn new(runtime: Runtime, configs: Configs) -> Self {
+    pub fn new(runtime: Runtime, configs: Configs, shell: Option<ShellHooks>) -> Self {
         let saver = configs.open_saver();
         Self {
             runtime,
@@ -39,6 +62,7 @@ impl Core {
             seq: 0,
             pending_capture: None,
             captured: None,
+            shell,
         }
     }
 
@@ -49,13 +73,17 @@ impl Core {
     /// nothing here probes the machine a test runs on.
     #[must_use]
     pub fn headless() -> Self {
-        Self::new(Runtime::headless(), Configs::unavailable("headless host"))
+        Self::new(
+            Runtime::headless(),
+            Configs::unavailable("headless host"),
+            None,
+        )
     }
 
     /// A host over an explicit store, for a test that wants real files in a temp directory.
     #[must_use]
     pub fn with_configs(runtime: Runtime, configs: Configs) -> Self {
-        Self::new(runtime, configs)
+        Self::new(runtime, configs, None)
     }
 
     /// The runtime, for a read-only question.
@@ -69,11 +97,14 @@ impl Core {
         &mut self.runtime
     }
 
-    /// One tick: drain the hook, run the solver, sample playtime, collect a captured key.
+    /// One tick: drain the hook, run the solver, sample playtime, collect a captured key,
+    /// honour the panic key.
     ///
     /// The order matters. The hook is drained first so a keypress binds or toggles before the
     /// solver looks at the state it produced, and the capture is read after the drain because
-    /// the drain is what records it.
+    /// the drain is what records it. The panic request is taken last: the runtime reset its
+    /// loops and switches on the press, and what is left is the shell's close — the same clean
+    /// `Application.Shutdown()` the managed host's `TriggerPanic` ended with.
     pub fn tick(&mut self, now: Instant) -> TickReport {
         let flipped = self.runtime.poll_module_keys();
         self.runtime.poll_gtb(now);
@@ -82,6 +113,12 @@ impl Core {
             tracing::debug!(target = %target.target(), code, "a bind was captured");
             self.pending_capture = Some(target.clone());
             self.captured = Some((target, code));
+        }
+        if self.runtime.take_panic_request() {
+            tracing::info!("the panic key asked the shell to close");
+            if let Some(shell) = self.shell.as_ref() {
+                (shell.close)();
+            }
         }
         TickReport {
             flipped,
@@ -112,7 +149,14 @@ impl Core {
     }
 
     /// Takes the recorded capture, leaving nothing behind.
+    ///
+    /// A capture recorded while the window cannot receive a state event parks here: draining
+    /// it into an event would hand it to an emitter that suppresses the event and loses the
+    /// press. It rides the first event the gate opens for instead.
     pub(super) fn take_captured(&mut self) -> Option<(KeyCapture, i32)> {
+        if self.captured.is_some() && !self.window_can_receive_state() {
+            return None;
+        }
         let taken = self.captured.take();
         if taken.is_some() {
             self.pending_capture = None;
@@ -123,6 +167,15 @@ impl Core {
     /// The capture target still owed to the UI.
     pub(super) fn pending_capture_target(&self) -> Option<String> {
         self.pending_capture.as_ref().map(KeyCapture::target)
+    }
+
+    /// Whether the window can receive a state event, as far as the shell has reported.
+    ///
+    /// A core with no shell — the tests' headless seam — always can.
+    fn window_can_receive_state(&self) -> bool {
+        self.shell
+            .as_ref()
+            .is_none_or(|shell| shell.shown.load(Ordering::Acquire))
     }
 }
 
@@ -139,6 +192,47 @@ pub struct TickReport {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    fn shelled(shown: bool) -> (Core, StateGate) {
+        let gate: StateGate = Arc::new(AtomicBool::new(shown));
+        let core = Core::new(
+            Runtime::headless(),
+            Configs::unavailable("test host"),
+            Some(ShellHooks {
+                close: Arc::new(|| {}),
+                shown: Arc::clone(&gate),
+            }),
+        );
+        (core, gate)
+    }
+
+    #[test]
+    fn a_capture_parks_while_the_window_cannot_receive_state() {
+        let (mut core, shown) = shelled(false);
+        core.captured = Some((KeyCapture::Module("triggerbot".to_owned()), 0x70));
+        core.pending_capture = Some(KeyCapture::Module("triggerbot".to_owned()));
+
+        assert!(
+            core.take_captured().is_none(),
+            "a gated capture is not drained into an event nobody can show"
+        );
+        assert!(core.captured.is_some(), "the press is still parked");
+
+        shown.store(true, Ordering::Release);
+        let taken = core.take_captured().expect("the gate opened");
+        assert_eq!(taken.1, 0x70, "the parked code, not a replacement");
+        assert!(core.pending_capture.is_none(), "delivered exactly once");
+    }
+
+    #[test]
+    fn a_headless_core_delivers_a_capture_without_a_gate() {
+        let mut core = Core::headless();
+        core.captured = Some((KeyCapture::Action("autoRod".to_owned()), 0x52));
+        assert_eq!(
+            core.take_captured().expect("no gate to park behind").0,
+            KeyCapture::Action("autoRod".to_owned())
+        );
+    }
 
     #[test]
     fn a_headless_tick_drives_the_solver_and_the_hook_without_a_platform() {

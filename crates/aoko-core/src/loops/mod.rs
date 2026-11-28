@@ -132,9 +132,10 @@ pub(crate) fn place_cursor(
 /// Everything that is not in [`aoko_protocol::state::GameState`] but that the C#
 /// loops query directly — `WindowDetection.IsMinecraftActive`, `IsCursorVisible`,
 /// `GameStateClient.SupportsModule`, and the clicker's own switches and settings — is here.
-/// [`crate::app::StoreSense`] is the store-only implementation; the shipped path is
-/// `aoko_app::runtime::ControllerSense`, which adds the controller's switch set and profile on
-/// top of these. A test implements the trait over fixed values.
+/// `crate::runtime::sense::ControllerSense` is the shipped implementation: it reads the
+/// controller's store, its switch set, its live profile and the platform's window surface, so
+/// the loops and the GUI answer every one of those questions from the same state. A test
+/// implements the trait over fixed values.
 pub trait LoopSense: Send + Sync {
     /// Latest state snapshot, `None` before the first bridge message.
     fn snapshot(&self) -> Option<Arc<StateSnapshot>>;

@@ -143,6 +143,19 @@ jobs:
           Get-ChildItem $stage | Format-Table Name, Length
           "AOKO_ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      # `custom-protocol` is what bakes `ui/dist` into the executable. Without it the same
+      # build still succeeds and the zip looks complete, but the host fetches `devUrl` at
+      # runtime and shows a blank window away from a dev server. The URL is pure ASCII, so
+      # reading the exe's bytes as Latin-1 (one byte per char) makes this an exact search.
+      - name: the packaged host must not embed the dev server url
+        shell: pwsh
+        run: |
+          $exe = Join-Path (Join-Path $env:RUNNER_TEMP 'Aoko') 'Aoko.exe'
+          $binary = [System.Text.Encoding]::Latin1.GetString([System.IO.File]::ReadAllBytes($exe))
+          if ($binary.Contains('http://localhost:5173')) {
+            throw 'Aoko.exe embeds http://localhost:5173: the host was built without --features custom-protocol.'
+          }
+
       - name: upload the artifact
         uses: actions/upload-artifact@v4
         with:

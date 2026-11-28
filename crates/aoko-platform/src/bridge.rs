@@ -8,11 +8,19 @@
 //!
 //! [`bridge_library_path`] is a pure join, so the name mapping is testable with
 //! no game, no DLL and no filesystem. [`resolve_bridge_library`] is the one that
-//! touches the disk, and it fails with the path it tried: a missing library used
+//! touches the disk, and it fails with every path it tried: a missing library used
 //! to mean no injection at all while the UI looked connected, which is the same
 //! class of failure as a state that never leaves `Connecting`.
 //! [`inject_bridge`] is the pair the shell needs - resolve, then attach - so the
 //! check cannot be skipped on the way to [`crate::NativeBridgeInjector::inject`].
+//!
+//! Two layouts are searched. The shipped one is the managed layout: the DLL beside
+//! the host's own executable, which is what `scripts/package-windows.mjs` stages and
+//! what the build script copies into `target/<profile>/` for a development run. The
+//! other is a checkout, where the bridges live in `McInjector/` at the repository
+//! root and no DLL is beside `target/debug/aoko-tauri`: the resolver walks up from
+//! the executable's directory and from the working directory looking for it, so
+//! `cargo run -p aoko-tauri` injects without a staging step.
 
 use std::path::{Path, PathBuf};
 
@@ -41,23 +49,77 @@ pub fn bridge_library_path(version: Option<&str>, exe_dir: &Path) -> PathBuf {
 /// [`bridge_library_path`], checked against the filesystem.
 ///
 /// Exists because the interesting failure is the file not being there, and the
-/// error has to say which path was tried: "no game state" is a symptom a user
+/// error has to say which paths were tried: "no game state" is a symptom a user
 /// cannot act on, while `C:\Program Files\Aoko\bridge_261.dll` is.
+///
+/// The first candidate is the managed layout, `exe_dir / name`. The rest are the
+/// development layout, which is a checkout rather than a staged folder: the bridges
+/// live in `McInjector/` at the repository root, so a `cargo run -p aoko-tauri` has
+/// `target/<profile>/` as its executable directory and no DLL beside it. See
+/// `bridge_library_candidates` for the walk.
 ///
 /// # Errors
 ///
-/// [`PlatformError::NotFound`] naming the path and the version that selected it
-/// when the file is absent or is not a file.
+/// [`PlatformError::NotFound`] naming every path checked and the version that
+/// selected the name, when none of them is a file.
 pub fn resolve_bridge_library(
     version: Option<&str>,
     exe_dir: &Path,
 ) -> Result<PathBuf, PlatformError> {
-    let name = bridge_library_name(version);
-    let path = exe_dir.join(name);
-    if path.is_file() {
-        return Ok(path);
+    let cwd = std::env::current_dir().ok();
+    let candidates = bridge_library_candidates(version, exe_dir, cwd.as_deref());
+    if let Some(found) = candidates.iter().find(|path| path.is_file()) {
+        return Ok(found.clone());
     }
-    Err(missing_library(&path, name, version))
+    Err(missing_library(
+        &candidates,
+        bridge_library_name(version),
+        version,
+    ))
+}
+
+/// How many ancestors of a directory are walked looking for `McInjector/`.
+///
+/// A checkout puts the executable at `target/<profile>/`, so the repository root is
+/// two or three levels above it. The bound keeps a search from walking to a
+/// filesystem root, and [`bridge_library_candidates`] skips the root itself: what
+/// the error message names has to be a path a developer could have created.
+const ANCESTOR_DEPTH: usize = 4;
+
+/// Every path [`resolve_bridge_library`] tries, in the order it tries them.
+///
+/// `exe_dir / name` first, which is the shipped layout. Then `McInjector / name`
+/// under the executable's directory and its ancestors, and under the working
+/// directory: the checkout layout, found either by walking up from `target/debug`
+/// or because the host was started from the repository root. Duplicates are dropped
+/// so an error message names each path once, and a filesystem root is never a
+/// workspace.
+#[must_use]
+fn bridge_library_candidates(
+    version: Option<&str>,
+    exe_dir: &Path,
+    cwd: Option<&Path>,
+) -> Vec<PathBuf> {
+    let name = bridge_library_name(version);
+    let mut candidates = Vec::with_capacity(ANCESTOR_DEPTH + 2);
+    push_unique(&mut candidates, exe_dir.join(name));
+
+    let ancestors = exe_dir
+        .ancestors()
+        .take(ANCESTOR_DEPTH)
+        .filter(|ancestor| ancestor.parent().is_some())
+        .chain(cwd);
+    for ancestor in ancestors {
+        push_unique(&mut candidates, ancestor.join("McInjector").join(name));
+    }
+    candidates
+}
+
+/// Appends `candidate` unless an identical path is already in the list.
+fn push_unique(candidates: &mut Vec<PathBuf>, candidate: PathBuf) {
+    if !candidates.contains(&candidate) {
+        candidates.push(candidate);
+    }
 }
 
 /// The directory this host's own executable lives in.
@@ -108,16 +170,26 @@ fn bridge_library_name(version: Option<&str>) -> &'static str {
     version.map_or("bridge.dll", resolve_bridge_dll_name)
 }
 
-/// The error for a library that is not on disk, naming the path and the choice.
-fn missing_library(path: &Path, name: &str, version: Option<&str>) -> PlatformError {
+/// The error for a library that is not on disk, naming every path and the choice.
+///
+/// All of them, in the order they were tried: a name that is missing beside the
+/// executable may well be present in `McInjector/`, and a user who copied one DLL
+/// into the wrong folder is helped by seeing both paths in one line rather than by
+/// a message that names only the first.
+fn missing_library(paths: &[PathBuf], name: &str, version: Option<&str>) -> PlatformError {
     let selection = match version.map(str::trim) {
         Some(version) if !version.is_empty() => format!("version {version} selects {name}"),
         _ => format!("no detected version falls back to {name}"),
     };
+    let tried = paths
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
     PlatformError::not_found(format!(
-        "bridge library not found at {} ({selection}); the host must ship it beside its own \
-         executable, which is what the managed build did",
-        path.display()
+        "bridge library {name} is not on disk; checked {tried} ({selection}); the host must ship it \
+         beside its own executable, which is what the managed build did and what \
+         McInjector/ holds in a checkout"
     ))
 }
 
@@ -244,6 +316,87 @@ mod tests {
             message.contains("26.3"),
             "and the version that selected it: {message}"
         );
+        assert!(
+            message.contains(&dir.path().join("McInjector").display().to_string()),
+            "and the checkout fallback it looked in beside it: {message}"
+        );
+    }
+
+    /// The checkout layout: `cargo run -p aoko-tauri` starts `target/debug/aoko-tauri`,
+    /// and the bridges are three directories up in `McInjector/`.
+    #[test]
+    fn a_checkout_layout_is_reached_through_the_mc_injector_directory() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let exe_dir = root.path().join("target").join("debug");
+        std::fs::create_dir_all(&exe_dir).expect("mkdir target/debug");
+        std::fs::create_dir_all(root.path().join("McInjector")).expect("mkdir McInjector");
+        let library = root.path().join("McInjector").join("bridge_261.dll");
+        std::fs::write(&library, b"stub").expect("write bridge");
+
+        assert_eq!(
+            resolve_bridge_library(Some("26.3"), &exe_dir).expect("the checkout's bridge"),
+            library
+        );
+        // The same walk answers for the legacy name.
+        std::fs::write(root.path().join("McInjector").join("bridge.dll"), b"stub").expect("write");
+        assert_eq!(
+            resolve_bridge_library(None, &exe_dir).expect("the legacy bridge"),
+            root.path().join("McInjector").join("bridge.dll")
+        );
+    }
+
+    /// A packaged folder wins over a checkout that happens to be above it: the copy beside
+    /// the executable is the one the shipped layout promises.
+    #[test]
+    fn the_executable_directory_is_checked_before_the_checkout() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let exe_dir = root.path().join("Aoko");
+        std::fs::create_dir_all(&exe_dir).expect("mkdir Aoko");
+        std::fs::create_dir_all(root.path().join("McInjector")).expect("mkdir McInjector");
+        std::fs::write(
+            root.path().join("McInjector").join("bridge.dll"),
+            b"checkout",
+        )
+        .expect("write checkout bridge");
+        std::fs::write(exe_dir.join("bridge.dll"), b"packaged").expect("write packaged bridge");
+
+        let resolved = resolve_bridge_library(Some("1.8.9"), &exe_dir).expect("beside the exe");
+        assert_eq!(resolved, exe_dir.join("bridge.dll"));
+        assert_eq!(
+            std::fs::read(&resolved).expect("read"),
+            b"packaged",
+            "the copy beside the executable is the one that resolves"
+        );
+    }
+
+    #[test]
+    fn the_candidate_list_is_the_managed_layout_then_the_checkout_one() {
+        let exe_dir = Path::new("/repo/target/debug");
+        let candidates = bridge_library_candidates(Some("26.3"), exe_dir, Some(Path::new("/repo")));
+
+        assert_eq!(
+            candidates.first().map(PathBuf::as_path),
+            Some(Path::new("/repo/target/debug/bridge_261.dll")),
+            "the managed layout is the first candidate"
+        );
+        assert!(
+            candidates.contains(&Path::new("/repo/McInjector/bridge_261.dll").to_path_buf()),
+            "the checkout's McInjector directory is one of them: {candidates:?}"
+        );
+        assert_eq!(
+            candidates
+                .iter()
+                .filter(|path| *path == Path::new("/repo/McInjector/bridge_261.dll"))
+                .count(),
+            1,
+            "the executable's ancestors and the working directory name the same path once"
+        );
+        assert!(
+            !candidates
+                .iter()
+                .any(|path| path == Path::new("/McInjector/bridge_261.dll")),
+            "a filesystem root is not a workspace: {candidates:?}"
+        );
     }
 
     #[test]
@@ -263,8 +416,21 @@ mod tests {
             resolve_bridge_library(Some("1.8.9"), dir.path()).expect("legacy bridge"),
             dir.path().join("bridge.dll")
         );
-        // The modern name is absent, so it is still an error rather than a guess.
-        assert!(resolve_bridge_library(Some("26.3"), dir.path()).is_err());
+        // The modern name is absent from that directory, so it is never answered with: whatever
+        // the walk finds elsewhere, it does not name the file that is not there.
+        let absent = dir.path().join("bridge_261.dll");
+        assert!(!absent.is_file());
+        match resolve_bridge_library(Some("26.3"), dir.path()) {
+            Ok(found) => assert_ne!(
+                found.as_path(),
+                absent.as_path(),
+                "the modern name must not resolve beside the executable"
+            ),
+            Err(error) => assert!(
+                matches!(error, PlatformError::NotFound { .. }),
+                "an absent bridge is NotFound, not another error: {error:?}"
+            ),
+        }
     }
 
     #[test]

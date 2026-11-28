@@ -62,6 +62,7 @@ export function TitleBar({
   const host = useHost();
   const connected = host.state?.connected === true;
   const version = host.state?.version ?? null;
+  const failure = host.state?.linkFailure?.message ?? null;
 
   /** Dragging the empty part of the bar moves the window; a double click maximises it. */
   const drag = (event: MouseEvent<HTMLElement>): void => {
@@ -109,7 +110,14 @@ export function TitleBar({
         </svg>
       </button>
 
-      <button type="button" className="status" data-connected={connected} onClick={onTargets}>
+      <button
+        type="button"
+        className="status"
+        data-connected={connected}
+        data-failed={failure !== null}
+        title={failure ?? undefined}
+        onClick={onTargets}
+      >
         <span className="status__dot" aria-hidden="true" />
         {connected ? (version === null ? 'Connected' : `Minecraft ${version}`) : 'Not connected'}
       </button>
@@ -119,16 +127,27 @@ export function TitleBar({
   );
 }
 
-/** The newest refusal, and any host notice the user can act on. */
+/**
+ * The newest refusal, then the live bridge failure, then any host notice.
+ *
+ * `state.linkFailure` is rebuilt from `Runtime::link_failure` on every tick, so the reason the
+ * link is down is read from the live document: the `bridge.failure` string in the bootstrap
+ * document is a snapshot of the moment the window opened and would go stale the moment it
+ * mattered. A link failure clears itself when the link comes back, so it has no dismiss button;
+ * only a refusal is dismissed by hand.
+ */
 export function Banner() {
   const host = useHost();
+  const failure = host.state?.linkFailure ?? null;
   const notice = host.state?.notes[0];
-  if (host.error === null && notice === undefined) {
+  const message = host.error?.message ?? failure?.message ?? notice;
+  if (message === undefined) {
     return null;
   }
+  const kind = host.error !== null ? 'error' : failure !== null ? 'link' : 'notice';
   return (
-    <div className="banner" role="alert">
-      <span className="banner__message">{host.error?.message ?? notice}</span>
+    <div className="banner" role="alert" data-kind={kind}>
+      <span className="banner__message">{message}</span>
       {host.error === null ? null : (
         <button type="button" className="banner__dismiss" onClick={host.dismiss}>
           Dismiss

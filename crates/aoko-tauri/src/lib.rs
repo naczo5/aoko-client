@@ -13,6 +13,7 @@ pub mod commands;
 pub mod host;
 pub mod ipc;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use aoko_core::app::AppController;
@@ -20,7 +21,7 @@ use aoko_core::runtime::Runtime;
 use aoko_protocol::profile::{load_profile, AUTO_SAVE_CONFIG_NAME};
 use tauri::{Emitter, Manager};
 
-use crate::host::core::Core;
+use crate::host::core::{CloseSink, Core, ShellHooks, StateGate};
 use crate::host::profiles::Configs;
 use crate::host::{Host, StateSink};
 use crate::ipc::StateEventDto;
@@ -85,8 +86,7 @@ pub fn run() -> Result<(), tauri::Error> {
 ///
 /// The order is `Shell::from_system`'s (`crates/aoko-app/src/shell.rs:649-662`): adopt the
 /// saved profile, probe the machine once, dial the bridge, switch supervision on, then start
-/// the playtime session. Supervision is what makes a module switch start a loop, so it must be
-/// on before the first IPC call can flip one.
+/// the playtime session.
 fn build_host(handle: tauri::AppHandle) -> Host {
     let capabilities = aoko_platform::probe_capabilities();
     let controller = Arc::new(AppController::new(capabilities));
@@ -98,8 +98,36 @@ fn build_host(handle: tauri::AppHandle) -> Host {
     runtime.start_supervision();
     runtime.start_session();
 
-    let sink: StateSink = Arc::new(move |event| emit_state(&handle, event));
-    Host::start(Core::new(runtime, configs), sink)
+    // The emitter measures each event's deliverability and shares it with the capture drain,
+    // so a bind captured while the window is minimised or hidden parks in the core and rides
+    // the first event the window can actually receive instead of dying with a dropped one.
+    let shown: StateGate = Arc::new(AtomicBool::new(true));
+    let sink: StateSink = {
+        let handle = handle.clone();
+        let shown = Arc::clone(&shown);
+        Arc::new(move |event| emit_state(&handle, event, &shown))
+    };
+
+    // The panic key's close path. Closing the main window is the same whole-app shutdown the
+    // managed host's `Application.Shutdown()` performed; a window that is already gone (or
+    // refuses the close) falls back to ending the event loop directly.
+    let close: CloseSink = {
+        let handle = handle.clone();
+        Arc::new(move || match handle.get_webview_window(MAIN_WINDOW) {
+            Some(window) => {
+                if let Err(error) = window.close() {
+                    tracing::warn!(%error, "the panic close was refused; exiting instead");
+                    handle.exit(0);
+                }
+            }
+            None => handle.exit(0),
+        })
+    };
+
+    Host::start(
+        Core::new(runtime, configs, Some(ShellHooks { close, shown })),
+        sink,
+    )
 }
 
 /// Loads `config.json` into the controller, which is the managed startup profile.
@@ -122,13 +150,22 @@ fn adopt_auto_save(controller: &AppController, configs: &Configs) {
 ///
 /// Suppression is the playbook's rule 3: a minimised or hidden window gets no snapshot, and the
 /// runtime keeps ticking underneath because keybinds must work while the app is out of the way.
-fn emit_state(handle: &tauri::AppHandle, event: StateEventDto) {
-    if let Some(window) = handle.get_webview_window(MAIN_WINDOW) {
-        let minimized = window.is_minimized().unwrap_or(false);
-        let visible = window.is_visible().unwrap_or(true);
-        if minimized || !visible {
-            return;
+/// The reading is published on `shown` — written here, outside the host lock, because the
+/// capture drain reads it from under the lock and a live window query there could deadlock
+/// against a sync command waiting on the same mutex.
+fn emit_state(handle: &tauri::AppHandle, event: StateEventDto, shown: &AtomicBool) {
+    let can_show = match handle.get_webview_window(MAIN_WINDOW) {
+        Some(window) => {
+            let minimized = window.is_minimized().unwrap_or(false);
+            let visible = window.is_visible().unwrap_or(true);
+            !minimized && visible
         }
+        // No window to ask: deliver, the same answer the emitter gave before this gate.
+        None => true,
+    };
+    shown.store(can_show, Ordering::Release);
+    if !can_show {
+        return;
     }
     if let Err(error) = handle.emit(ipc::STATE_EVENT, event) {
         tracing::debug!(%error, "the state event was not delivered");
@@ -136,6 +173,11 @@ fn emit_state(handle: &tauri::AppHandle, event: StateEventDto) {
 }
 
 /// Installs the `tracing` subscriber once, honouring `RUST_LOG`.
+///
+/// Fallback only: the binary (`main.rs`) installs its subscriber first — it also writes a log
+/// file, which a `windows_subsystem = "windows"` build needs — so this `try_init` answers
+/// "already installed" in the app and only takes effect for a caller that runs the window
+/// without the binary.
 fn install_logging() {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));

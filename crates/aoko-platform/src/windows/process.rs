@@ -9,7 +9,7 @@
 
 use core::ffi::c_void;
 
-use windows::Win32::Foundation::{BOOL, HANDLE};
+use windows::Win32::Foundation::{BOOL, HANDLE, HWND, LPARAM};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -17,17 +17,18 @@ use windows::Win32::System::Threading::{
     IsWow64Process, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_VM_READ,
 };
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindow, IsWindowVisible, GW_OWNER};
 
 use crate::error::PlatformError;
 use crate::process::{
     describe_target, is_java_process_name, select_best_window, sort_targets, DiscoveryTarget,
     InstanceCandidate, ProcessInfo, ProcessInspector,
 };
-use crate::window::{WindowInfo, WindowInspector};
+use crate::window::{WindowHandle, WindowInfo, WindowInspector};
 
 use super::handles::OwnedHandle;
 use super::raw::{NtQueryInformationProcess, ProcessBasicInformation, ReadProcessMemory};
-use super::window::WindowsWindowInspector;
+use super::window::{window_process_id, window_title, WindowsWindowInspector};
 
 const PROCESS_BASIC_INFORMATION_CLASS: u32 = 0;
 /// `PEB.ProcessParameters`, x64.
@@ -142,12 +143,29 @@ impl ProcessInspector for WindowsProcessInspector {
                 .filter(|window| window.pid == Some(process.pid))
                 .cloned()
                 .collect();
-            let window = select_best_window(&own_windows);
+            let selected = select_best_window(&own_windows);
+            let (mut window, mut title) = selected.map_or((None, String::new()), |info| {
+                (Some(info.handle), info.title.clone())
+            });
+
+            // `InjectionTargetDiscovery.ListTargets`' fallback: `window?.Title ??
+            // TryGetMainWindowTitle(process)`, and the handle the same way. The enumerator only
+            // keeps visible *titled* windows, so a JVM whose title it missed - a title it read as
+            // empty, a window created after the enumeration - would be described with none, which
+            // scores 10 (`process::describe_target`) and reads as "not a game" in the picker.
+            if title.trim().is_empty() {
+                if let Some((main_window, main_title)) = main_window(process.pid) {
+                    window = window.or(Some(main_window));
+                    if !main_title.trim().is_empty() {
+                        title = main_title;
+                    }
+                }
+            }
 
             targets.push(describe_target(
                 process.pid,
-                window.map(|info| info.handle),
-                window.map_or("", |info| info.title.as_str()),
+                window,
+                &title,
                 &process.name,
                 process.command_line.as_deref(),
                 super::window::process_image_name(process.pid).as_deref(),
@@ -157,6 +175,66 @@ impl ProcessInspector for WindowsProcessInspector {
         sort_targets(&mut targets);
         Ok(targets)
     }
+}
+
+/// The window `Process.MainWindowHandle` reports for `pid`, with its title, when there is one.
+///
+/// The managed fallback was `TryGetMainWindowTitle`/`TryGetMainWindowHandle`
+/// (`InjectionTargetDiscovery.cs`), which asked .NET for `process.MainWindowTitle` and
+/// `process.MainWindowHandle`. .NET answers both from `MainWindowFinder`: the first top-level
+/// window `EnumWindows` hands over that belongs to the process, has no owner
+/// (`GetWindow(hwnd, GW_OWNER) == NULL`) and is visible. That is the rule here, and the title is
+/// the window's own text - which may still be empty, so the handle is answered either way.
+fn main_window(pid: u32) -> Option<(WindowHandle, String)> {
+    let mut search = MainWindowSearch { pid, found: None };
+    // SAFETY: `search` outlives the call, and the callback only touches it through the pointer
+    // handed to `EnumWindows`, on this same thread. The result is ignored: a FALSE from
+    // `EnumWindows` says nothing about `search`, which holds whatever the callbacks recorded.
+    let _ = unsafe {
+        EnumWindows(
+            Some(main_window_proc),
+            LPARAM(std::ptr::from_mut(&mut search) as isize),
+        )
+    };
+    search.found
+}
+
+/// The state `main_window`'s callback fills: one pid and the first main window it finds.
+struct MainWindowSearch {
+    pid: u32,
+    found: Option<(WindowHandle, String)>,
+}
+
+impl MainWindowSearch {
+    /// Records `window` when it is this process's main window and nothing has been recorded yet.
+    fn visit(&mut self, window: HWND) {
+        if self.found.is_some() || window_process_id(window) != Some(self.pid) {
+            return;
+        }
+
+        // SAFETY: `window` came from the enumeration the callback is running inside, and both
+        // calls take the handle by value without retaining it. `GetWindow` answers `Err` when
+        // the window has no owner - the API's NULL `HWND` - as well as when the window has gone
+        // away, and .NET's rule is `GetWindow(hwnd, GW_OWNER) == NULL`, so either spelling of
+        // NULL counts as unowned.
+        let unowned =
+            unsafe { GetWindow(window, GW_OWNER) }.map_or(true, |owner| owner.is_invalid());
+        let visible = unsafe { IsWindowVisible(window) }.as_bool();
+        if unowned && visible {
+            self.found = Some((WindowHandle(window.0 as usize as u64), window_title(window)));
+        }
+    }
+}
+
+/// # Safety
+/// `lparam` must be a pointer produced from a live `&mut MainWindowSearch` that outlives this
+/// call, which is how [`main_window`] calls it.
+unsafe extern "system" fn main_window_proc(window: HWND, lparam: LPARAM) -> BOOL {
+    let search = &mut *(lparam.0 as *mut MainWindowSearch);
+    search.visit(window);
+    // Never stops early: the first match is kept and the rest are ignored, so a `BOOL(0)` that
+    // `EnumWindows` reports as a failed call can never be confused with "found it".
+    BOOL(1)
 }
 
 /// `ProcessCommandLine.TryGet`: the full command line from the target's PEB.
