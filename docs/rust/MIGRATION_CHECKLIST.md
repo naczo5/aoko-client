@@ -68,10 +68,20 @@ Rows not listed here were already `WIRED` in Phase 0 and are untouched.
 
 ## 4. Gate record
 
-Recorded from the runs at the end of Phase 1; the raw output is pasted into the handoff.
+Recorded from the runs at the end of Phase 1; the raw output is in the handoff.
 
 | Gate | Command | Result |
 | --- | --- | --- |
-| Tests | `cargo test --workspace` | see the handoff: `aoko-core` 322 lib + 15 e2e, `aoko-platform` 236 + 1, `aoko-protocol` suites green |
-| Lints | `cargo clippy --workspace --all-targets -- -D warnings` | see the handoff |
-| Windows | `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine cargo test -p aoko-platform --target x86_64-pc-windows-gnu` | 236 passed, 1 passed (doc/helper target), 0 failed |
+| Tests | `cargo test --workspace` | **pass** — 34 suites, 1478 passed, 0 failed, `EXIT=0` (`aoko-core` 322 lib + 16 e2e, `aoko-app` 561 + 3 perf, `aoko-platform`, `aoko-protocol`; 5 ignored by design) |
+| Lints | `cargo clippy --workspace --all-targets -- -D warnings` | **pass** — `Finished`, `EXIT=0`, no diagnostics |
+| Windows | `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine cargo test -p aoko-platform --target x86_64-pc-windows-gnu` | **pass** — 236 passed, 0 failed, plus 1 in the integration target; `EXIT=0` |
+
+### The exit gate: not met
+
+The three commands are green, but the phase's exit condition — *every* `CORE_AUDIT.md` row has a verified production caller **and** an E2E test — is **not** satisfied:
+
+- eight §5 symbols still have no production caller (`gtb_answer`, `gtb_solves`, `AutoToolSettings`, `resources::begin_hotbar_transaction`, `ModuleToggles`, both `TransportClient` command methods, `commands::MODULE_ACTION`), each with its reason in the §2 table;
+- `perfDiagnostics` still has no source;
+- aim assist, triggerbot, chest stealer, refill and Pixel Party have unit suites but no dedicated test in `crates/aoko-core/tests/runtime_e2e.rs`.
+
+Per the playbook's gate rule the chain stops here: no Phase 2 thread was launched.
