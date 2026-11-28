@@ -160,13 +160,21 @@ export function Segmented({
   );
 }
 
+/** How often a dragging slider may wake the host: one send per window, the newest value only. */
+const LIVE_UPDATE_MS = 60;
+
 /**
- * A slider that talks to the host once per gesture.
+ * A slider that talks to the host live, one coalesced patch at a time.
  *
- * The thumb follows the pointer locally (that is the only way a 60 Hz drag feels live), and the
- * commit happens on release, on the arrow keys, or when the field loses focus — one
- * `update_profile` per movement instead of one per pixel. The number beside it is always the
- * value the host holds, so a clamp shows up the moment it lands.
+ * The thumb and the number follow the pointer locally — that is the only way a 60 Hz drag feels
+ * live — and every movement queues one `update_profile`: at most a single send in flight, the
+ * newest value replacing whatever was queued, no more than one send per `LIVE_UPDATE_MS`, and a
+ * guaranteed flush the moment the pointer is released, the focus leaves, or the control
+ * unmounts. The arrow keys, Home and End go through the same queue, so held keys stream at the
+ * same gentle rate and a single step lands at once.
+ *
+ * The clamped document the host returns never snaps the thumb back: while the gesture or its
+ * queue is alive, the draft is the truth, and only a settled pipe adopts the host's value again.
  */
 export function Slider({
   value,
@@ -174,8 +182,8 @@ export function Slider({
   max,
   step,
   onChange,
+  format,
   label,
-  display,
   hint,
   disabled = false,
   reason,
@@ -184,35 +192,100 @@ export function Slider({
   min: number;
   max: number;
   step: number;
-  onChange: (next: number) => void;
+  /** One coalesced send; a returned promise serialises the next send behind it. */
+  onChange: (next: number) => void | Promise<void>;
+  /** The number beside the label, rendered from the live value while a gesture moves. */
+  format: (value: number) => string;
   label: string;
-  display: string;
   /** Shown as the tooltip, never as a line under the control. */
   hint?: string;
   disabled?: boolean;
   reason?: string;
 }) {
   const [draft, setDraft] = useState(value);
+  const draftRef = useRef(value);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  // The gesture's pipe: what is queued, what is in flight, what the host was last asked for.
+  const pending = useRef<number | null>(null);
+  const sent = useRef<number | null>(null);
+  const lastSent = useRef(value);
+  const lastSend = useRef(0);
+  const force = useRef(false);
+  const timer = useRef<number | null>(null);
   const dragging = useRef(false);
 
-  useEffect(() => {
-    if (!dragging.current) {
-      setDraft(value);
+  /** Sends the queued value — unless the pipe is busy, or the window has not elapsed. */
+  const flush = (): void => {
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
     }
+    const next = pending.current;
+    if (next === null || sent.current !== null) {
+      return;
+    }
+    if (next === lastSent.current) {
+      pending.current = null;
+      return;
+    }
+    const elapsed = performance.now() - lastSend.current;
+    if (!force.current && elapsed < LIVE_UPDATE_MS) {
+      timer.current = window.setTimeout(flush, LIVE_UPDATE_MS - elapsed);
+      return;
+    }
+    pending.current = null;
+    sent.current = next;
+    lastSent.current = next;
+    lastSend.current = performance.now();
+    force.current = false;
+    const settle = (): void => {
+      if (sent.current === next) {
+        sent.current = null;
+        flush();
+      }
+    };
+    void Promise.resolve(onChangeRef.current(next)).then(settle, settle);
+  };
+
+  /** One movement: the thumb moves now, the host hears about it on the queue's turn. */
+  const push = (next: number): void => {
+    pending.current = next;
+    flush();
+  };
+
+  /** The gesture is over: the newest value goes out now, window or not. */
+  const release = (): void => {
+    pending.current = draftRef.current;
+    force.current = true;
+    flush();
+  };
+
+  // The host's value is adopted only when the pipe is idle: mid-gesture it is a snapshot of what
+  // this slider itself asked for, and adopting it would drag the thumb backwards.
+  useEffect(() => {
+    if (dragging.current || sent.current !== null || pending.current !== null) {
+      return;
+    }
+    lastSent.current = value;
+    setDraft(value);
   }, [value]);
 
-  const commit = (next: number): void => {
-    dragging.current = false;
-    if (next !== value) {
-      onChange(next);
-    }
-  };
+  // A gesture interrupted by unmounting (a tab switch mid-drag) still owes the host its value.
+  useEffect(
+    () => () => {
+      force.current = true;
+      flush();
+    },
+    [],
+  );
 
   return (
     <div className="slider" data-disabled={disabled} title={disabled ? reason : hint}>
       <div className="slider__head">
         <span className="slider__label">{label}</span>
-        <span className="slider__value">{display}</span>
+        <span className="slider__value">{format(draft)}</span>
       </div>
       <input
         type="range"
@@ -228,14 +301,14 @@ export function Slider({
         }}
         onChange={(event) => {
           const next = Number(event.target.value);
+          draftRef.current = next;
           setDraft(next);
-          if (!dragging.current) {
-            commit(next);
-          }
+          push(next);
         }}
-        onPointerUp={() => commit(draft)}
-        onKeyUp={() => commit(draft)}
-        onBlur={() => commit(draft)}
+        onPointerUp={release}
+        onPointerCancel={release}
+        onKeyUp={release}
+        onBlur={release}
       />
     </div>
   );

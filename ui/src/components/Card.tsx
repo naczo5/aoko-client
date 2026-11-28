@@ -40,8 +40,10 @@ export function EmptyState({ title }: { title: string }) {
  *
  * Sliders get a label and a large value, selects with three options or fewer become a segmented
  * control, longer lists stay a dropdown, and checkboxes stay inline. `raw` is the value the host
- * holds, never local state, and `onPatch` sends the whole change as one key. The managed hint
- * line is a tooltip here: it is there when asked for and absent when not.
+ * holds, never local state, and `onPatch` sends the whole change as one key; a slider streams
+ * its patches live, and a promise returned by `onPatch` serialises the next send behind the
+ * last one. The managed hint line is a tooltip here: it is there when asked for and absent
+ * when not.
  */
 export function SettingRow({
   setting,
@@ -51,7 +53,7 @@ export function SettingRow({
 }: {
   setting: Setting;
   raw: unknown;
-  onPatch: (key: string, value: unknown) => void;
+  onPatch: (key: string, value: unknown) => void | Promise<void>;
   disabled?: boolean;
 }) {
   const reason = setting.disabledReason;
@@ -123,7 +125,7 @@ export function SettingRow({
       max={setting.max ?? 100}
       step={setting.step ?? 1}
       value={Number.isFinite(numeric) ? numeric : (setting.min ?? 0)}
-      display={displayValue(setting, raw)}
+      format={(next) => displayValue(setting, next)}
       hint={setting.hint}
       disabled={disabled}
       reason={reason}

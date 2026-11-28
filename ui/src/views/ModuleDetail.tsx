@@ -32,7 +32,7 @@ export function ModuleDetail({
   entry: CatalogEntry | undefined;
   module: ModuleState | undefined;
   profile: ProfileDocument;
-  onPatch: (key: string, value: unknown) => void;
+  onPatch: (key: string, value: unknown) => void | Promise<void>;
 }) {
   const host = useHost();
   const settings = MODULE_SETTINGS[spec.id] ?? [];
@@ -167,7 +167,7 @@ function BlockList({
   onPatch,
 }: {
   profile: ProfileDocument;
-  onPatch: (key: string, value: unknown) => void;
+  onPatch: (key: string, value: unknown) => void | Promise<void>;
 }) {
   const pick = useColorPicker();
   const [registryId, setRegistryId] = useState('');
@@ -177,7 +177,9 @@ function BlockList({
   const rows = Array.isArray(profile.blockEspTargets)
     ? (profile.blockEspTargets as Array<Record<string, unknown>>)
     : [];
-  const write = (next: Array<Record<string, unknown>>): void => onPatch('blockEspTargets', next);
+  const write = (next: Array<Record<string, unknown>>): void => {
+    void onPatch('blockEspTargets', next);
+  };
 
   const add = (): void => {
     const id = registryId.trim();

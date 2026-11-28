@@ -8,7 +8,7 @@
 // The palette is applied as custom properties on `document.documentElement`, from the roles the
 // host sent. The first palette in the table is the fallback because the protocol puts it there.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { TabId } from './data/tabs';
 import { HostProvider, useHost } from './host/HostProvider';
@@ -39,6 +39,17 @@ function Shell() {
   const [tab, setTab] = useState<TabId>('combat');
   const [searching, setSearching] = useState(false);
   const [picking, setPicking] = useState(false);
+  /** The first character type-to-search opened with, seeded into the search query. */
+  const [seed, setSeed] = useState('');
+
+  // Read through a ref, so the keyboard listeners below subscribe once and never per tick.
+  const capturingRef = useRef(host.capturing);
+  capturingRef.current = host.capturing;
+
+  const openSearch = useCallback((seededWith = ''): void => {
+    setSeed(seededWith);
+    setSearching(true);
+  }, []);
 
   const palette = useMemo(() => {
     const name = host.bootstrap?.currentPalette ?? '';
@@ -57,11 +68,12 @@ function Shell() {
     }
   }, [palette]);
 
+  // Ctrl+K opens the search; Escape closes whichever overlay is open.
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        setSearching(true);
+        openSearch();
       } else if (event.key === 'Escape') {
         setSearching(false);
         setPicking(false);
@@ -69,14 +81,53 @@ function Shell() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [openSearch]);
+
+  // Type-to-search: printable typing anywhere the keyboard is free opens the search seeded with
+  // the first character. The guards hand the keyboard to whoever owns it: a field, an armed
+  // keybind capture, an open overlay, or a button waiting on Space. While the overlay is open
+  // it retargets typing itself, so this listener stands down.
+  useEffect(() => {
+    if (searching || picking) {
+      return;
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || event.key.length !== 1) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (
+        target === null ||
+        target.closest('input, textarea, select, [contenteditable="true"]') !== null ||
+        target.isContentEditable
+      ) {
+        return;
+      }
+      if (capturingRef.current !== null) {
+        return;
+      }
+      if (document.querySelector('.scrim') !== null) {
+        return; // an overlay (the picker, the window chooser) owns the window
+      }
+      if (
+        event.key === ' ' &&
+        target.closest('button, a, [role="button"], [role="switch"], [role="radio"], [role="tab"], [role="option"]') !== null
+      ) {
+        return;
+      }
+      event.preventDefault();
+      openSearch(event.key);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [openSearch, searching, picking]);
 
   return (
     <div className="app">
       <TitleBar
         tab={tab}
         onTab={setTab}
-        onSearch={() => setSearching(true)}
+        onSearch={() => openSearch()}
         onTargets={() => setPicking(true)}
       />
       <Banner />
@@ -94,10 +145,15 @@ function Shell() {
 
       {searching ? (
         <CommandSearch
-          onClose={() => setSearching(false)}
+          initialQuery={seed}
+          onClose={() => {
+            setSearching(false);
+            setSeed('');
+          }}
           onJump={(next) => {
             setTab(next);
             setSearching(false);
+            setSeed('');
           }}
         />
       ) : null}

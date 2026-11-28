@@ -14,15 +14,17 @@ import { TABS, type CardSpec, type TabSpec } from '../data/tabs';
 import { useHost } from '../host/HostProvider';
 import { ModuleDetail } from './ModuleDetail';
 
-/** Applies one patch key and adopts the clamped document the host returns. */
-export function usePatch(): (key: string, value: unknown) => void {
+/**
+ * Applies one patch key and adopts the clamped document the host returns. The promise
+ * resolves when the host has answered, so a live slider can serialise its next send behind it.
+ */
+export function usePatch(): (key: string, value: unknown) => Promise<void> {
   const host = useHost();
-  return (key, value) => {
-    void host.run(
+  return (key, value) =>
+    host.run(
       () => host.api.updateProfile({ [key]: value }),
       (document) => host.adoptProfile(document),
     );
-  };
 }
 
 /** What a tab says about itself, when it has to: the two tabs whose modules carry a risk. */
@@ -60,7 +62,7 @@ export function ModuleTab({ spec }: { spec: TabSpec }) {
 
   const toggle = (card: CardSpec, next: boolean): void => {
     if (card.id === 'discord') {
-      patch('discordRpcEnabled', next);
+      void patch('discordRpcEnabled', next);
       return;
     }
     void host.run(

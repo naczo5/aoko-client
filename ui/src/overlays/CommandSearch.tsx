@@ -1,4 +1,4 @@
-// Ctrl+K: the command search overlay.
+// Ctrl+K, or any printable character typed with the keyboard free: the command search overlay.
 //
 // The managed overlay was a floating card over a blurred control panel with a 340-620 px clamp,
 // 48 px rows and a footer legend; this is that card in the WebView, where the blur is one
@@ -39,17 +39,55 @@ function matchRange(name: string, query: string): [number, number] | null {
 export function CommandSearch({
   onClose,
   onJump,
+  initialQuery = '',
 }: {
   onClose: () => void;
   onJump: (tab: TabId) => void;
+  /** The first character type-to-search opened with, already in the query. */
+  initialQuery?: string;
 }) {
   const host = useHost();
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
 
+  // Read through a ref, so the listener below subscribes once and never per state tick.
+  const capturingRef = useRef(host.capturing);
+  capturingRef.current = host.capturing;
+
   useEffect(() => {
     input.current?.focus();
+  }, []);
+
+  // Typing while the overlay is open but the focus has drifted (a hit's switch, the scrim)
+  // feeds the query instead of dying on a button. The shell's guards, once over: a field keeps
+  // its keys, an armed keybind capture keeps them, Space keeps its button activation.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.key.length !== 1) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (
+        target === null ||
+        target.closest('input, textarea, select, [contenteditable="true"]') !== null ||
+        target.isContentEditable
+      ) {
+        return;
+      }
+      if (capturingRef.current !== null) {
+        return;
+      }
+      if (event.key === ' ' && target.closest('button, [role="switch"]') !== null) {
+        return;
+      }
+      event.preventDefault();
+      input.current?.focus();
+      setQuery((current) => current + event.key);
+      setActive(0);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
 
   const hits = useMemo<Hit[]>(() => {
