@@ -143,17 +143,18 @@ jobs:
           Get-ChildItem $stage | Format-Table Name, Length
           "AOKO_ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      # `custom-protocol` is what bakes `ui/dist` into the executable. Without it the same
-      # build still succeeds and the zip looks complete, but the host fetches `devUrl` at
-      # runtime and shows a blank window away from a dev server. The URL is pure ASCII, so
-      # reading the exe's bytes as Latin-1 (one byte per char) makes this an exact search.
-      - name: the packaged host must not embed the dev server url
+      # `custom-protocol` is what bakes `ui/dist` into the executable. Tauri still serializes
+      # `tauri.conf.json`'s `devUrl` string into the Config struct, so check for the built
+      # Vite entry bundle filename (`ui/dist/assets/index-*.js`) inside `Aoko.exe` instead.
+      - name: the packaged host must embed the built UI bundle
         shell: pwsh
         run: |
           $exe = Join-Path (Join-Path $env:RUNNER_TEMP 'Aoko') 'Aoko.exe'
+          $entry = Get-ChildItem -Path 'ui/dist/assets' -Filter 'index-*.js' | Select-Object -First 1 -ExpandProperty Name
+          if (-not $entry) { throw 'ui/dist/assets/index-*.js not found' }
           $binary = [System.Text.Encoding]::Latin1.GetString([System.IO.File]::ReadAllBytes($exe))
-          if ($binary.Contains('http://localhost:5173')) {
-            throw 'Aoko.exe embeds http://localhost:5173: the host was built without --features custom-protocol.'
+          if (-not $binary.Contains($entry)) {
+            throw "Aoko.exe does not embed $entry: the host was built without --features custom-protocol."
           }
 
       - name: upload the artifact
