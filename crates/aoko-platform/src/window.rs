@@ -329,6 +329,33 @@ mod tests {
         assert!(is_game_window(&game) && game.is_jvm());
     }
 
+    // OneClient (Polyfrost OneLauncher): the game window keeps vanilla
+    // Minecraft's title — the branding mod replaces the in-game title screen,
+    // not the OS window — so the managed rule accepts it unchanged, and the
+    // launcher app itself, titled `OneClient` (`oneclient_app/src/constants.rs`),
+    // stays out.
+    #[test]
+    fn oneclient_windows_follow_the_managed_title_rule() {
+        let game = window("Minecraft 1.8.9", "javaw-legacygl.exe", 16);
+        assert!(is_game_window(&game));
+        assert!(game.is_jvm(), "OneLauncher's legacygl JVM copy is a JVM");
+
+        assert!(!is_game_window(&window(
+            "OneClient",
+            "oneclient_app.exe",
+            17
+        )));
+        assert!(!is_game_window(&window(
+            "OneClient 2.11.0",
+            "OneClient.exe",
+            18
+        )));
+        // A winit window is not a JVM, so even a game-titled launcher window
+        // would fail the composition an automation gate uses.
+        let launcher = window("OneClient", "oneclient_app.exe", 17);
+        assert!(!(is_game_window(&launcher) && launcher.is_jvm()));
+    }
+
     #[test]
     fn select_best_window_prefers_a_game_title_over_a_merely_live_handle() {
         let windows = [

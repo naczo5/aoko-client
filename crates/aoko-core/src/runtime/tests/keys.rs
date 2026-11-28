@@ -337,6 +337,34 @@ fn the_name_half_accepts_the_client_launchers_and_refuses_a_browser_or_editor() 
     );
 }
 
+/// OneClient (Polyfrost OneLauncher) spawns the game as a plain JVM, including the
+/// `javaw-legacygl.exe` copies it patches for legacy Intel GPUs, so those JVM names pass
+/// the same name test; the launcher app itself is a Rust binary that is neither a JVM
+/// nor a client executable, so a game-titled window it owns stays out.
+#[test]
+fn the_gate_accepts_oneclients_jvm_names_and_refuses_the_launcher_app() {
+    fn confirmed(title: &str, process: &str) -> bool {
+        let windows: Arc<dyn WindowInspector> = Arc::new(FakeWindows {
+            foreground: Some(window(title, process)),
+            cursor: None,
+        });
+        game_is_foreground(windows.as_ref())
+    }
+
+    assert!(confirmed("Minecraft 1.8.9", "javaw-legacygl.exe"));
+    assert!(confirmed("Minecraft* 1.21.4", "java-legacygl.exe"));
+    assert!(confirmed("Minecraft 26.3", "javaw"));
+
+    assert!(
+        !confirmed("Minecraft 1.8.9", "oneclient_app.exe"),
+        "the OneClient launcher app is not the game"
+    );
+    assert!(
+        !confirmed("Minecraft 1.8.9", "OneClient.exe"),
+        "the OneClient launcher app is not the game under its shipped name either"
+    );
+}
+
 /// A focused IDE on a mod workspace must not enable injection.
 ///
 /// This is the case the score test missed: `aoko_platform::describe_target`'s markers include

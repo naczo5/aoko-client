@@ -41,11 +41,14 @@ pub struct InstanceCandidate {
 /// Which client family the process metadata points at.
 ///
 /// Mirrors the `ClientType` strings `InjectionTargetDiscovery.Describe` assigns;
-/// [`ClientType::label`] returns the exact C# text.
+/// [`ClientType::label`] returns the exact C# text. `OneClient` has no managed
+/// counterpart: OneClient (Polyfrost OneLauncher) postdates the managed host,
+/// and its marker set reads from the same evidence the other families do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClientType {
     LunarClient,
     Badlion,
+    OneClient,
     MinecraftJava,
     /// A JVM process with no client evidence.
     JavaProcess,
@@ -58,6 +61,7 @@ impl ClientType {
         match self {
             Self::LunarClient => "Lunar Client",
             Self::Badlion => "Badlion",
+            Self::OneClient => "OneClient",
             Self::MinecraftJava => "Minecraft Java",
             Self::JavaProcess => "Java process",
         }
@@ -125,11 +129,12 @@ impl DiscoveryTarget {
                 None => self.client_type.label().to_string(),
             },
             version: self.detected_version.clone(),
-            // The managed host has no launcher concept; only the two launchers
-            // it can name with certainty are reported rather than guessing.
+            // The managed host has no launcher concept; only the launchers it
+            // can name with certainty are reported rather than guessing.
             launcher: match self.client_type {
                 ClientType::LunarClient => Some("lunar".to_string()),
                 ClientType::Badlion => Some("badlion".to_string()),
+                ClientType::OneClient => Some("oneclient".to_string()),
                 ClientType::MinecraftJava | ClientType::JavaProcess => None,
             },
             executable: None,
@@ -170,6 +175,12 @@ pub fn describe_target(
         (
             ClientType::Badlion,
             "Badlion marker in process metadata",
+            95u8,
+        )
+    } else if contains_any(&metadata, ONECLIENT_MARKERS) {
+        (
+            ClientType::OneClient,
+            "OneClient markers in process metadata",
             95u8,
         )
     } else if contains_any(&metadata, MINECRAFT_MARKERS) {
@@ -294,17 +305,33 @@ pub fn compare_ignore_case(left: &str, right: &str) -> Ordering {
 
 /// The JVM process names the host inspects, matching
 /// `InjectionTargetDiscovery.JavaProcessNames` plus the `.exe` spellings Wine
-/// launchers produce on Linux.
+/// launchers produce on Linux and the `*-legacygl` copies OneLauncher (OneClient)
+/// patches next to a real JVM for legacy Intel GPUs
+/// (`oneclient_java/src/platform.rs`, `GPU_PREFERENCE_EXECUTABLES`), with and
+/// without the `.exe` so a Wine-hosted one matches through `comm` too.
 #[must_use]
 pub fn is_java_process_name(name: &str) -> bool {
     name.eq_ignore_ascii_case("java")
         || name.eq_ignore_ascii_case("javaw")
         || name.eq_ignore_ascii_case("java.exe")
         || name.eq_ignore_ascii_case("javaw.exe")
+        || name.eq_ignore_ascii_case("java-legacygl")
+        || name.eq_ignore_ascii_case("javaw-legacygl")
+        || name.eq_ignore_ascii_case("java-legacygl.exe")
+        || name.eq_ignore_ascii_case("javaw-legacygl.exe")
 }
 
 const LUNAR_MARKERS: &[&str] = &["lunarclient", ".lunarclient", "lunar client"];
 const BADLION_MARKERS: &[&str] = &["badlion"];
+/// OneClient / OneLauncher's own names. Every game JVM OneLauncher spawns reads
+/// its data directory from the command line (`%APPDATA%\Polyfrost\OneClient`,
+/// `~/.local/share/Polyfrost/OneClient`, the legacy `oneclient` spellings), so
+/// `oneclient` catches all of them and `onelauncher` the repository's name.
+/// Deliberately absent: `polyfrost` and `oneconfig`. OneConfig mods run under
+/// any launcher — a Prism instance puts `org/polyfrost/oneconfig` on its
+/// classpath — so those words name the mod platform, not this launcher, and
+/// would misattribute a game OneLauncher did not start.
+const ONECLIENT_MARKERS: &[&str] = &["oneclient", "onelauncher"];
 const MINECRAFT_MARKERS: &[&str] = &[
     "minecraft",
     "net.minecraft",
@@ -481,6 +508,77 @@ mod tests {
         assert_eq!(described.confidence, 95);
     }
 
+    // A OneClient (Polyfrost OneLauncher) game JVM: the launcher's data directory
+    // names every argument it passes, so the family markers read from the command
+    // line the way Lunar's do, and the version comes from the suffixed version
+    // directory its client jar lives in.
+    #[test]
+    fn describe_recognizes_oneclient_and_names_its_launcher() {
+        let command_line = r"javaw-legacygl.exe -Dfabric.modsFolder=C:\Users\Test\AppData\Roaming\Polyfrost\OneClient\clusters\SkyBlock\mods -XX:ErrorFile=C:\Users\Test\AppData\Roaming\Polyfrost\OneClient\clusters\SkyBlock\crash-reports\hs_err_pid%p.log -cp C:\Users\Test\AppData\Roaming\Polyfrost\OneClient\metadata\versions\1.8.9-ornithe-0.19.5\1.8.9-ornithe-0.19.5.jar net.fabricmc.loader.impl.launch.knot.KnotClient";
+        let described = describe_target(
+            21,
+            None,
+            "Minecraft 1.8.9",
+            "javaw-legacygl.exe",
+            Some(command_line),
+            Some(
+                r"C:\Users\Test\AppData\Roaming\Polyfrost\OneClient\metadata\java\temurin-8\bin\javaw-legacygl.exe",
+            ),
+        );
+
+        assert_eq!(described.client_type, ClientType::OneClient);
+        assert_eq!(described.confidence, 95);
+        assert_eq!(
+            described.detection_reason,
+            "OneClient markers in process metadata"
+        );
+        assert_eq!(described.detected_version.as_deref(), Some("1.8.9"));
+        assert!(described.is_likely_minecraft());
+
+        let candidate = described.to_candidate();
+        assert_eq!(candidate.launcher.as_deref(), Some("oneclient"));
+        assert_eq!(candidate.label, "1.8.9 OneClient");
+    }
+
+    // OneLauncher names its JVM executables and version directories itself, so a
+    // vanilla cluster carries no loader word at all: the marker set has to catch
+    // it from the data directory alone.
+    #[test]
+    fn describe_recognizes_a_vanilla_oneclient_cluster_by_its_data_directory() {
+        let command_line = r"javaw.exe -cp C:\Users\Test\AppData\Roaming\Polyfrost\OneClient\metadata\versions\26.3\26.3.jar net.minecraft.client.main.Main --username Test";
+        let described = describe_target(
+            23,
+            None,
+            "Minecraft 26.3",
+            "javaw",
+            Some(command_line),
+            None,
+        );
+
+        assert_eq!(described.client_type, ClientType::OneClient);
+        assert_eq!(described.confidence, 95);
+        assert_eq!(described.detected_version.as_deref(), Some("26.3"));
+    }
+
+    // `polyfrost` and `oneconfig` are deliberately not markers: OneConfig mods run
+    // under any launcher, and a Prism instance with OneConfig on its classpath is
+    // a game OneLauncher did not start.
+    #[test]
+    fn a_oneconfig_classpath_without_onelauncher_stays_generic_minecraft_java() {
+        let described = describe_target(
+            22,
+            None,
+            "Minecraft 1.8.9",
+            "java",
+            Some(
+                r"java -cp C:/Prism/instances/x/libraries/org/polyfrost/oneconfig/1.8.9/oneconfig-1.8.9.jar net.minecraft.client.main.Main",
+            ),
+            None,
+        );
+        assert_eq!(described.client_type, ClientType::MinecraftJava);
+        assert_eq!(described.confidence, 85);
+    }
+
     #[test]
     fn describe_keeps_a_high_confidence_client_type_when_a_version_is_found() {
         let described = describe_target(
@@ -544,6 +642,26 @@ mod tests {
             assert!(is_java_process_name(name), "{name} should be a JVM process");
         }
         for name in ["javac", "java8", "node", ""] {
+            assert!(
+                !is_java_process_name(name),
+                "{name} should not be a JVM process"
+            );
+        }
+    }
+
+    // OneLauncher's `*-legacygl` JVM copies are the game's JVM with a patched
+    // manifest, with and without the `.exe` for the Wine case.
+    #[test]
+    fn java_process_names_cover_onelaunchers_legacygl_copies() {
+        for name in [
+            "java-legacygl",
+            "javaw-legacygl",
+            "java-legacygl.exe",
+            "JAVAW-LEGACYGL.EXE",
+        ] {
+            assert!(is_java_process_name(name), "{name} should be a JVM process");
+        }
+        for name in ["legacygl", "javaw.exe.bak", ""] {
             assert!(
                 !is_java_process_name(name),
                 "{name} should not be a JVM process"

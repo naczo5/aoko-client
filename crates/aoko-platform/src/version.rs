@@ -90,8 +90,8 @@ pub fn resolve_bridge_dll_name(resolved_version: &str) -> &'static str {
 ///
 /// Reads a JVM command line for a Minecraft version marker produced by any
 /// launcher: an explicit `--version` argument, a client jar path, a Fabric
-/// intermediary jar, the official `versions/<v>/` layout, or a Lunar natives
-/// marker (`v26_2`).
+/// intermediary jar, the official `versions/<v>/` layout or OneLauncher's
+/// suffixed `versions/<v>-<loader>/` one, or a Lunar natives marker (`v26_2`).
 #[must_use]
 pub fn try_parse_version(command_line: &str) -> Option<KnownVersion> {
     if command_line.trim().is_empty() {
@@ -204,7 +204,17 @@ fn intermediary_version(command_line: &str) -> Option<&str> {
     None
 }
 
-/// `[\\/]versions[\\/](\d+(?:\.\d+)+)[\\/]`, case-insensitive.
+/// `[\\/]versions[\\/](\d+(?:\.\d+)+)[\\/]` — and the suffixed form
+/// `[\\/]versions[\\/](\d+(?:\.\d+)+)-<suffix>[\\/]`, case-insensitive.
+///
+/// OneLauncher names its version directories `<mc version>-<loader id>`
+/// (`versions/1.8.9-ornithe-0.19.5/`), and the official launcher's Forge
+/// installs read the same way (`versions/1.8.9-forge-11.15.1.2318-1.8.9/`), so
+/// a directory whose name starts with a dotted version and a `-` is still a
+/// version directory: the dotted head is the game version. This probe is
+/// additive — a plain `<mc>/` segment keeps the first branch, and anything else
+/// after the dotted head (`versions/26.30x`, `versions/1.8.9-`) is rejected
+/// exactly as before.
 fn versions_dir_version(command_line: &str) -> Option<&str> {
     let bytes = command_line.as_bytes();
     let needle = b"versions";
@@ -223,9 +233,16 @@ fn versions_dir_version(command_line: &str) -> Option<&str> {
         if separator_before && separator_after {
             if let Some(version) = dotted_digits(&bytes[after + 1..]) {
                 let end = after + 1 + version.len();
-                let terminated = bytes.get(end).is_some_and(|b| *b == b'/' || *b == b'\\');
-                if terminated {
-                    return command_line.get(after + 1..end);
+                match bytes.get(end) {
+                    // `<mc>/`: the whole segment is the version.
+                    Some(&b'/') | Some(&b'\\') => {
+                        return command_line.get(after + 1..end);
+                    }
+                    // `<mc>-<suffix>/`: the dotted head is the version.
+                    Some(&b'-') if directory_with_suffix(&bytes[end + 1..]) => {
+                        return command_line.get(after + 1..end);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -233,6 +250,16 @@ fn versions_dir_version(command_line: &str) -> Option<&str> {
     }
 
     None
+}
+
+/// Whether a `<mc version>-<suffix>` segment's suffix is a non-empty directory
+/// name, i.e. the segment is `versions/1.8.9-ornithe-0.19.5/` and not a bare
+/// `versions/1.8.9-`.
+fn directory_with_suffix(bytes: &[u8]) -> bool {
+    bytes
+        .iter()
+        .position(|byte| *byte == b'/' || *byte == b'\\')
+        .is_some_and(|suffix| suffix > 0)
 }
 
 /// `[vV](26_\d+(?:_\d+)?|1_21(?:_\d+)?|1_8(?:_\d+)?)\b`.
@@ -552,6 +579,67 @@ mod tests {
         assert_eq!(
             try_parse_version(r"javaw.exe -Djava.library.path=C:\x\natives\v1_21_11\natives"),
             Some("1.21")
+        );
+    }
+
+    // OneLauncher (OneClient) launches: a vanilla cluster reads through the
+    // official `versions/<v>/` branch, and a modded one names its version
+    // directory `<mc version>-<loader id>`, which the dotted head answers for.
+    #[test]
+    fn try_parse_version_reads_onelauncher_version_directories() {
+        let cases = [
+            (
+                r"javaw.exe -cp C:\Users\Test\AppData\Roaming\Polyfrost\OneClient\metadata\versions\1.8.9\1.8.9.jar net.minecraft.client.main.Main",
+                Some("1.8.9"),
+            ),
+            (
+                r"javaw.exe -XX:ErrorFile=C:\Users\Test\AppData\Roaming\Polyfrost\OneClient\clusters\Hub\crash-reports\hs_err_pid%p.log -cp C:\Users\Test\AppData\Roaming\Polyfrost\OneClient\metadata\versions\26.3-fabric-loader-0.16.14\26.3-fabric-loader-0.16.14.jar net.fabricmc.loader.impl.launch.knot.KnotClient",
+                Some("26.3"),
+            ),
+            (
+                r"java -Dfabric.modsFolder=/home/me/.local/share/Polyfrost/OneClient/clusters/SkyBlock/mods -cp /home/me/.local/share/Polyfrost/OneClient/metadata/versions/1.8.9-ornithe-0.19.5/1.8.9-ornithe-0.19.5.jar net.ornithemc.loader.impl.launch.knot.KnotClient",
+                Some("1.8.9"),
+            ),
+            // Forge and NeoForge carry no intermediary, so the suffixed
+            // directory is the only evidence the classpath holds.
+            (
+                r"javaw.exe -cp C:\Users\Test\AppData\Roaming\Polyfrost\OneClient\metadata\versions\1.21.4-forge-52.0.24\1.21.4-forge-52.0.24.jar cpw.mods.bootstraplauncher.BootstrapLauncher",
+                Some("1.21"),
+            ),
+        ];
+        for (command_line, expected) in cases {
+            assert_eq!(
+                try_parse_version(command_line),
+                expected,
+                "try_parse_version({command_line:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn try_parse_version_rejects_lookalike_version_directories() {
+        // Not a version directory: nothing dotted after `versions/`, and a
+        // dotted head that is not a version.
+        assert_eq!(
+            try_parse_version(
+                r"javaw.exe -cp C:\x\metadata\versions\fabric-loader-0.16.14\fabric-loader-0.16.14.jar net.fabricmc.loader.impl.launch.knot.KnotClient"
+            ),
+            None
+        );
+        // A jar named after the version sitting directly in `versions/` is not
+        // a version directory, and neither is a suffix with no directory
+        // separator after it.
+        assert_eq!(
+            try_parse_version(r"javaw.exe -cp C:\x\metadata\versions\26.3.jar"),
+            None
+        );
+        assert_eq!(
+            try_parse_version(r"javaw.exe -cp C:\x\versions\1.8.9-"),
+            None
+        );
+        assert_eq!(
+            try_parse_version(r"javaw.exe -cp C:\x\versions\1.8.9-X"),
+            None
         );
     }
 

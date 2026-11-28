@@ -22,9 +22,13 @@ const GAME_NOT_FOREGROUND: &str = "the game is not the confirmed foreground wind
 /// window, not just the game's own, so the name is the second factor that keeps
 /// a browser tab or an editor titled `Minecraft 1.8.9` from passing. A name is
 /// accepted when it is a JVM launcher (`java`, `javaw`, and their `.exe`
-/// spellings) or a known game client's executable — Lunar Client, Badlion and
+/// spellings, plus the `*-legacygl` copies OneLauncher (OneClient) patches for
+/// legacy Intel GPUs) or a known game client's executable — Lunar Client, Badlion and
 /// Feather run the game as their own executable, and requiring a JVM name there locked
-/// every keybind, action bind and synthetic click out of those clients
+/// every keybind, action bind and synthetic click out of those clients. OneClient's
+/// game is always a JVM OneLauncher spawned (`oneclient_core/src/game/launch.rs`),
+/// so its only new names are the JVM ones, and the launcher app itself
+/// (`oneclient_app.exe`) is a Rust binary that keeps the JVM requirement
 /// (`is_game_process_name` below). An unreadable name (`process_name: None`, a
 /// permission-restricted `/proc`, a Wine/Proton wrapper) is not evidence against
 /// the title, so it passes: exactly one unverifiable fact, and the title already
