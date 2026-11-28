@@ -67,6 +67,7 @@
 #include "jni_core/resolver.h"
 #include "jni_core/helper_bridge.h"
 #include "jni_core/account_command_router.h"
+#include "jni_core/class_hints.h"
 #include "render_backend.h"
 #include "kill_aura_core.h"
 #include "kill_aura_premotion.h"
@@ -1361,14 +1362,10 @@ static Mutex       g_helperHintsMtx;
 static std::string g_mcClassName;
 static jobject     g_helperCommandLoader = nullptr;
 
-// Last connect-path triple handed to the helper by WarmLoadSessionHelper(). The
-// helper's hintConnect() is static synchronized and can wait behind a session
-// command's 4 s game-thread await, so a discovery pass re-hints only when a resolved
-// name changed. The first hint is always taken, even when nothing resolved.
-static bool        g_connectHintTaken = false;
-static std::string g_connectHint;
-static std::string g_serverAddressHint;
-static std::string g_serverDataHint;
+// The connect-path hints themselves live in ClassHints (jni_core/class_hints.h): it
+// caches the last resolved set, so a discovery pass only calls into the helper when a
+// resolved name changed. hintConnect() is static synchronized and can wait behind a
+// session command's 4 s game-thread await, which must not happen under g_jniRemapMtx.
 
 static void SetMcClassNameHint(const std::string& name) {
     LockGuard lk(g_helperHintsMtx);
@@ -14068,24 +14065,16 @@ extern "C" __declspec(dllexport) void Detach() {
             return 0;
         }
 
-        JNIEnv* env = nullptr;
-        bool attached = false;
-        if (g_jvm) {
-            if (g_jvm->GetEnv((void**)&env, JNI_VERSION_1_8) != JNI_OK) {
-                if (g_jvm->AttachCurrentThread((void**)&env, nullptr) == JNI_OK) {
-                    attached = true;
-                } else {
-                    env = nullptr;
-                }
-            }
-        }
+        // One-shot teardown thread: attach through JniEnv so the env it caches is
+        // the one JniEnv::DetachThisThread() clears on the way out.
+        JNIEnv* env = JniEnv::Get(g_jvm);
 
         // These hooks may have been installed before mapping discovery started;
         // own their final shutdown here as well as in the normal worker exit
         // path so a failed/partial startup cannot leave callbacks in the DLL.
         if (!anti_debuff_jvmti::Shutdown(env)) {
             Log("Detach aborted: AntiDebuff renderer bytecode could not be restored safely.");
-            if (attached && g_jvm) g_jvm->DetachCurrentThread();
+            JniEnv::DetachThisThread(g_jvm);
             InterlockedExchange(&g_detachRequested121, 0);
             return 0;
         }
@@ -14106,7 +14095,7 @@ extern "C" __declspec(dllexport) void Detach() {
             g_mcClassName.clear();
         }
 
-        if (attached && g_jvm) g_jvm->DetachCurrentThread();
+        JniEnv::DetachThisThread(g_jvm);
 
         if (g_mainThreadHandle) {
             CloseHandle(g_mainThreadHandle);
@@ -14482,70 +14471,43 @@ static void EnsureHelperCommandLoader(JNIEnv* env, jobject classLoader) {
     if (!g_helperCommandLoader) g_helperCommandLoader = env->NewGlobalRef(classLoader);
 }
 
-// First of the candidates that this client's loader actually has. loadClass runs no
-// static initialiser, so probing a not-yet-loaded class here is free.
-static std::string FirstLoadableClassName(JNIEnv* env, jobject gcl, const char* const* names) {
-    if (!env || !gcl) return std::string();
-    for (int i = 0; names[i]; ++i) {
-        jclass c = LoadClassWithLoader(env, gcl, names[i]);
-        if (!c) continue;
-        env->DeleteLocalRef(c);
-        return std::string(names[i]);
-    }
-    return std::string();
-}
-
 // Resolve the session helper as soon as the game loader is known, instead of on the
 // first account command: the first switch must not race class resolution. Runs on
 // the discovery thread (which already holds g_jniRemapMtx) and never sleeps; a
 // loader that is not ready yet just leaves the helper unloaded.
 static void WarmLoadSessionHelper(JNIEnv* env, jobject gcl, const std::string& mcName) {
     if (!env || !gcl) return;
-    if (!AccountCommandRouter::LoadHelper(env, gcl, mcName.empty() ? nullptr : mcName.c_str()))
-        return;
 
-    const char* connectNames[] = {
-        "net.minecraft.client.gui.screens.ConnectScreen",
-        "net.minecraft.client.gui.screen.ConnectScreen",
-        "net.minecraft.class_412",
-        nullptr
-    };
-    const char* addressNames[] = {
-        "net.minecraft.client.multiplayer.resolver.ServerAddress",
-        "net.minecraft.class_3899",
-        nullptr
-    };
-    const char* dataNames[] = {
-        "net.minecraft.client.multiplayer.ServerData",
-        "net.minecraft.class_642",
-        nullptr
-    };
-    const std::string connect = FirstLoadableClassName(env, gcl, connectNames);
-    const std::string address = FirstLoadableClassName(env, gcl, addressNames);
-    const std::string data = FirstLoadableClassName(env, gcl, dataNames);
+    jvmtiEnv* jvmti = nullptr;
+    if (!g_jvm || g_jvm->GetEnv(reinterpret_cast<void**>(&jvmti), JVMTI_VERSION_1_2) != JNI_OK)
+        jvmti = nullptr;
 
-    // hintConnect() is static synchronized in the helper, so calling it on every pass
-    // would park this thread on the helper monitor while a session command holds it
-    // across its 4 s game-thread await - with g_jniRemapMtx held, which the 200 Hz fast
-    // poll needs. Re-hint only when a resolved name changed; the compare and the store
-    // stay out of the JNI call so the helper monitor is never waited on under the lock.
-    {
-        LockGuard lk(g_helperHintsMtx);
-        if (g_connectHintTaken && connect == g_connectHint
-                && address == g_serverAddressHint && data == g_serverDataHint) {
-            return;
-        }
+    // Define the helper into the loader that defined Minecraft: a launcher or modded
+    // client can hand out a context loader that cannot see the game classes, and the
+    // helper then cannot resolve Minecraft at all. The reference ranks the game class's
+    // own loader first for the same reason (lunar-cookies DiscoverClassLoaderCandidates,
+    // tier 0).
+    jobject preferred = nullptr;
+    if (!SessionHelperBridge::IsLoaded() && jvmti) {
+        preferred = ClassHints::FindGameClassLoader(env, jvmti);
+        if (preferred) EnsureHelperCommandLoader(env, preferred);
     }
-    AccountCommandRouter::HintConnectPath(
-        env,
-        connect.empty() ? nullptr : connect.c_str(),
-        address.empty() ? nullptr : address.c_str(),
-        data.empty() ? nullptr : data.c_str());
-    LockGuard lk(g_helperHintsMtx);
-    g_connectHintTaken = true;
-    g_connectHint = connect;
-    g_serverAddressHint = address;
-    g_serverDataHint = data;
+    jobject loader = preferred ? preferred : gcl;
+    const bool loaded = AccountCommandRouter::LoadHelper(
+        env, loader, mcName.empty() ? nullptr : mcName.c_str());
+    if (preferred) env->DeleteLocalRef(preferred);
+    if (!loaded) return;
+
+    // Hand the helper the names this client actually uses instead of probing a guess
+    // list: an interim or obfuscated client loads none of the guessed names, so the
+    // helper fell back to its own list - on 1.8.9 that meant resolving a connect path
+    // by luck. The reference implementation scans the loaded classes for the same
+    // reason (lunar-cookies Bridge/bridge.cpp, DiscoverClassHints).
+    //
+    // hint()/hintConnect() are static synchronized in the helper, so Install() only
+    // calls into Java when a resolved name changed; the compare stays out of the JNI
+    // call, which keeps the helper monitor from being waited on under g_jniRemapMtx.
+    if (jvmti) ClassHints::Install(env, jvmti);
 }
 
 // ===================== JNI DISCOVERY (ported from 1.8.9, adapted for 1.21) =====================
@@ -18935,8 +18897,8 @@ static void ResetBetaModuleCaches121(JNIEnv* env) {
 }
 
 static DWORD WINAPI FastPollThreadProc(LPVOID) {
-    JNIEnv* env = nullptr;
-    if (!g_jvm || g_jvm->AttachCurrentThread((void**)&env, nullptr) != JNI_OK) return 1;
+    JNIEnv* env = JniEnv::Get(g_jvm);
+    if (!env) return 1;
     while (IsBridgeRunning121()) {
         if (g_stateJniReady) {
             LockGuard remapGuard(g_jniRemapMtx);
@@ -18967,13 +18929,13 @@ static DWORD WINAPI FastPollThreadProc(LPVOID) {
         }
         Sleep(lc::kFastPollIntervalMs);
     }
-    g_jvm->DetachCurrentThread();
+    JniEnv::DetachThisThread(g_jvm);
     return 0;
 }
 
 static DWORD WINAPI ChestScanThreadProc(LPVOID) {
-    JNIEnv* env = nullptr;
-    if (!g_jvm || g_jvm->AttachCurrentThread((void**)&env, nullptr) != JNI_OK) return 1;
+    JNIEnv* env = JniEnv::Get(g_jvm);
+    if (!env) return 1;
     TRACE261_PATH("thread-start");
     DWORD lastAutoRemapRetryMs = 0;
     DWORD lastNickHiderRefreshMs = 0;
@@ -19478,7 +19440,7 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
     } else {
         Log("AntiDebuff teardown incomplete; shared JVMTI host remains loaded for a safe detach retry.");
     }
-    g_jvm->DetachCurrentThread();
+    JniEnv::DetachThisThread(g_jvm);
     return 0;
 }
 
@@ -21532,12 +21494,12 @@ glfw_done:;
     // Wait a bit for Minecraft to finish initializing.
     Sleep(5000);
     {
-        JNIEnv* denv = nullptr;
-        bool attached = false;
-        if (g_jvm->GetEnv((void**)&denv, JNI_VERSION_1_8) != JNI_OK) {
-            g_jvm->AttachCurrentThread((void**)&denv, nullptr);
-            attached = true;
-        }
+        // Attach through JniEnv so the thread's env cache is owned by the same helper
+        // that detaches. This block used to attach and detach raw: the JVMTI install
+        // below reaches JniEnv::Get() (RefreshNickHiderJvmtiTargets) and cached that
+        // env, the raw DetachCurrentThread then freed it, and the socket thread's
+        // first account/server command dereferenced the freed JNI function table.
+        JNIEnv* denv = JniEnv::AttachThisThread(g_jvm, "AokoBridge261");
         if (denv) {
             lc::InstallNickHiderJvmti(g_jvm, lc::NickHiderJvmtiGeneration::Modern121, Log);
             anti_debuff_jvmti::Install(g_jvm, Log);
@@ -21557,7 +21519,7 @@ glfw_done:;
                 Sleep(3000);
             }
         }
-        if (attached) g_jvm->DetachCurrentThread();
+        JniEnv::DetachThisThread(g_jvm);
     }
 
     // TCP Server

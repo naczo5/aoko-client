@@ -28,7 +28,8 @@ import java.util.concurrent.TimeUnit;
  * {@code "error:<code>"} where {@code code} is one of {@code invalid_session_data},
  * {@code in_world}, {@code unsupported_session_constructor},
  * {@code session_write_not_observed}, {@code game_thread_timeout},
- * {@code no_launch_session}, {@code invalid_address}, {@code connect_path_not_found},
+ * {@code no_launch_session}, {@code invalid_address}, {@code no_session},
+ * {@code connect_path_not_found},
  * or a {@code describeThrowable} chain. Access tokens are never logged.</p>
  *
  * <p>Embedded as bytes in {@code jni_core/session_switcher.inc} by
@@ -213,6 +214,18 @@ public final class SessionSwitcher {
         host = host.trim();
         String initResult = init();
         if (!ready) return "error:" + initResult;
+
+        try {
+            // The client's own connector reads the session while it logs in: 1.8.9 does
+            // `mc.getSession().getProfile()` on the "Server Connector" thread, modern
+            // clients read the user's profile id the same way. A null session there is an
+            // NPE inside the game's thread, not something the join can recover from, so
+            // refuse the connect instead of handing the client a null it will crash on.
+            Object session = sessionField == null ? null : sessionField.get(minecraftInstance);
+            if (session == null) return "error:no_session";
+        } catch (Throwable t) {
+            return "error:" + describeThrowable(t);
+        }
 
         try {
             final String connectHost = host;
@@ -749,7 +762,15 @@ public final class SessionSwitcher {
     private static Object createLegacyConnectingScreen(
             Class<?> connectingClass, Object parent, String host, int port, String combined) {
         Constructor<?>[] constructors = connectingClass.getDeclaredConstructors();
-        Arrays.sort(constructors, Comparator.comparingInt((Constructor<?> ctor) -> ctor.getParameterTypes().length).reversed());
+        // Vanilla's own "Join Server" button builds GuiConnecting(GuiScreen, Minecraft,
+        // ServerData), and that constructor is the only shape that publishes the entry
+        // through Minecraft.setServerData(). The (host, port) shape leaves
+        // getCurrentServerData() null for the rest of the session, and the login handler,
+        // the resource-pack prompt and the HUDs that show the server name all read it
+        // while connecting - a null there is an NPE inside the game, not in this helper.
+        // Rank the ServerData-taking shape first so the join is the one vanilla performs.
+        Arrays.sort(constructors, Comparator.comparingInt(
+                (Constructor<?> ctor) -> legacyConstructorRank(ctor)).reversed());
 
         for (int i = 0; i < constructors.length; i++) {
             Constructor<?> ctor = constructors[i];
@@ -759,6 +780,7 @@ public final class SessionSwitcher {
             Object[] args = new Object[types.length];
             args[0] = parent != null && types[0].isInstance(parent) ? parent : null;
             args[1] = minecraftInstance;
+            Object serverData = null;
             boolean built = true;
             for (int p = 2; p < types.length; p++) {
                 Class<?> type = types[p];
@@ -771,12 +793,16 @@ public final class SessionSwitcher {
                         break;
                     }
                     args[p] = data;
+                    serverData = data;
                 } else {
                     built = false;
                     break;
                 }
             }
             if (!built) continue;
+            // The ServerData constructor does this itself; publishing first keeps the
+            // narrower (host, port) shape equivalent to vanilla when it is the one used.
+            publishServerData(serverData);
             try {
                 ctor.setAccessible(true);
                 return ctor.newInstance(args);
@@ -785,6 +811,49 @@ public final class SessionSwitcher {
             }
         }
         return null;
+    }
+
+    // Higher rank wins: a ServerData argument outranks a wider signature, so the vanilla
+    // shape is picked over an (host, port) overload the client may also declare.
+    private static int legacyConstructorRank(Constructor<?> ctor) {
+        Class<?>[] types = ctor.getParameterTypes();
+        int rank = types.length;
+        for (int i = 2; i < types.length; i++) {
+            if (acceptsServerData(types[i])) rank += 100;
+        }
+        return rank;
+    }
+
+    // A server entry is constructible from (name, address[, lan]) - the shape
+    // createServerData() builds. Structural, so an obfuscated entry class still ranks.
+    private static boolean acceptsServerData(Class<?> type) {
+        if (type == null || type.isPrimitive() || type == String.class
+                || type.getName().startsWith("java.")) return false;
+        Constructor<?>[] constructors = type.getDeclaredConstructors();
+        for (int i = 0; i < constructors.length; i++) {
+            Class<?>[] types = constructors[i].getParameterTypes();
+            if (types.length >= 2 && types.length <= 3
+                    && types[0] == String.class && types[1] == String.class) return true;
+        }
+        return false;
+    }
+
+    // Mirror of GuiConnecting's own server-entry publication. Silent on clients that
+    // expose no setter: the entry is then simply not stored, as before.
+    private static void publishServerData(Object data) {
+        if (data == null || minecraftInstance == null || minecraftClass == null) return;
+        String[] names = {"setServerData", "func_147114_a", "method_1574", "a"};
+        for (int i = 0; i < names.length; i++) {
+            Method method = findOneArgMethod(minecraftClass, names[i], data.getClass());
+            if (method == null) continue;
+            Class<?> param = method.getParameterTypes()[0];
+            if (!param.isAssignableFrom(data.getClass())) continue;
+            try {
+                method.setAccessible(true);
+                method.invoke(minecraftInstance, new Object[]{data});
+            } catch (Throwable ignored) {}
+            return;
+        }
     }
 
     private static Object createServerAddress(Class<?> type, String host, int port, String combined) {

@@ -418,15 +418,9 @@ inline bool LoadHelper(JNIEnv* env, jobject classLoader, const char* mcClassName
     return true;
 }
 
-// Hand the helper the connect-path class names this client actually resolves, so
-// an obfuscated or modded client does not have to rely on its own guesses. Empty
-// names are ignored; call after LoadHelper().
-inline void HintConnectPath(JNIEnv* env, const char* connectClassName,
-                            const char* serverAddressClassName,
-                            const char* serverDataClassName) {
-    if (!SessionHelperBridge::IsLoaded()) return;
-    SessionHelperBridge::SetConnectHints(env, connectClassName,
-                                         serverAddressClassName, serverDataClassName);
-}
+// The connect-path names are resolved and handed over by ClassHints
+// (jni_core/class_hints.h), which scans the loaded classes instead of guessing: the
+// scan is the only way to name the connect screen, the address and the server entry on
+// a client whose classes are obfuscated or remapped.
 
 } // namespace AccountCommandRouter
