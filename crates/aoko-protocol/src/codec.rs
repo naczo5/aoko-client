@@ -107,19 +107,6 @@ impl Decoder {
         &self.injected_version
     }
 
-    /// Applies a new injected version and republishes the matching fallback, as
-    /// `ConnectAsync` does before the `capabilities` frame arrives.
-    pub fn set_injected_version(&mut self, injected_version: impl Into<String>) {
-        self.injected_version = injected_version.into();
-        self.capabilities = BridgeCapabilities::for_version_fallback(Some(&self.injected_version));
-    }
-
-    /// Drops the negotiated capabilities and republishes the fallback. This is
-    /// what the read loop does in its `finally` block.
-    pub fn reset_capabilities_to_fallback(&mut self) {
-        self.capabilities = BridgeCapabilities::for_version_fallback(Some(&self.injected_version));
-    }
-
     /// Decodes and applies one line.
     pub fn ingest(&mut self, line: &str) -> Inbound {
         let Ok(root) = serde_json::from_str::<Value>(line) else {
@@ -234,11 +221,6 @@ impl<T: Transport> TransportClient<T> {
     #[must_use]
     pub fn decoder(&self) -> &Decoder {
         &self.decoder
-    }
-
-    #[must_use]
-    pub fn decoder_mut(&mut self) -> &mut Decoder {
-        &mut self.decoder
     }
 
     #[must_use]

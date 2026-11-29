@@ -13,8 +13,6 @@ use crate::state::GameState;
 
 /// Smallest CPS value that has a bucket.
 pub const MIN_CPS_BUCKET: f64 = 1.0;
-/// Largest CPS value that has a bucket.
-pub const MAX_CPS_BUCKET: f64 = 25.0;
 /// Width of one CPS bucket.
 pub const CPS_BUCKET_SIZE: f64 = 0.5;
 /// Buckets of margin kept visible on each side of the used window.
@@ -45,11 +43,6 @@ impl StatsHistogramBucket {
     #[must_use]
     pub fn count(&self) -> i32 {
         self.count
-    }
-
-    #[must_use]
-    pub fn count_text(&self) -> String {
-        self.count.to_string()
     }
 
     #[must_use]
@@ -127,11 +120,6 @@ impl StatsTracker {
     #[must_use]
     pub fn right_clicks(&self) -> i32 {
         self.right_clicks
-    }
-
-    #[must_use]
-    pub fn cps_sample_count(&self) -> i32 {
-        self.total_clicks
     }
 
     #[must_use]

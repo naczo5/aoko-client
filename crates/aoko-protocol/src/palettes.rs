@@ -126,10 +126,8 @@ pub const BUILTIN_ROLE_COUNT: usize = 10;
 /// One row of the built-in palette table, `MainWindow.GuiPalettes`
 /// (`MainWindow.xaml.cs:137-373`).
 ///
-/// This table lives here rather than in the view layer because two hosts paint it:
-/// the GPUI theme (`aoko-app`) and, since the Tauri migration, the web UI, which
-/// receives these roles as CSS custom properties from a Rust command. One table, so
-/// a palette cannot drift between the two.
+/// This table lives here rather than in the view layer because the web UI paints
+/// it: the view receives these roles as CSS custom properties from a Rust command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuiltinPalette {
     /// Managed palette name, used for lookup and for the profile's `GuiTheme`.

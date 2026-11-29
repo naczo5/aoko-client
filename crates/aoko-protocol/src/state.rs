@@ -249,21 +249,6 @@ impl Default for RefillState {
     }
 }
 
-impl RefillState {
-    /// Adapts to the shared GUI coordinate mapper, which is `physical`-aware.
-    #[must_use]
-    pub fn to_chest_stealer_state(&self) -> ChestStealerState {
-        ChestStealerState {
-            ready: self.ready,
-            physical: true,
-            window_id: self.window_id,
-            screen_width: self.screen_width,
-            screen_height: self.screen_height,
-            slots: self.slots.clone(),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct EntityInfo {
     #[serde(default)]

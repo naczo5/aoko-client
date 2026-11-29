@@ -77,16 +77,6 @@ impl BlockEspTarget {
         true
     }
 
-    /// Stores the normalized colour; returns whether it changed.
-    pub fn set_color_hex(&mut self, color_hex: Option<&str>) -> bool {
-        let normalized = normalize_color(color_hex);
-        if self.color_hex == normalized {
-            return false;
-        }
-        self.color_hex = normalized;
-        true
-    }
-
     #[must_use]
     pub fn to_data(&self) -> BlockEspTargetData {
         BlockEspTargetData {

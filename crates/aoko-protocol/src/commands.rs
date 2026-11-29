@@ -13,16 +13,11 @@ use serde_json::Value;
 /// One JSON document per line, terminated by a single LF (`BridgeActions.LineTerminator`).
 pub const LINE_TERMINATOR: &str = "\n";
 
-/// Envelope `type` values.
+/// The envelope `type` values of the frames this module builds or classifies.
 pub mod wire_type {
-    pub const CONFIG: &str = "config";
-    pub const MODULE_ACTION: &str = "moduleAction";
     pub const ACCOUNT_COMMAND: &str = "accountCommand";
     pub const SERVER_COMMAND: &str = "serverCommand";
     pub const CAPABILITIES: &str = "capabilities";
-    pub const STATE: &str = "state";
-    /// Accepted inbound, never emitted by a shipped bridge.
-    pub const STATE_PATCH: &str = "statePatch";
     pub const COMMAND_RESULT: &str = "commandResult";
 }
 

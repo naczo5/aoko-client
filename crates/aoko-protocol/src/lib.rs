@@ -3,7 +3,6 @@
 //! This crate must never depend on a platform, UI or async runtime so that it
 //! stays testable, benchable and wire-pinned against `McInjector/`.
 
-pub mod accounts;
 pub mod block_esp;
 pub mod capabilities;
 pub mod codec;

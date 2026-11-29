@@ -1483,39 +1483,3 @@ pub fn resolve_bridge_dll_name(resolved_version: &str) -> &'static str {
 
     "bridge.dll"
 }
-
-/// `moduleAction` press frame for Auto Rod. `slotMode` is clamped to `[0, 9]` and
-/// `extensionTicks` to `[1, 40]`, exactly as the managed builder does.
-#[must_use]
-pub fn auto_rod_action_message(
-    slot_mode: i32,
-    verify_forced_slot: bool,
-    extension_ticks: i32,
-    hold_to_extend: bool,
-    request_id: i32,
-) -> String {
-    format!(
-        "{{\"type\":\"moduleAction\",\"action\":\"autoRod\",\"phase\":\"press\",\
-         \"enabled\":true,\"requestId\":{request_id},\"slotMode\":{},\
-         \"verifyForcedSlot\":{verify_forced_slot},\"extensionTicks\":{},\
-         \"holdToExtend\":{hold_to_extend}}}\n",
-        slot_mode.clamp(0, 9),
-        extension_ticks.clamp(1, 40),
-    )
-}
-
-/// `moduleAction` release frame for Auto Rod. Carries no `requestId`: the bridge
-/// does not acknowledge a release.
-#[must_use]
-pub fn auto_rod_release_message() -> String {
-    "{\"type\":\"moduleAction\",\"action\":\"autoRod\",\"phase\":\"release\"}\n".to_owned()
-}
-
-/// `moduleAction` press frame for Throwpot.
-#[must_use]
-pub fn throw_pot_action_message(request_id: i32) -> String {
-    format!(
-        "{{\"type\":\"moduleAction\",\"action\":\"throwPot\",\"phase\":\"press\",\
-         \"enabled\":true,\"requestId\":{request_id}}}\n"
-    )
-}

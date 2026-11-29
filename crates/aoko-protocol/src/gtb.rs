@@ -75,15 +75,6 @@ impl GtbWordSolver {
         solver
     }
 
-    /// Parses the shipped `gtb_wordlist.js` and builds the index.
-    ///
-    /// The asset lives in `Aoko/Data/`; `aoko-app` ships it and hands the text
-    /// here, so this crate keeps no file-system dependency.
-    #[must_use]
-    pub fn from_wordlist_js(text: &str) -> Self {
-        Self::from_words(parse_wordlist_js(text))
-    }
-
     /// Adds the extra words a user learned in an earlier session.
     pub fn extend_with_custom_words(&mut self, text: &str) {
         for word in load_custom_words(text) {
