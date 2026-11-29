@@ -1,8 +1,8 @@
 // Settings: configs, the general switches, the palette board and the version.
 //
 // The config row is one row: the name field, Load, Save, Delete and "open folder". Every control
-// is gated on the fact that backs it: no directory, no save; no advertised `reloadMappings`, no
-// button.
+// is gated on the fact that backs it: no directory, no save; no advertised `reloadmappingsnonce`
+// setting, no button.
 
 import { useEffect, useState } from 'react';
 
@@ -32,8 +32,12 @@ export function SettingsTab() {
   const general = (PANEL_SETTINGS.general ?? []).filter(
     (setting) => setting.key !== 'discordRpcEnabled',
   );
+  // `reloadmappingsnonce` is a *setting* on the modern bridge (`bridge_capabilities.h:21`), the
+  // one `reload_mappings` itself gates on — not one of the session `actions`, which carry the
+  // account and server commands. Reading the settings the bridge advertises is what makes the
+  // button appear whenever that bridge is attached; comparing the actions meant it never did.
   const reloadMappings =
-    bridge?.actions.some((action) => action.toLowerCase() === 'reloadmappings') === true;
+    bridge?.settings.some((setting) => setting.toLowerCase() === 'reloadmappingsnonce') === true;
 
   const load = (): void => {
     void host.run(

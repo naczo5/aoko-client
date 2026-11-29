@@ -11,6 +11,12 @@
 // what turned the window picker into a `list_targets` storm. `run`, `api`, `reload` and the
 // adopters below never change identity, and those are what an effect may depend on.
 //
+// The switch set is the one field `bootstrap` alone cannot answer: a game hotkey flips a module
+// inside the runtime, and only `aoko://state` carries the new `enabled` ids. So `modules` is the
+// module document with each tick's live set applied, and it is what every switch reads. Without
+// it the list kept the shipped snapshot, a module toggled in game still read off, and the press
+// that followed sent `enabled: true` to something that was already on.
+//
 // The refusal slot is one slot, and only a foreground action clears it. A read — a bootstrap
 // reload, a target list — can report a failure but never wipes one, or the next successful poll
 // would erase the injection error within fifty milliseconds of it appearing.
@@ -59,6 +65,14 @@ export type ConnectOutcome = 'injected' | 'ambiguous' | 'failed';
 export interface HostView {
   readonly api: HostApi;
   readonly bootstrap: Bootstrap | null;
+  /**
+   * Every catalog module, with the live `enabled` of the last state event applied.
+   *
+   * The list is the snapshot's rows with the tick's switch set merged in, so a module a game
+   * hotkey turned on reads on here — in the tab list, the detail pane and the search overlay —
+   * within one tick.
+   */
+  readonly modules: ModuleState[];
   readonly state: StateEvent | null;
   readonly error: CommandError | null;
   /** The keybind target a capture is armed for, if any. */
@@ -97,6 +111,31 @@ const HostContext = createContext<HostView | null>(null);
 
 /** How long an armed capture waits before it gives the keyboard back. */
 const CAPTURE_TIMEOUT_MS = 12_000;
+
+/** What a window with no bootstrap yet reads; one shared array, so its identity never moves. */
+const NO_MODULES: ModuleState[] = [];
+
+/**
+ * The module rows with one state event's `enabled` ids applied.
+ *
+ * Identity is kept when no switch moved, so a tick that changed nothing neither re-renders the
+ * lists nor rebuilds the search overlay's hit list. The array is the event's own answer —
+ * `enabled_ids` on the host side reads the same runtime switches `set_module_enabled` writes —
+ * so a press that has just landed agrees with the next tick instead of being undone by it.
+ */
+function mergeEnabled(modules: ModuleState[], enabled: readonly string[]): ModuleState[] {
+  const live = new Set(enabled);
+  let changed = false;
+  const next = modules.map((row) => {
+    const on = live.has(row.id);
+    if (row.enabled === on) {
+      return row;
+    }
+    changed = true;
+    return { ...row, enabled: on };
+  });
+  return changed ? next : modules;
+}
 
 export function HostProvider({
   children,
@@ -207,9 +246,17 @@ export function HostProvider({
     void reload();
     let dispose: (() => void) | null = null;
     void api.subscribe((event) => {
-      if (mounted.current) {
-        setState(event);
+      if (!mounted.current) {
+        return;
       }
+      setState(event);
+      setBootstrap((current) => {
+        if (current === null) {
+          return current;
+        }
+        const modules = mergeEnabled(current.modules, event.enabled);
+        return modules === current.modules ? current : { ...current, modules };
+      });
     }).then((stop) => {
       dispose = stop;
     });
@@ -259,6 +306,7 @@ export function HostProvider({
     () => ({
       api,
       bootstrap,
+      modules: bootstrap?.modules ?? NO_MODULES,
       state,
       error,
       capturing,

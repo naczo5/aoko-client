@@ -58,7 +58,7 @@ export function ModuleTab({ spec }: { spec: TabSpec }) {
   const enabledOf = (card: CardSpec): boolean =>
     card.id === 'discord'
       ? profile.discordRpcEnabled === true
-      : (host.bootstrap?.modules.find((row) => row.id === card.id)?.enabled ?? false);
+      : (host.modules.find((row) => row.id === card.id)?.enabled ?? false);
 
   const toggle = (card: CardSpec, next: boolean): void => {
     if (card.id === 'discord') {
@@ -67,10 +67,7 @@ export function ModuleTab({ spec }: { spec: TabSpec }) {
     }
     void host.run(
       () => host.api.setModuleEnabled(card.id, next),
-      (state) =>
-        host.adoptModules(
-          (host.bootstrap?.modules ?? []).map((row) => (row.id === state.id ? state : row)),
-        ),
+      (state) => host.adoptModules(host.modules.map((row) => (row.id === state.id ? state : row))),
     );
   };
 
@@ -85,7 +82,7 @@ export function ModuleTab({ spec }: { spec: TabSpec }) {
     lastGroup = card.group;
     const supported =
       card.id === 'discord' ||
-      (host.bootstrap?.modules.find((row) => row.id === card.id)?.supported ?? true);
+      (host.modules.find((row) => row.id === card.id)?.supported ?? true);
     const on = enabledOf(card);
     // `--stagger` is the row's place in the list: the stylesheet turns it into the few
     // milliseconds that make the list arrive as a stack.
@@ -138,7 +135,7 @@ export function ModuleTab({ spec }: { spec: TabSpec }) {
             key={selected.id}
             spec={selected}
             entry={host.bootstrap?.catalog.entries.find((row) => row.id === selected.id)}
-            module={host.bootstrap?.modules.find((row) => row.id === selected.id)}
+            module={host.modules.find((row) => row.id === selected.id)}
             profile={profile}
             onPatch={patch}
           />

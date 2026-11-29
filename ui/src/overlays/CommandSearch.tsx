@@ -6,7 +6,9 @@
 //
 // It searches three things, and says which one each row is: module cards (with their tab), the
 // nine tabs themselves, and the patch keys behind every setting. Enter jumps to the tab; F2 (or
-// the row's switch) flips a module without leaving the overlay, which is the managed gesture.
+// the row's switch) flips a module without leaving the overlay, which is the managed gesture —
+// and only for a row the surface offers: a module the bridge does not advertise, or one hidden
+// behind Developer Mode, reads its switch disabled and answers neither gesture with a toggle.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -99,7 +101,7 @@ export function CommandSearch({
 
   const hits = useMemo<Hit[]>(() => {
     const catalog = host.bootstrap?.catalog.entries ?? [];
-    const modules = host.bootstrap?.modules ?? [];
+    const modules = host.modules;
     const devMode = host.bootstrap?.profile.devMode === true;
     const rows: Hit[] = [];
 
@@ -151,7 +153,7 @@ export function CommandSearch({
       }
     }
     return rows;
-  }, [host.bootstrap]);
+  }, [host.bootstrap, host.modules]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -168,16 +170,17 @@ export function CommandSearch({
 
   const current = filtered[Math.min(active, Math.max(0, filtered.length - 1))];
 
+  // A row the surface refuses is not a switch. With Developer Mode off, Kill Aura is a result
+  // with a disabled switch and a reason beside it, and F2 used to flip the module underneath the
+  // overlay anyway — the one gesture the managed search never made available for a hidden module.
   const toggle = (hit: Hit): void => {
-    if (hit.moduleId === undefined) {
+    const { moduleId } = hit;
+    if (moduleId === undefined || hit.unavailable !== undefined) {
       return;
     }
     void host.run(
-      () => host.api.setModuleEnabled(hit.moduleId!, hit.enabled !== true),
-      (state) =>
-        host.adoptModules(
-          (host.bootstrap?.modules ?? []).map((row) => (row.id === state.id ? state : row)),
-        ),
+      () => host.api.setModuleEnabled(moduleId, hit.enabled !== true),
+      (state) => host.adoptModules(host.modules.map((row) => (row.id === state.id ? state : row))),
     );
   };
 

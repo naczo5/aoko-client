@@ -132,14 +132,11 @@ export function createMockHost(paletteName = 'Frost Night'): HostApi {
       modules: MOCK_CATALOG.filter(
         (entry) => entry.id !== 'panic' && entry.id !== 'hudeditor',
       ).map((entry) => entry.id),
-      settings: ['minCPS', 'maxCPS', 'randomizationMode'],
+      // `reloadmappingsnonce` is a setting on the modern bridge, which is why the Settings tab
+      // gates the reload press on it; `reloadMappings` was never one of the session actions.
+      settings: ['minCPS', 'maxCPS', 'randomizationMode', 'reloadmappingsnonce'],
       stateFields: ['health', 'inWorld'],
-      actions: [
-        'reloadMappings',
-        'account.getSession',
-        'account.restoreSession',
-        'server.join',
-      ],
+      actions: ['account.getSession', 'account.restoreSession', 'server.join'],
       failure: null,
     },
     palettes: MOCK_PALETTES,

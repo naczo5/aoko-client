@@ -1,9 +1,10 @@
 // The detail pane for one module: its name, key and switch, then its settings.
 //
 // The pane never guesses: the title is the catalog's `displayName`, the switch is the module's
-// `enabled`, the keybind is `module.key`, and every setting control reads `profile[key]`. When
-// the attached bridge does not advertise a module, `module.supported` is false and the switch
-// is disabled with the reason as its tooltip.
+// live `enabled` — the one `host.modules` carries the state event's switch set in — the keybind
+// is `module.key`, and every setting control reads `profile[key]`. When the attached bridge does
+// not advertise a module, `module.supported` is false and the switch is disabled with the reason
+// as its tooltip.
 
 import { useState } from 'react';
 
@@ -41,9 +42,7 @@ export function ModuleDetail({
   const title = entry?.displayName ?? spec.id;
 
   const adopt = (state: ModuleState): void =>
-    host.adoptModules(
-      (host.bootstrap?.modules ?? []).map((row) => (row.id === state.id ? state : row)),
-    );
+    host.adoptModules(host.modules.map((row) => (row.id === state.id ? state : row)));
 
   const toggle = (id: string, next: boolean): void => {
     void host.run(() => host.api.setModuleEnabled(id, next), adopt);
@@ -96,7 +95,7 @@ export function ModuleDetail({
           <div className="checks">
             {checks.map(row)}
             {(spec.subModules ?? []).map((id) => {
-              const sub = host.bootstrap?.modules.find((item) => item.id === id);
+              const sub = host.modules.find((item) => item.id === id);
               const subEntry = host.bootstrap?.catalog.entries.find((item) => item.id === id);
               return (
                 <Checkbox
@@ -146,7 +145,7 @@ export function ModuleDetail({
 function PanicAction() {
   const host = useHost();
   const [pending, setPending] = useState(false);
-  const on = (host.bootstrap?.modules ?? []).filter((row) => row.enabled).length;
+  const on = host.modules.filter((row) => row.enabled).length;
   const trigger = (): void => {
     if (pending) {
       return;
