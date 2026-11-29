@@ -32,6 +32,12 @@
 //! refused parks instead of being blocked (`:200-205`, `:304-306`: the managed `-1`
 //! elapsed-time sentinel means "not clicked", so no cooldown is recorded).
 //!
+//! A click records its cooldown as [`slot_retry_cooldown_ms`] of the round trip the snapshot
+//! carries, which is the managed 85 ms (`:77`) stretched to what a distant server actually needs.
+//! The fixed window expired long before a 264 ms server could apply the click, so the next press
+//! landed on a slot whose item was already gone — the "wrong/empty" slot the smoke test measured as
+//! 28 clicks for 18 targets — while every state line the loop could read still listed it.
+//!
 //! A missing client rect is **not** one of those gate failures. The managed
 //! `GetMinecraftClientRectOnScreen()` returning nothing left the retry blocks alone
 //! (`:190-192`), so this body releases the synthetic Shift and parks for [`IDLE_POLL_MS`]
@@ -57,8 +63,8 @@ use aoko_platform::{InputBackend, Key, MouseButton};
 
 use super::{LoopRuntime, LoopSense, CHEST_STEALER_MODULE, MODULE_OFF_POLL};
 use crate::chest_stealer::{
-    nearest_live_slot, next_interval_ms, ChestGate, RetryBlocks, WindowTracker, ERROR_BACKOFF_MS,
-    IDLE_POLL_MS, NO_SLOT_POLL_MS,
+    nearest_live_slot, next_interval_ms, slot_retry_cooldown_ms, ChestGate, RetryBlocks,
+    WindowTracker, ERROR_BACKOFF_MS, IDLE_POLL_MS, NO_SLOT_POLL_MS,
 };
 use crate::refill::{plan_click, ShiftAction, SyntheticShift};
 
@@ -161,10 +167,9 @@ pub fn run(
 
         // A new container id drops the previous window's cooldowns (`:178-185`).
         tracker.observe(chest.window_id, &mut blocked);
-        // A frame newer than the last click is the bridge's own answer about the slot it
-        // clicked, so it reopens the slots that frame has accounted for.
-        blocked.observe_frame(snapshot.at);
-        // Slots the bridge stopped reporting cannot be cooling down (`:190-191`).
+        // Slots the bridge stopped reporting cannot be cooling down (`:190-191`), and that prune is
+        // what lets a server that empties a slot faster than its own measured round trip release the
+        // slot at once rather than at the end of the window.
         blocked.prune(&chest.slots);
 
         let cursor = input.mouse_position().unwrap_or_else(|| rect.centre());
@@ -244,9 +249,14 @@ pub fn run(
             // `SendInput`'s result. The port records it only for an accepted press, so a
             // refused one does not hide the slot for a cooldown it never spent.
             tracker.note_click();
-            // Both reasons: the managed 85 ms window, and the frame rule that keeps a slow
-            // round trip from re-clicking a slot the server has already emptied.
-            blocked.note_click(slot.slot_number, millis(runtime), snapshot.at);
+            // The managed 85 ms window, stretched to the round trip the bridge measured: at 264 ms
+            // the fixed window expired while every state line the loop could read still listed the
+            // item the server had already taken, and the next click landed on an emptied slot.
+            blocked.block_for(
+                slot.slot_number,
+                millis(runtime),
+                slot_retry_cooldown_ms(state.ping_ms),
+            );
         }
 
         // `NextIntervalMs(clicker.ChestStealerDelayMs, nextDistance)` minus the click time

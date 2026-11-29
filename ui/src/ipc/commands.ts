@@ -32,6 +32,7 @@ export const COMMANDS = {
   paletteDelete: 'palette_delete',
   setModuleEnabled: 'set_module_enabled',
   moduleList: 'module_list',
+  panic: 'panic',
   updateProfile: 'update_profile',
   getProfile: 'get_profile',
   setModuleKeybind: 'set_module_keybind',
@@ -85,6 +86,7 @@ export const paletteSave = (name: string): Promise<Record<string, unknown>> =>
 export const paletteDelete = (name: string): Promise<Record<string, unknown>> =>
   invoke(COMMANDS.paletteDelete, { name });
 export const moduleList = (): Promise<ModuleState[]> => invoke(COMMANDS.moduleList);
+export const panic = (): Promise<void> => invoke(COMMANDS.panic);
 export const getProfile = (): Promise<Record<string, unknown>> => invoke(COMMANDS.getProfile);
 export const stateSnapshot = (): Promise<StateEvent> => invoke(COMMANDS.stateSnapshot);
 export const keybindList = (): Promise<Keybinds> => invoke(COMMANDS.keybindList);

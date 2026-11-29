@@ -100,6 +100,15 @@ pub struct GameState {
     pub last_action_result: String,
     #[serde(rename = "stateMs", default)]
     pub state_ms: u64,
+    /// Server round trip in milliseconds, as the attached bridge measured it.
+    ///
+    /// `0` is the default and `-1` is how the bridges spell "no measurement" in their own
+    /// overlay telemetry (`Telemetry::pingMs`), so anything `<= 0` means unknown. No state line
+    /// carries the key yet: both bridges read the tab-list ping for the overlay and do not write
+    /// it into this document, so every frame decodes to the default and every latency-adaptive
+    /// consumer falls back to its fixed window.
+    #[serde(rename = "pingMs", default)]
+    pub ping_ms: i32,
     #[serde(rename = "posX", default)]
     pub pos_x: f64,
     #[serde(rename = "posY", default)]
@@ -156,6 +165,7 @@ impl Default for GameState {
             kill_aura_blocking: false,
             last_action_result: String::new(),
             state_ms: 0,
+            ping_ms: 0,
             pos_x: 0.0,
             pos_y: 0.0,
             pos_z: 0.0,

@@ -103,13 +103,21 @@ impl StateStore {
 
     /// Records that a bridge is attached to the game, which is `GameStateClient.IsInjected`.
     ///
-    /// **Never cleared by a link drop.** The managed flag was assigned in `InjectAsync` when the
-    /// injection or the reconnect answered (`GameStateClient.cs:294`, `:326`, `:402`) and cleared
-    /// only by `Disconnect`/`DisconnectAsync` (`:700`, `:727`) — a read loop that lost its socket
-    /// left it `true` and retried. That asymmetry is what the right clicker's "only when holding
-    /// block" guard reads: `IsInjected && (!IsConnected || !HoldingBlock)` must *refuse* while the
-    /// bridge is merely between frames, so clearing this on a disconnect would silently fail the
-    /// guard open and let the right clicker fire while holding a bow.
+    /// Set when a link comes up (`crate::runtime::ingest::pump`'s first line), and **kept across a
+    /// link drop**: the managed flag was assigned in `InjectAsync` when the injection or the
+    /// reconnect answered (`GameStateClient.cs:294`, `:326`, `:402`) and cleared only by
+    /// `Disconnect`/`DisconnectAsync` (`:700`, `:727`), and a read loop that lost its socket went on
+    /// re-dialling. That asymmetry is what the right clicker's "only when holding block" guard
+    /// reads: `IsInjected && (!IsConnected || !HoldingBlock)` must *refuse* while the bridge is
+    /// merely between frames, so clearing this on a transient drop would silently fail the guard
+    /// open and let the right clicker fire while holding a bow.
+    ///
+    /// It *is* cleared when the session is over rather than paused, which is the half that used to
+    /// be missing: once latched it stayed `true` for the rest of the process, so a game that exited
+    /// left the right clicker refusing and Discord RPC publishing "Injected" with nothing attached.
+    /// The two writers are `crate::runtime::ingest::pump::session_ended` — a link that was up ended
+    /// and the dial round after it found no listener, which is the game process exiting — and
+    /// `crate::runtime::Runtime::panic`, the managed `DisconnectAsync` half of `TriggerPanic`.
     pub fn set_injected(&self, injected: bool) {
         self.injected.store(injected, Ordering::Release);
     }

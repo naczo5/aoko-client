@@ -15,9 +15,11 @@
 //!
 //!    `state` is the one array kept in step with the bridges: `LEGACY_STATE_FIELDS`
 //!    carries the managed list **plus** the three fields the 1.8.9 bridge started
-//!    publishing (`fov`, `viewportwidth`, `viewportheight`). A field the bridge
+//!    publishing (`fov`, `viewportwidth`, `viewportheight`), and
+//!    `MODERN_STATE_FIELDS` carries the five the 26.x bridge writes on every full
+//!    frame (`pitch`, `health`, `posX`, `posY`, `posZ`). A field the bridge
 //!    actually puts on the wire must not answer "unknown" before its handshake
-//!    frame arrives (27/32 state fields).
+//!    frame arrives (32/32 state fields, both tables).
 //! 2. Decoding is never gated on the `state` list (architecture decision 2).
 //!    Capabilities gate writes and UI affordances, not deserialization.
 

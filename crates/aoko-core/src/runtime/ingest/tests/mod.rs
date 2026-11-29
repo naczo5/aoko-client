@@ -2,6 +2,7 @@ use super::dial::dial_with_retries;
 use super::dial::ByteCount;
 use super::dial::Counted;
 use super::pump::adopt_inbound_hud_layout;
+use super::pump::session_ended;
 use crate::runtime::commands::CommandSender;
 
 mod config;

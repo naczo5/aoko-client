@@ -21,6 +21,7 @@ export const liveHost: HostApi = {
     });
   },
   setModuleEnabled: ipc.setModuleEnabled,
+  panic: ipc.panic,
   updateProfile: ipc.updateProfile,
   setModuleKeybind: ipc.setModuleKeybind,
   setActionKeybind: ipc.setActionKeybind,

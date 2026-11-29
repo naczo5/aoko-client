@@ -27,6 +27,13 @@ export interface HostApi {
   /** Subscribes to `aoko://state`; the returned function unsubscribes. */
   subscribe(onState: (event: StateEvent) => void): Promise<() => void>;
   setModuleEnabled(id: string, enabled: boolean): Promise<ModuleState>;
+  /**
+   * The kill switch: every switch off, the non-module flags cleared, then the window closed.
+   *
+   * Answers as soon as the reset has landed; the host closes the window itself once the final
+   * config frame has had time to reach the bridge.
+   */
+  panic(): Promise<void>;
   updateProfile(patch: Record<string, unknown>): Promise<Record<string, unknown>>;
   setModuleKeybind(id: string, vk: number): Promise<ModuleState>;
   setActionKeybind(action: string, vk: number): Promise<Keybinds>;

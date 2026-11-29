@@ -135,23 +135,45 @@ export function ModuleDetail({
  *
  * Panic is reachable from the input hook, so on a focused game the key is the fast path — but a
  * key that is unbound, taken by another module, or blocked by the game's own keyboard leaves no
- * way in at all. This press does not ask for one: it disarms every module and closes the window
- * through the host, and says what it is about to do before it does it.
+ * way in at all. This press does not ask for one: it sends one `panic` command, which disables
+ * every module, clears the non-module flags and closes the window after the drain, and says what it
+ * is about to do before it does it.
+ *
+ * The press latches. The host answers as soon as the reset has landed and closes the window a
+ * quarter of a second later, so without the latch a second click would land on a session that is
+ * already down — and every repaint between the two would offer the button again.
  */
 function PanicAction() {
   const host = useHost();
+  const [pending, setPending] = useState(false);
   const on = (host.bootstrap?.modules ?? []).filter((row) => row.enabled).length;
+  const trigger = (): void => {
+    if (pending) {
+      return;
+    }
+    setPending(true);
+    void host.panic();
+  };
   return (
     <div className="panic">
-      <Button variant="danger" onClick={() => void host.panic()}>
-        Trigger Panic
+      <Button
+        variant="danger"
+        onClick={trigger}
+        disabled={pending}
+        reason="The panic is already running: every switch is off and Aoko is closing."
+      >
+        {pending ? 'Panicking…' : 'Trigger Panic'}
       </Button>
       <p className="panic__note">
         One press disables every module and closes Aoko. Nothing is asked first: this is the kill
         switch, not a setting, so it answers to the click and needs no bind.
       </p>
       <span className="panic__state">
-        {on === 0 ? 'No module is on right now.' : `${on} ${on === 1 ? 'module is' : 'modules are'} on right now.`}
+        {pending
+          ? 'Every module is off; closing Aoko.'
+          : on === 0
+            ? 'No module is on right now.'
+            : `${on} ${on === 1 ? 'module is' : 'modules are'} on right now.`}
       </span>
     </div>
   );

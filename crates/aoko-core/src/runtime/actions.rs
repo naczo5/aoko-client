@@ -231,6 +231,20 @@ impl Runtime {
     ///
     /// Returns whether the panic moved anything, which is what the caller repaints on.
     pub fn panic(&mut self) -> bool {
+        let changed = self.panic_state();
+        self.binds.panic_requested = true;
+        changed
+    }
+
+    /// The state half of [`Runtime::panic`], without asking the shell to close the window.
+    ///
+    /// The panic card's IPC command takes this and closes the window itself after the
+    /// `crate::clicker::toggles::panic_disconnect_delay_ms` drain, because that close is the
+    /// caller's to schedule: riding the tick's request would shut the window on the same frame the
+    /// reset landed, before the final config frame — every switch off — reached the bridge.
+    ///
+    /// Returns whether the panic moved anything, which is what the caller repaints on.
+    pub fn panic_state(&mut self) -> bool {
         self.stop_loops("panic");
         self.stop_session();
         let mut changed = self.controller.panic_reset();
@@ -244,7 +258,10 @@ impl Runtime {
                     .set_module_enabled(entry.enabled_flag, false);
             }
         }
-        self.binds.panic_requested = true;
+        // `Clicker.TriggerPanicAsync` ended in `DisconnectAsync` (`Clicker.cs:598-605`), and that
+        // is what cleared `IsInjected`. Nothing else notices the session ending here: the link is
+        // still up, so no redial round will run to find the game gone.
+        self.controller.store().set_injected(false);
         self.binds.tracker.clear();
         changed
     }

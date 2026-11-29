@@ -153,6 +153,12 @@ pub(super) fn serve(
                     // The link was up and the bridge is not answering yet, which is a game that is
                     // still starting. The report already says the reader is re-dialling, so a round
                     // that found nothing leaves it standing instead of repainting every second.
+                    //
+                    // The session, unlike the report, ends here: a live link that dropped and a
+                    // round that found no listener is a game that went away, not a socket that
+                    // hiccuped (`session_ended`). A redial that answers marks it injected again on
+                    // its first line, so a restarted game is re-attached rather than left refused.
+                    session_ended(controller);
                     tracing::debug!("bridge re-dial found no listener; keeping the last report");
                 } else {
                     // Not fatal: the window is usable without a bridge. The reason is published as
@@ -164,6 +170,10 @@ pub(super) fn serve(
                     report.publish(LinkFailure::ConnectFailed {
                         port: aoko_protocol::BRIDGE_PORT,
                     });
+                    // The reader is giving up, so nothing is going to answer for the session: an
+                    // injection this press replaced may have left the flag set, and a flag with no
+                    // reader behind it is the latch this rule exists to break.
+                    session_ended(controller);
                     return;
                 }
             }
@@ -174,6 +184,19 @@ pub(super) fn serve(
         attempts = 1;
         sleep_unless_stopped(stop, RECONNECT_DELAY);
     }
+}
+
+/// Ends the injected session: no bridge is left to answer for it.
+///
+/// The transition [`pump`] deliberately does *not* make. A read drop is transient — the reader
+/// keeps its loop and the game is usually still there — so `is_injected` stays `true` and the right
+/// clicker's guard keeps refusing (`crate::app::StateStore::set_injected`). These are the two cases
+/// [`serve`] knows are not transient: a live link ended and the dial round after it found nothing
+/// listening, which is the game process exiting or its bridge unloading, and a reader that spent its
+/// whole retry window without a link at all. Nothing sets the flag again until a redial answers,
+/// which is what makes a restart re-attach instead of leaving the session refused for ever.
+pub(super) fn session_ended(controller: &AppController) {
+    controller.store().set_injected(false);
 }
 
 /// The read loop: publish every state frame until the peer closes or the read fails, and
@@ -226,10 +249,13 @@ pub(super) fn pump<T: Transport>(
     let store = controller.store();
     store.set_connected(true);
     // A link that came up is the answer the managed injection waited for, so it is also what
-    // marks the session injected (`GameStateClient.cs:294`, `:326`, `:402`). The flag is *not*
-    // cleared on the way out: managed left it set across a dropped socket and only
-    // `Disconnect`/`DisconnectAsync` cleared it (`:700`, `:727`), and the right clicker's
-    // "only when holding block" guard refuses while `injected && !connected`. See
+    // marks the session injected (`GameStateClient.cs:294`, `:326`, `:402`). It is *not* cleared
+    // on the way out, because that exit is the transient half: managed left it set across a
+    // dropped socket and only `Disconnect`/`DisconnectAsync` cleared it (`:700`, `:727`), and the
+    // right clicker's "only when holding block" guard refuses while `injected && !connected` —
+    // clearing it here would hand that guard back to its fail-open path on every hiccup. The two
+    // cases that do end the session clear it elsewhere: a redial that finds no listener
+    // ([`session_ended`]) and the panic reset (`crate::runtime::Runtime::panic`). See
     // [`crate::app::StateStore::set_injected`]. Without this write nothing ever set it, so the
     // guard read `injected == false` on every session and failed open.
     store.set_injected(true);

@@ -205,6 +205,9 @@ fn the_panic_key_resets_the_modules_and_asks_the_shell_to_close() {
     runtime.controller().update_profile(|profile| {
         profile.set_randomization_mode(crate::clicker::ClickRandomizationMode::Advanced)
     });
+    // The session a panic ends: `TriggerPanicAsync` finished with `DisconnectAsync`, and that is
+    // what cleared `IsInjected` (`Clicker.cs:598-605`).
+    runtime.controller().store().set_injected(true);
     assert!(runtime.module_enabled("autototem"));
 
     scripted.press(Key::Char('p'));
@@ -214,6 +217,10 @@ fn the_panic_key_resets_the_modules_and_asks_the_shell_to_close() {
     assert!(
         !runtime.module_enabled("autototem"),
         "the panic disarmed it"
+    );
+    assert!(
+        !runtime.controller().store().is_injected(),
+        "the panic's disconnect is what clears the session flag"
     );
     assert_eq!(
         runtime.controller().profile().randomization_mode(),

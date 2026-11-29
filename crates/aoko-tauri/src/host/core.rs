@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
+use aoko_core::clicker::toggles::panic_disconnect_delay_ms;
 use aoko_core::runtime::{KeyCapture, Runtime};
 
 use crate::host::profiles::{AutoSaver, Configs};
@@ -124,6 +125,23 @@ impl Core {
             flipped,
             playtime_seconds,
         }
+    }
+
+    /// The panic card's kill switch: reset every switch, and report how long the caller has to
+    /// hold the link open before closing the window.
+    ///
+    /// The reset itself is [`Runtime::panic_state`], i.e. the state half of the panic key's
+    /// [`Runtime::panic`] without the tick's close request: the caller closes the window its own
+    /// way, after the drain. The drain is
+    /// [`aoko_core::clicker::toggles::panic_disconnect_delay_ms`] — the managed 250 ms between
+    /// `TriggerPanicAsync`'s reset and its `DisconnectAsync` (`Clicker.cs:586-587`) — and it is
+    /// `None` when there is no link, because there is then no socket to flush and nothing to wait
+    /// for.
+    #[must_use]
+    pub fn panic(&mut self) -> Option<u64> {
+        let connected = self.runtime.controller().store().is_connected();
+        self.runtime.panic_state();
+        panic_disconnect_delay_ms(connected)
     }
 
     /// The capture request the UI asked for, if it is still armed.

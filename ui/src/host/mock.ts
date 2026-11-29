@@ -209,6 +209,21 @@ export function createMockHost(paletteName = 'Frost Night'): HostApi {
       publish();
       return modules().find((module) => module.id === id)!;
     },
+    async panic() {
+      // The host's own reset, minus the close: it disables every module, clears the non-module
+      // flags `panic_profile_reset` owns, and drops the randomization mode `JitterEnabled` derives
+      // from. The mock has no window to close, so a mocked capture shows the aftermath rather than
+      // a blank page.
+      for (const id of Object.keys(state)) {
+        state[id] = false;
+      }
+      profile.showModuleList = false;
+      profile.showLogo = false;
+      profile.discordRpcEnabled = false;
+      profile.fightStatusEnabled = false;
+      profile.randomizationMode = 0;
+      publish();
+    },
     async updateProfile(patch) {
       for (const [key, value] of Object.entries(patch)) {
         if (!(key in profile)) {

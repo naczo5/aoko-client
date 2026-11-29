@@ -109,6 +109,19 @@ impl Core {
                 None
             });
 
+        // The version that chose the library also chooses the capability table, and
+        // `bridge_261.dll`'s is the only one carrying `triggerbot` and `autototem`. Seeding it
+        // here, before the branch that decides whether anything is loaded, is
+        // `GameStateClient.InjectAsync`'s `Capabilities = ForVersionFallback(resolvedVersion)`
+        // (`:275`) and `InjectedVersion = resolvedVersion` (`:294`): without it every gate between
+        // launch and the bridge's own `capabilities` frame reads the codec's hardcoded 1.8.9 table,
+        // and `bootstrap` — refetched on a user action, not on that frame — caches the grayed-out
+        // answer for the session. Above the `match` rather than after the load, because the
+        // `AlreadyLoaded` arm below reconnects to a bridge that is *already* in the game and never
+        // reaches the injector: that press seeds nothing if this line sits under it, so a 26.x
+        // window reconnected to kept advertising the legacy surface.
+        self.runtime().set_client_version(version);
+
         match port_ownership(listener, pid) {
             PortOwnership::Other(owner) => {
                 let message = port_conflict_message(aoko_protocol::BRIDGE_PORT, owner);
@@ -142,14 +155,6 @@ impl Core {
         let report = inject_bridge(injector.as_ref(), pid, version, &exe_dir).map_err(|error| {
             CommandError::unavailable(format!("injection into pid {pid} failed: {error}"))
         })?;
-        // The version that chose the library also chooses the capability table, and
-        // `bridge_261.dll`'s is the only one carrying `triggerbot` and `autototem`. Seeding it
-        // here, before the dial, is `GameStateClient.InjectAsync`'s `Capabilities =
-        // ForVersionFallback(resolvedVersion)` (`:275`) and `InjectedVersion = resolvedVersion`
-        // (`:294`): without it every gate between launch and the bridge's own `capabilities`
-        // frame reads the codec's hardcoded 1.8.9 table, and `bootstrap` — refetched on a user
-        // action, not on that frame — caches the grayed-out answer for the session.
-        self.runtime().set_client_version(version);
         // The bridge binds its socket as it loads, so the dial belongs here rather than to the
         // next tick: the reader retries on its own, and a press that injected must not leave
         // the panel saying "not connected" until something else happens.

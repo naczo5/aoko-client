@@ -2638,6 +2638,41 @@ fn the_chest_stealer_waits_out_the_slot_retry_cooldown() {
     );
 }
 
+/// The block is the round trip the snapshot reports, not the managed 85 ms.
+///
+/// The arithmetic has its own test; this one pins the wiring, which is the half a unit test on
+/// `slot_retry_cooldown_ms` cannot see. A snapshot that says 264 ms must hold the only slot in the
+/// container for 344 ms, so a body that read the constant instead of the field fails here.
+#[test]
+fn the_chest_stealer_holds_a_slot_for_the_round_trip_it_measured() {
+    let clock = Arc::new(VirtualClock::new());
+    let (loop_runtime, input, _sleeper) = container_runtime(&clock, 2, 400);
+    let measured = crate::chest_stealer::slot_retry_cooldown_ms(264);
+    assert!(
+        measured > crate::chest_stealer::SLOT_RETRY_COOLDOWN_MS,
+        "the case under test has to differ from the fixed window"
+    );
+    let sense = ContainerSense::new(
+        &clock,
+        GameState {
+            ping_ms: 264,
+            ..chest_state(7, &[(200, 200)])
+        },
+        &[super::CHEST_STEALER_MODULE],
+    );
+
+    super::chest_stealer::run(&loop_runtime, &sense, input.as_ref(), &chest_config());
+
+    let presses = input.presses();
+    assert_eq!(presses.len(), 2, "the slot came back exactly once");
+    let gap = presses[1].saturating_duration_since(presses[0]);
+    assert!(
+        gap >= Duration::from_millis(measured),
+        "a 264 ms round trip holds the slot for {measured} ms, not 85: the same slot was pressed \
+         again after {gap:?}"
+    );
+}
+
 #[test]
 fn a_new_container_window_clears_the_chest_stealers_retry_blocks() {
     let clock = Arc::new(VirtualClock::new());

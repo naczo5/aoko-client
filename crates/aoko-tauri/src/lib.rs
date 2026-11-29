@@ -50,6 +50,7 @@ pub fn run() -> Result<(), tauri::Error> {
             commands::palettes::palette_delete,
             commands::modules::set_module_enabled,
             commands::modules::module_list,
+            commands::modules::panic,
             commands::profile::update_profile,
             commands::profile::get_profile,
             commands::keybinds::set_module_keybind,

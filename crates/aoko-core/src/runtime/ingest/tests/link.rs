@@ -138,6 +138,58 @@ fn a_live_link_marks_the_session_injected_and_a_drop_keeps_it() {
     );
 }
 
+/// A session ends when a live link is gone *and* nothing answers the redial — not before.
+///
+/// The flag used to latch: `set_injected(true)` on the link's first frame was the only write in the
+/// whole crate, so once a game had been injected into, exiting it left the right clicker refusing
+/// (`IsInjected && (!IsConnected || !HoldingBlock)`) and Discord RPC publishing "Injected" for the
+/// rest of the process. The two halves this pins are the rule that separates the cases: a read drop
+/// keeps the flag, because the reader keeps retrying and the guard must keep refusing, and the dial
+/// round that finds no listener after a live link clears it, because that is the game process
+/// exiting rather than a socket that hiccuped.
+#[test]
+fn a_dropped_link_keeps_the_session_and_an_ended_one_clears_it() {
+    let controller = Arc::new(AppController::default());
+    let gate = Gate::new();
+    let (transport, peer) = memory::duplex();
+    peer.feed(b"{\"screenName\":\"Arena\",\"health\":20.0,\"inWorld\":true}\n");
+
+    let ingest = Ingest::attach(
+        HeldTransport {
+            inner: transport,
+            gate: Arc::clone(&gate),
+        },
+        Arc::clone(&controller),
+        advertised_cell(),
+        LinkReport::new(),
+        CommandSender::new(),
+    );
+
+    let _ = wait_for_state(&controller, |state| state.health == 20.0);
+    assert!(
+        controller.store().is_injected(),
+        "a link that came up is an injected session"
+    );
+
+    // The transient half: the peer goes away and the reader ends on its own, which is a drop and
+    // not the end of the session.
+    gate.release();
+    ingest.join();
+    assert!(!controller.store().is_connected(), "the link is down");
+    assert!(
+        controller.store().is_injected(),
+        "a drop keeps the session, so the right clicker's guard keeps refusing"
+    );
+
+    // The other half: the round that follows a live link found no listener, which is the game
+    // exiting. `Runtime::panic` is the second writer, and it is the same transition.
+    session_ended(&controller);
+    assert!(
+        !controller.store().is_injected(),
+        "the session ended with the link, so nothing is left claiming an attached bridge"
+    );
+}
+
 // ---- the config frame ------------------------------------------------------------
 
 /// A bridge that is not listening yet is dialled again rather than given up on.

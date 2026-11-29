@@ -16,36 +16,19 @@
 //! clicked faster than one across the window, and the whole thing stays inside
 //! `35..=750 ms` so neither the client nor the server sees a burst.
 //!
-//! # Nothing drives this module yet
+//! # Where the click body lives
 //!
-//! The loop above does not exist in this tree. `loops/` has no chest-stealer body and
-//! `aoko-app::runtime::loop_for` has no `EnabledFlag::ChestStealer` arm, so switching the
-//! module on starts nothing, the bridge's `chestStealerState` (which it publishes only
-//! while the module is on, `McInjector/src/main/cpp/bridge.cpp:9759`) is read by nobody,
-//! and no click is ever sent: that is the reported "chest stealer does nothing". Nothing
-//! outside this module and `refill.rs` names [`ChestGate`], [`nearest_live_slot`] or
-//! [`next_interval_ms`].
-//!
-//! The body cannot be finished from inside this module, because two of its inputs are
-//! missing at the platform seam:
-//!
-//! * `aoko_platform::InputBackend` has no absolute pointer placement. The managed click
-//!   began with `SetCursorPos(x, y)` (`ChestStealerController.cs:305`), and
-//!   `move_relative` cannot land on a slot from an unknown start. `button_down`,
-//!   `button_up` and `probe_key_state(Key::Shift)` already cover the rest of the click.
-//! * the client rect is `WindowDetection.GetMinecraftClientRectOnScreen()` (`:241`), which is
-//!   `WindowInspector::client_bounds`. [`crate::loops::LoopSense`] does not carry it, and
-//!   `framebuffer_size` is not a substitute: that reports the outer window rect
-//!   (`WindowInfo::bounds`, decorations included), which would offset every slot by the title
-//!   bar. The body needs the client rect handed in with the state.
-//!
-//! With those two, the body is [`ChestGate::check`] (refusal: [`IDLE_POLL_MS`]),
-//! [`WindowTracker::observe`], [`RetryBlocks::prune`], [`nearest_live_slot`], a click
-//! shaped like [`crate::refill::plan_click`], an [`SLOT_RETRY_COOLDOWN_MS`] block, and then
-//! [`NO_SLOT_POLL_MS`] or [`next_interval_ms`] minus the click time.
+//! [`crate::loops::chest_stealer`] is the executor: `Runtime`'s supervisor maps
+//! `EnabledFlag::ChestStealer` to it (`crate::runtime::supervision`), and it takes the client rect
+//! from `LoopSense::client_rect` and the absolute cursor placement from `loops::place_cursor`,
+//! which is the `SetCursorPos(x, y)` the managed click began with
+//! (`ChestStealerController.cs:305`). Everything that *decides* is here: [`ChestGate::check`]
+//! (refusal: [`IDLE_POLL_MS`]), [`WindowTracker::observe`], [`RetryBlocks::prune`],
+//! [`nearest_live_slot`], a click shaped like [`crate::refill::plan_click`], a
+//! [`slot_retry_cooldown_ms`] block, and then [`NO_SLOT_POLL_MS`] or [`next_interval_ms`] minus
+//! the click time.
 
 use std::collections::BTreeMap;
-use std::time::Instant;
 
 use aoko_protocol::state::{ChestStealerSlot, ChestStealerState, GameState};
 
@@ -56,6 +39,18 @@ pub const FRESH_STATE_MS: u64 = 300;
 /// A clicked slot is skipped for this long, so one slot cannot be double-clicked
 /// (`ChestStealerController.cs:77`).
 pub const SLOT_RETRY_COOLDOWN_MS: u64 = 85;
+/// Headroom a measured round trip is stretched by before a clicked slot is released again.
+///
+/// The server applies the click on the way back, so the click is only known to have landed once a
+/// whole round trip has elapsed; the margin covers the bridge's once-a-second ping sample and the
+/// state line's own publish cadence.
+pub const SLOT_RETRY_RTT_MARGIN_MS: u64 = 80;
+/// Ceiling on the round-trip-derived cooldown.
+///
+/// A bridge that reports a five second ping (a frozen server, or a sample taken during a
+/// reload) must not hide a slot for five seconds: the click cadence is what keeps the module
+/// usable, and a slot that is still listed after a sixth of a second is worth another press.
+pub const SLOT_RETRY_COOLDOWN_MAX_MS: u64 = 600;
 /// Poll interval while the container is not usable (`:174`).
 pub const IDLE_POLL_MS: u64 = 45;
 /// Poll interval while every slot is on cooldown (`:200`).
@@ -263,27 +258,45 @@ pub fn nearest_live_slot(
     best
 }
 
+/// The per-slot retry cooldown for a measured server round trip, [`GameState::ping_ms`].
+///
+/// Anything `<= 0` is "not measured", which keeps the managed [`SLOT_RETRY_COOLDOWN_MS`] window
+/// (`ChestStealerController.cs:77`). A measured round trip is stretched by
+/// [`SLOT_RETRY_RTT_MARGIN_MS`] and capped at [`SLOT_RETRY_COOLDOWN_MAX_MS`]: a 264 ms server
+/// holds the slot it was clicked on for 344 ms, a 1000 ms one for 600 ms, and a local one for
+/// 85 ms.
+///
+/// This is the fix for the double-click the smoke test measured as 28 clicks for 18 targets. The
+/// fixed 85 ms window is shorter than a 264 ms round trip, so on a distant server it expired while
+/// every state line the loop could read still listed the item the server had already taken, and the
+/// next click landed on an emptied slot. Waiting out the round trip is what the server itself says
+/// the slot needs; waiting for the next *frame* was the earlier attempt at the same idea and could
+/// not work, because frames arrive every ~25 ms while a click takes a quarter of a second to land.
+#[must_use]
+pub fn slot_retry_cooldown_ms(ping_ms: i32) -> u64 {
+    if ping_ms <= 0 {
+        return SLOT_RETRY_COOLDOWN_MS;
+    }
+    let round_trip = u64::try_from(ping_ms).unwrap_or(u64::MAX);
+    SLOT_RETRY_COOLDOWN_MS.max(
+        round_trip
+            .saturating_add(SLOT_RETRY_RTT_MARGIN_MS)
+            .min(SLOT_RETRY_COOLDOWN_MAX_MS),
+    )
+}
+
 /// Per-slot retry cooldowns, keyed by the bridge's slot number.
 ///
-/// Two reasons a slot is skipped, and they answer different questions:
+/// A slot the loop has clicked is skipped for [`slot_retry_cooldown_ms`] of measured round trip, so
+/// two clicks cannot land on one slot inside the window the server needs to apply the first.
 ///
-/// * [`Self::block`] — the fixed [`SLOT_RETRY_COOLDOWN_MS`] window the managed loop used. At a
-///   local round trip it is longer than the time the server needs to apply a shift-click, so one
-///   slot could not be clicked twice.
-/// * [`Self::note_click`] — the *frame* rule, which is what the managed window cannot cover. A
-///   slot the loop has clicked is skipped until a state frame that arrived **after** the click
-///   has been observed. `85 ms` is shorter than a 264 ms round trip, so on a distant server the
-///   fixed cooldown expires while every snapshot the loop can read still lists the item that is
-///   already gone: the next click lands on an emptied slot, which is the "wrong/empty" slot the
-///   smoke test measured (28 clicks for 18 targets). Waiting for a post-click frame is the only
-///   latency-adaptive rule available here, because the frame is the server's own answer about
-///   that slot, and it needs no round-trip estimate: the item is re-clicked exactly once, in the
-///   first frame that still reports it.
+/// [`Self::prune`] is the other half of the rule, and it is what keeps the cooldown from hiding a
+/// slot that is still worth clicking: a slot the newest state line no longer reports has been
+/// emptied, so it loses its block the moment it disappears instead of holding the window, and a
+/// slot that refills into the container is clickable again immediately.
 #[derive(Debug, Default)]
 pub struct RetryBlocks {
     blocked_until: BTreeMap<i32, u64>,
-    /// Slots clicked since the newest state frame arrived, and the frame that would clear them.
-    awaiting_frame: BTreeMap<i32, Instant>,
 }
 
 impl RetryBlocks {
@@ -299,42 +312,16 @@ impl RetryBlocks {
     }
 
     /// Blocks a slot for an explicit cooldown. Refill uses 150 ms rather than the
-    /// chest stealer's 85 ms (`RefillController.cs:83`).
+    /// chest stealer's 85 ms (`RefillController.cs:83`), and the chest stealer passes
+    /// [`slot_retry_cooldown_ms`] of the round trip it measured.
     pub fn block_for(&mut self, slot_number: i32, now_ms: u64, cooldown_ms: u64) {
         self.blocked_until
             .insert(slot_number, now_ms.saturating_add(cooldown_ms));
     }
 
-    /// Records a click on `slot_number` against the frame it was decided on.
-    ///
-    /// The slot is refused until [`Self::observe_frame`] sees a frame newer than `decided_on`:
-    /// every snapshot the loop can read up to that point predates the click, so the bridge
-    /// cannot have reported the item as taken yet. Also applies the fixed cooldown, so a slot
-    /// that survives one frame is not re-clicked at a sub-frame cadence.
-    pub fn note_click(&mut self, slot_number: i32, now_ms: u64, decided_on: Instant) {
-        self.block(slot_number, now_ms);
-        self.awaiting_frame.insert(slot_number, decided_on);
-    }
-
-    /// Clears the frame rule for every slot the newest snapshot has accounted for.
-    ///
-    /// `frame_at` is the arrival time of the frame the caller is about to decide on. Once it is
-    /// newer than the click, that frame *is* the bridge's answer about the slot: if the frame
-    /// still lists it, the click did not take and the slot is clickable again.
-    pub fn observe_frame(&mut self, frame_at: Instant) {
-        if self.awaiting_frame.is_empty() {
-            return;
-        }
-        self.awaiting_frame
-            .retain(|_, clicked_at| *clicked_at >= frame_at);
-    }
-
-    /// Whether a slot is still cooling down, either by the fixed window or the frame rule.
+    /// Whether a slot is still cooling down.
     #[must_use]
     pub fn is_blocked(&self, slot_number: i32, now_ms: u64) -> bool {
-        if self.awaiting_frame.contains_key(&slot_number) {
-            return true;
-        }
         self.blocked_until
             .get(&slot_number)
             .is_some_and(|until| *until > now_ms)
@@ -343,35 +330,29 @@ impl RetryBlocks {
     /// Number of tracked slots.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.blocked_until.len().max(self.awaiting_frame.len())
+        self.blocked_until.len()
     }
 
     /// Whether nothing is tracked.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.blocked_until.is_empty() && self.awaiting_frame.is_empty()
+        self.blocked_until.is_empty()
     }
 
     /// Drops tracking for slots the container no longer reports
     /// (`ChestStealerController.cs:344-367`).
     ///
     /// A slot the frame still lists keeps its block; one that is gone loses it, which is what
-    /// lets a refilled slot be clicked again without waiting a whole cooldown.
+    /// lets the emptied slot be skipped instead of held, and a refilled one be clicked again
+    /// without waiting out the cooldown the previous occupant of that slot earned.
     pub fn prune(&mut self, live: &[ChestStealerSlot]) {
         let has = |slot_number: &i32| live.iter().any(|slot| slot.slot_number == *slot_number);
-        if !self.blocked_until.is_empty() {
-            self.blocked_until.retain(|slot_number, _| has(slot_number));
-        }
-        if !self.awaiting_frame.is_empty() {
-            self.awaiting_frame
-                .retain(|slot_number, _| has(slot_number));
-        }
+        self.blocked_until.retain(|slot_number, _| has(slot_number));
     }
 
     /// Forgets everything, e.g. when the container window changes (`:188`).
     pub fn clear(&mut self) {
         self.blocked_until.clear();
-        self.awaiting_frame.clear();
     }
 }
 
@@ -702,66 +683,75 @@ mod tests {
         assert!(blocked.is_blocked(10, 0));
     }
 
-    /// A slot clicked at 264 ms of round trip is not re-clicked off the same stale frame.
+    /// The cooldown is the measured round trip, not the fixed managed window.
     ///
-    /// This is the reported "wrong/empty" slot: `SLOT_RETRY_COOLDOWN_MS` is 85 ms, so the managed
-    /// window expires three times over before the server can have applied a click at 264 ms RTT —
-    /// and every snapshot the loop can read in that time still lists the item it already took. The
-    /// rule this pins is the frame one: the click is only forgotten once a frame that arrived
-    /// *after* it has been observed, so the item is re-clicked exactly once, in the first frame
-    /// that still reports it.
+    /// `SLOT_RETRY_COOLDOWN_MS` is 85 ms, so on a 264 ms server the managed window expired three
+    /// times over before the server could have applied a click — and every state line the loop
+    /// could read in that time still listed the item it had already taken, so the next click landed
+    /// on an emptied slot. The two ends of the scale are pinned here as well: a round trip that was
+    /// never measured keeps the managed window, and a bridge reporting a silly one is capped.
     #[test]
-    fn a_clicked_slot_waits_for_a_frame_newer_than_the_click() {
-        let slots = vec![slot(0, 10, 800, 450), slot(1, 11, 1500, 850)];
-        let clock = Instant::now();
-        let mut blocked = RetryBlocks::new();
-        blocked.note_click(10, 1_000, clock);
-
-        // Well past the fixed cooldown, still the same frame: refused, and the slot is not chosen.
-        assert!(blocked.is_blocked(10, 1_000 + 10 * SLOT_RETRY_COOLDOWN_MS));
-        let choice = nearest_live_slot(1600, 900, &slots, &blocked, (900, 500), rect(), 2_000)
-            .expect("the far slot is still clickable");
-        assert_eq!(choice.index, 1);
-
-        // The frame the click was decided on cannot clear it: it predates the click.
-        blocked.observe_frame(clock);
-        assert!(blocked.is_blocked(10, 2_000));
-
-        // A frame that arrived after the click is the bridge's answer, and it reopens the slot.
-        blocked.observe_frame(clock + std::time::Duration::from_millis(1));
-        assert!(!blocked.is_blocked(10, 2_000));
+    fn the_retry_cooldown_follows_the_measured_round_trip() {
         assert_eq!(
-            nearest_live_slot(1600, 900, &slots, &blocked, (900, 500), rect(), 2_000)
-                .expect("both slots are live")
-                .index,
-            0,
-            "the near slot is chosen again"
+            slot_retry_cooldown_ms(0),
+            SLOT_RETRY_COOLDOWN_MS,
+            "nothing measured keeps the managed 85 ms"
+        );
+        assert_eq!(
+            slot_retry_cooldown_ms(-1),
+            SLOT_RETRY_COOLDOWN_MS,
+            "the bridges spell \"no sample\" as -1"
+        );
+        assert_eq!(
+            slot_retry_cooldown_ms(5),
+            SLOT_RETRY_COOLDOWN_MS,
+            "a local round trip plus the margin is still inside the managed window"
+        );
+        assert_eq!(
+            slot_retry_cooldown_ms(264),
+            344,
+            "a quarter-second server holds the slot for the round trip, not for 85 ms"
+        );
+        assert_eq!(
+            slot_retry_cooldown_ms(1000),
+            SLOT_RETRY_COOLDOWN_MAX_MS,
+            "an unusable sample is capped instead of parking the module"
         );
     }
 
-    /// The frame rule and the fixed window both expire on their own schedule.
+    /// A slot held for a round trip still drops the moment the server empties it.
     ///
-    /// A slot whose item went away in a post-click frame must not stay hidden: `prune` drops it
-    /// with the slot, and a slot the frame still lists is clickable again immediately (the retry
-    /// the managed `85 ms` window also allowed).
+    /// This is the other half of the rule: the cooldown must not outlive the item. `prune` drops a
+    /// slot the newest state line no longer reports, so a server that applies the click faster than
+    /// its own measured round trip is not penalised for it, and a slot that refills is clickable at
+    /// once.
     #[test]
-    fn the_frame_rule_does_not_outlive_the_slot() {
-        let clock = Instant::now();
+    fn a_slot_the_server_empties_is_cleared_before_its_cooldown_expires() {
+        let slots = vec![slot(0, 10, 800, 450), slot(1, 11, 1500, 850)];
         let mut blocked = RetryBlocks::new();
-        blocked.note_click(10, 0, clock);
-        blocked.note_click(11, 0, clock);
-        assert_eq!(blocked.len(), 2);
+        let cooldown = slot_retry_cooldown_ms(264);
+        blocked.block_for(10, 1_000, cooldown);
 
-        blocked.prune(&[slot(0, 11, 0, 0)]);
-        assert!(!blocked.is_blocked(10, 0), "the clicked-away slot is gone");
-        assert!(
-            blocked.is_blocked(11, 0),
-            "the slot still listed stays held"
-        );
+        // Still cooling down two ticks later, and the near slot is not the one chosen.
+        assert!(blocked.is_blocked(10, 1_200));
+        let choice = nearest_live_slot(1600, 900, &slots, &blocked, (900, 500), rect(), 1_200)
+            .expect("the far slot is still live");
+        assert_eq!(choice.index, 1);
+
+        // The item went away well inside the window: the block goes with it, not with the clock.
+        blocked.prune(&[slot(1, 11, 1500, 850)]);
+        assert!(!blocked.is_blocked(10, 1_200));
+        assert!(blocked.is_empty());
+
+        // A slot the frame still lists stays held until its window is spent.
+        blocked.block_for(11, 1_000, cooldown);
+        blocked.prune(&[slot(1, 11, 1500, 850)]);
+        assert!(blocked.is_blocked(11, 1_000 + cooldown - 1));
+        assert!(!blocked.is_blocked(11, 1_000 + cooldown));
 
         blocked.clear();
         assert!(blocked.is_empty());
-        assert!(!blocked.is_blocked(11, 0));
+        assert!(!blocked.is_blocked(11, 1_000));
     }
 
     #[test]

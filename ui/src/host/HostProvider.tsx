@@ -77,10 +77,13 @@ export interface HostView {
    */
   readonly connect: () => Promise<ConnectOutcome>;
   /**
-   * The panic card's manual trigger: every switch off, then the window closed.
+   * The panic card's manual trigger: every switch off, the non-module flags cleared, the window
+   * closed.
    *
-   * The host registers no `panic` command, so this is the two commands it does register, in the
-   * order panic needs them. Nothing is asked first: it is the kill switch.
+   * One command, because a composition of `set_module_enabled` could only clear the catalog
+   * switches: `RandomizationMode`, `ShowModuleList`, `ShowLogo` and `DiscordRpcEnabled` are not
+   * modules, and the close used to land before any of it had been sent. Nothing is asked first: it
+   * is the kill switch.
    */
   readonly panic: () => Promise<void>;
   /** Arms a capture for `target` (a module id, or `action:autoRod`). */
@@ -186,35 +189,18 @@ export function HostProvider({
     [api, run],
   );
 
-  // Panic is a composition, not a command: the host exposes one switch per module and the window
-  // controls, so the kill switch is those two in the order panic needs them — disarm through the
-  // same `set_module_enabled` the switches use (which is what stops the loops), then close the
-  // window the way the panic key's close sink does. A module that refuses does not hold the
-  // window open: a kill switch one refusal can block is not one.
+  // Panic is one command, not a composition. Looping `set_module_enabled` over the armed rows could
+  // only clear the catalog switches, so the profile-side half of the reset — `RandomizationMode`,
+  // `ShowModuleList`, `ShowLogo`, `DiscordRpcEnabled`, the fight-status and Pixel Party flags — and
+  // the 250 ms drain the final config frame needs both went missing, and the close on the last line
+  // landed before anything had been sent. `reload` repaints the switches the reset cleared if this
+  // window outlives the close the host runs on its own thread.
   const panic = useCallback(async (): Promise<void> => {
-    const modules = bootstrap?.modules ?? [];
-    const armed = modules.filter((row) => row.enabled);
-    const next = [...modules];
     await run(async () => {
-      let refused: unknown = null;
-      for (const row of armed) {
-        try {
-          const state = await api.setModuleEnabled(row.id, false);
-          const at = next.findIndex((item) => item.id === state.id);
-          if (at !== -1) {
-            next[at] = state;
-          }
-        } catch (thrown) {
-          refused ??= thrown;
-        }
-      }
-      adoptModules(next);
-      await api.windowControl('close');
-      if (refused !== null) {
-        throw refused;
-      }
+      await api.panic();
+      await reload();
     });
-  }, [adoptModules, api, bootstrap, run]);
+  }, [api, reload, run]);
 
   useEffect(() => {
     mounted.current = true;
