@@ -273,6 +273,18 @@ pub const MODERN_STATE_FIELDS: &[&str] = &[
     "statems",
     "cheststealerstate",
     "refillstate",
+    // The five the 26.x bridge emits that the managed modern table omitted:
+    // `{\"pitch\":…}`, `{\"health\":…}` and `{\"posX\":…,\"posY\":…,\"posZ\":…}` are written on
+    // every full state frame (`bridge_261.cpp:19603-19617`, and `health`/`pos` beside them),
+    // while `ModernCapabilitiesJson` advertises all five. A field the bridge actually puts on
+    // the wire must not answer "unknown" before its handshake frame arrives — the same rule
+    // `LEGACY_STATE_FIELDS` already follows for the 1.8.9 bridge, and the one
+    // `pitch`-gated consumers (Pixel Party assist, SpeedBridge's look-down check) read.
+    "pitch",
+    "health",
+    "posx",
+    "posy",
+    "posz",
     "pixelpartytargetfound",
     "pixelpartytargetyaw",
     "pixelpartytargetdist",

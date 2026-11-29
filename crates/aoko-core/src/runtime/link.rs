@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::PoisonError;
 use std::sync::RwLock;
 use std::sync::RwLockReadGuard;
+use std::sync::RwLockWriteGuard;
 use std::time::Instant;
 
 /// The advertised-module cell's read guard, with a poisoned lock recovered rather than skipped.
@@ -23,6 +24,19 @@ pub(crate) fn advertised_read(
     cell: &RwLock<BridgeCapabilities>,
 ) -> RwLockReadGuard<'_, BridgeCapabilities> {
     cell.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The advertised-module cell's write guard, with the same poisoned-lock recovery.
+///
+/// Two writers, both through this guard: the reader thread (`crate::runtime::ingest`) when a
+/// `capabilities` frame arrives or a link ends, and [`Runtime::set_client_version`] when the host
+/// hands over the version it resolved for the injection. Skipping a poisoned write would freeze
+/// the list for the rest of the session and keep every capability-gated control on the last
+/// answer, which is the failure this recovery exists to avoid.
+pub(crate) fn advertised_write(
+    cell: &RwLock<BridgeCapabilities>,
+) -> RwLockWriteGuard<'_, BridgeCapabilities> {
+    cell.write().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Runtime {
@@ -144,6 +158,29 @@ impl Runtime {
     #[must_use]
     pub fn advertised_capabilities(&self) -> aoko_protocol::capabilities::BridgeCapabilities {
         advertised_read(&self.advertised).clone()
+    }
+
+    /// Records the client version the host resolved for the pending injection, and re-seeds the
+    /// advertised list from it.
+    ///
+    /// The managed equivalent is two lines of `GameStateClient.InjectAsync`: `Capabilities =
+    /// BridgeCapabilities.ForVersionFallback(resolvedVersion)` before anything is loaded
+    /// (`GameStateClient.cs:275`) and `InjectedVersion = resolvedVersion` once the link answered
+    /// (`:294`, `:326`, `:402`). **This port had neither**, so every gate between app start and
+    /// the bridge's `capabilities` frame read the codec's hardcoded `1.8.9` table — and on a
+    /// 26.x client that table is missing exactly `triggerbot` and `autototem`, the two ids the
+    /// modern bridge adds (`aoko_protocol::capabilities::{MODERN_MODULES, LEGACY_MODULES}`). The
+    /// window's `bootstrap` snapshot is only refetched on a user action, so those two cards
+    /// stayed grayed out for the session even though both bridges advertise them.
+    ///
+    /// `None` is *unknown*, and it keeps the managed default rather than inventing one: an
+    /// unresolvable target is injected with `bridge.dll` (`resolve_bridge_dll_name("")`), which
+    /// is the legacy bridge with the legacy surface.
+    pub fn set_client_version(&self, version: Option<&str>) {
+        self.controller
+            .store()
+            .set_version(version.map(str::to_owned));
+        *advertised_write(&self.advertised) = BridgeCapabilities::for_version_fallback(version);
     }
 
     /// Why the link is down, or `None` while it is up or still being dialled.

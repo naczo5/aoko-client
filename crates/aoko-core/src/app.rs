@@ -101,6 +101,19 @@ impl StateStore {
         self.connected.store(connected, Ordering::Release);
     }
 
+    /// Records that a bridge is attached to the game, which is `GameStateClient.IsInjected`.
+    ///
+    /// **Never cleared by a link drop.** The managed flag was assigned in `InjectAsync` when the
+    /// injection or the reconnect answered (`GameStateClient.cs:294`, `:326`, `:402`) and cleared
+    /// only by `Disconnect`/`DisconnectAsync` (`:700`, `:727`) — a read loop that lost its socket
+    /// left it `true` and retried. That asymmetry is what the right clicker's "only when holding
+    /// block" guard reads: `IsInjected && (!IsConnected || !HoldingBlock)` must *refuse* while the
+    /// bridge is merely between frames, so clearing this on a disconnect would silently fail the
+    /// guard open and let the right clicker fire while holding a bow.
+    pub fn set_injected(&self, injected: bool) {
+        self.injected.store(injected, Ordering::Release);
+    }
+
     /// Records the injected client version, as the bridge reports it.
     pub fn set_version(&self, version: Option<String>) {
         *self.version.write() = version;

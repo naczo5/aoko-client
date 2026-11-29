@@ -229,7 +229,19 @@ impl ByteCount {
 /// `TransportClient` clears its line buffer before every read (`codec.rs:250-256`), which
 /// is the half of the `Transport` contract `4f50b00` restored; the reader is that client
 /// and nothing of our own.
-pub(super) fn client<T: Transport>(transport: T) -> (TransportClient<Counted<T>>, ByteCount) {
+///
+/// `version` is the client the host injected into, and it seeds the decoder's capability
+/// fallback. It has to be passed in here because the *fallback* is what every gate reads
+/// between the dial answering and the bridge's `capabilities` frame arriving, and the
+/// hardcoded `Decoder::new()` default names `1.8.9`: on a 26.x client that made the app answer
+/// "unsupported" for exactly the modules the legacy table lacks (`triggerbot`, `autototem`)
+/// for as long as the handshake took, and the window's `bootstrap` snapshot — which the UI
+/// only refetches on a user action — cached that answer. `None` (nothing resolved yet) is
+/// *unknown*, not legacy; `BridgeCapabilities::for_version_fallback` treats it as such.
+pub(super) fn client<T: Transport>(
+    transport: T,
+    version: Option<&str>,
+) -> (TransportClient<Counted<T>>, ByteCount) {
     let count = ByteCount::default();
     let counted = Counted {
         inner: transport,
@@ -237,7 +249,7 @@ pub(super) fn client<T: Transport>(transport: T) -> (TransportClient<Counted<T>>
     };
     let client = TransportClient::new(
         counted,
-        Decoder::new(),
+        Decoder::with_injected_version(version.unwrap_or_default()),
         ManagedTransportDiagnostics::from_environment(DIAGNOSTICS_TICKS_PER_SECOND, 0),
     );
     (client, count)

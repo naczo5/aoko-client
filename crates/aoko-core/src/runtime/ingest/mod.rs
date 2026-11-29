@@ -3,6 +3,7 @@ use self::dial::client;
 use self::dial::LinkGuard;
 use self::pump::pump;
 use self::pump::serve;
+
 use crate::app::AppController;
 use crate::runtime::commands::CommandSender;
 use aoko_protocol::capabilities::BridgeCapabilities;
@@ -241,7 +242,8 @@ impl Ingest {
         let reading = {
             let stop = Arc::clone(&stop);
             move || {
-                let (reader, counts) = client(transport);
+                let version = controller.store().version();
+                let (reader, counts) = client(transport, version.as_deref());
                 pump(
                     reader,
                     counts,

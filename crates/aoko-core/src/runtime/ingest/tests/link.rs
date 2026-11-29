@@ -89,6 +89,55 @@ fn two_frames_reach_the_store_and_the_link_reads_connected() {
     );
 }
 
+/// A link that came up marks the session injected, and a link that ends keeps it.
+///
+/// `StateStore::injected` is `GameStateClient.IsInjected`, and it is the first half of the right
+/// clicker's "only when holding block" guard
+/// (`Clicker.cs:3183-3191`: `IsInjected && (!IsConnected || !HoldingBlock)`). Nothing wrote it
+/// before, so the guard read `false` on every session and failed open — the right clicker fired
+/// while a bow was held, which is the smoke-test report. The second half is why the flag survives
+/// the disconnect: managed cleared it only in `Disconnect`/`DisconnectAsync` (`:700`, `:727`), so a
+/// reader that lost its socket mid-session must keep the guard *refusing* rather than hand it back
+/// to the fail-open path.
+#[test]
+fn a_live_link_marks_the_session_injected_and_a_drop_keeps_it() {
+    let controller = Arc::new(AppController::default());
+    assert!(
+        !controller.store().is_injected(),
+        "nothing is attached yet, which is the managed default"
+    );
+
+    let gate = Gate::new();
+    let (transport, peer) = memory::duplex();
+    peer.feed(b"{\"screenName\":\"Arena\",\"health\":20.0,\"inWorld\":true}\n");
+
+    let ingest = Ingest::attach(
+        HeldTransport {
+            inner: transport,
+            gate: Arc::clone(&gate),
+        },
+        Arc::clone(&controller),
+        advertised_cell(),
+        LinkReport::new(),
+        CommandSender::new(),
+    );
+
+    let _ = wait_for_state(&controller, |state| state.health == 20.0);
+    assert!(
+        controller.store().is_injected(),
+        "a link that came up is what the managed injection answered"
+    );
+
+    gate.release();
+    ingest.join();
+
+    assert!(!controller.store().is_connected(), "the link is down");
+    assert!(
+        controller.store().is_injected(),
+        "and the session is still an injected one, so the guard keeps refusing"
+    );
+}
+
 // ---- the config frame ------------------------------------------------------------
 
 /// A bridge that is not listening yet is dialled again rather than given up on.

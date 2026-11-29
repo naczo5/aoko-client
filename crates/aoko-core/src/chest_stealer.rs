@@ -45,6 +45,7 @@
 //! [`NO_SLOT_POLL_MS`] or [`next_interval_ms`] minus the click time.
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use aoko_protocol::state::{ChestStealerSlot, ChestStealerState, GameState};
 
@@ -263,9 +264,26 @@ pub fn nearest_live_slot(
 }
 
 /// Per-slot retry cooldowns, keyed by the bridge's slot number.
+///
+/// Two reasons a slot is skipped, and they answer different questions:
+///
+/// * [`Self::block`] — the fixed [`SLOT_RETRY_COOLDOWN_MS`] window the managed loop used. At a
+///   local round trip it is longer than the time the server needs to apply a shift-click, so one
+///   slot could not be clicked twice.
+/// * [`Self::note_click`] — the *frame* rule, which is what the managed window cannot cover. A
+///   slot the loop has clicked is skipped until a state frame that arrived **after** the click
+///   has been observed. `85 ms` is shorter than a 264 ms round trip, so on a distant server the
+///   fixed cooldown expires while every snapshot the loop can read still lists the item that is
+///   already gone: the next click lands on an emptied slot, which is the "wrong/empty" slot the
+///   smoke test measured (28 clicks for 18 targets). Waiting for a post-click frame is the only
+///   latency-adaptive rule available here, because the frame is the server's own answer about
+///   that slot, and it needs no round-trip estimate: the item is re-clicked exactly once, in the
+///   first frame that still reports it.
 #[derive(Debug, Default)]
 pub struct RetryBlocks {
     blocked_until: BTreeMap<i32, u64>,
+    /// Slots clicked since the newest state frame arrived, and the frame that would clear them.
+    awaiting_frame: BTreeMap<i32, Instant>,
 }
 
 impl RetryBlocks {
@@ -287,9 +305,36 @@ impl RetryBlocks {
             .insert(slot_number, now_ms.saturating_add(cooldown_ms));
     }
 
-    /// Whether a slot is still cooling down.
+    /// Records a click on `slot_number` against the frame it was decided on.
+    ///
+    /// The slot is refused until [`Self::observe_frame`] sees a frame newer than `decided_on`:
+    /// every snapshot the loop can read up to that point predates the click, so the bridge
+    /// cannot have reported the item as taken yet. Also applies the fixed cooldown, so a slot
+    /// that survives one frame is not re-clicked at a sub-frame cadence.
+    pub fn note_click(&mut self, slot_number: i32, now_ms: u64, decided_on: Instant) {
+        self.block(slot_number, now_ms);
+        self.awaiting_frame.insert(slot_number, decided_on);
+    }
+
+    /// Clears the frame rule for every slot the newest snapshot has accounted for.
+    ///
+    /// `frame_at` is the arrival time of the frame the caller is about to decide on. Once it is
+    /// newer than the click, that frame *is* the bridge's answer about the slot: if the frame
+    /// still lists it, the click did not take and the slot is clickable again.
+    pub fn observe_frame(&mut self, frame_at: Instant) {
+        if self.awaiting_frame.is_empty() {
+            return;
+        }
+        self.awaiting_frame
+            .retain(|_, clicked_at| *clicked_at >= frame_at);
+    }
+
+    /// Whether a slot is still cooling down, either by the fixed window or the frame rule.
     #[must_use]
     pub fn is_blocked(&self, slot_number: i32, now_ms: u64) -> bool {
+        if self.awaiting_frame.contains_key(&slot_number) {
+            return true;
+        }
         self.blocked_until
             .get(&slot_number)
             .is_some_and(|until| *until > now_ms)
@@ -298,28 +343,35 @@ impl RetryBlocks {
     /// Number of tracked slots.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.blocked_until.len()
+        self.blocked_until.len().max(self.awaiting_frame.len())
     }
 
     /// Whether nothing is tracked.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.blocked_until.is_empty()
+        self.blocked_until.is_empty() && self.awaiting_frame.is_empty()
     }
 
     /// Drops tracking for slots the container no longer reports
     /// (`ChestStealerController.cs:344-367`).
+    ///
+    /// A slot the frame still lists keeps its block; one that is gone loses it, which is what
+    /// lets a refilled slot be clicked again without waiting a whole cooldown.
     pub fn prune(&mut self, live: &[ChestStealerSlot]) {
-        if self.blocked_until.is_empty() {
-            return;
+        let has = |slot_number: &i32| live.iter().any(|slot| slot.slot_number == *slot_number);
+        if !self.blocked_until.is_empty() {
+            self.blocked_until.retain(|slot_number, _| has(slot_number));
         }
-        self.blocked_until
-            .retain(|slot_number, _| live.iter().any(|slot| slot.slot_number == *slot_number));
+        if !self.awaiting_frame.is_empty() {
+            self.awaiting_frame
+                .retain(|slot_number, _| has(slot_number));
+        }
     }
 
     /// Forgets everything, e.g. when the container window changes (`:188`).
     pub fn clear(&mut self) {
         self.blocked_until.clear();
+        self.awaiting_frame.clear();
     }
 }
 
@@ -648,6 +700,68 @@ mod tests {
         assert_eq!(blocked.len(), 2);
         assert!(!blocked.is_blocked(11, 0));
         assert!(blocked.is_blocked(10, 0));
+    }
+
+    /// A slot clicked at 264 ms of round trip is not re-clicked off the same stale frame.
+    ///
+    /// This is the reported "wrong/empty" slot: `SLOT_RETRY_COOLDOWN_MS` is 85 ms, so the managed
+    /// window expires three times over before the server can have applied a click at 264 ms RTT —
+    /// and every snapshot the loop can read in that time still lists the item it already took. The
+    /// rule this pins is the frame one: the click is only forgotten once a frame that arrived
+    /// *after* it has been observed, so the item is re-clicked exactly once, in the first frame
+    /// that still reports it.
+    #[test]
+    fn a_clicked_slot_waits_for_a_frame_newer_than_the_click() {
+        let slots = vec![slot(0, 10, 800, 450), slot(1, 11, 1500, 850)];
+        let clock = Instant::now();
+        let mut blocked = RetryBlocks::new();
+        blocked.note_click(10, 1_000, clock);
+
+        // Well past the fixed cooldown, still the same frame: refused, and the slot is not chosen.
+        assert!(blocked.is_blocked(10, 1_000 + 10 * SLOT_RETRY_COOLDOWN_MS));
+        let choice = nearest_live_slot(1600, 900, &slots, &blocked, (900, 500), rect(), 2_000)
+            .expect("the far slot is still clickable");
+        assert_eq!(choice.index, 1);
+
+        // The frame the click was decided on cannot clear it: it predates the click.
+        blocked.observe_frame(clock);
+        assert!(blocked.is_blocked(10, 2_000));
+
+        // A frame that arrived after the click is the bridge's answer, and it reopens the slot.
+        blocked.observe_frame(clock + std::time::Duration::from_millis(1));
+        assert!(!blocked.is_blocked(10, 2_000));
+        assert_eq!(
+            nearest_live_slot(1600, 900, &slots, &blocked, (900, 500), rect(), 2_000)
+                .expect("both slots are live")
+                .index,
+            0,
+            "the near slot is chosen again"
+        );
+    }
+
+    /// The frame rule and the fixed window both expire on their own schedule.
+    ///
+    /// A slot whose item went away in a post-click frame must not stay hidden: `prune` drops it
+    /// with the slot, and a slot the frame still lists is clickable again immediately (the retry
+    /// the managed `85 ms` window also allowed).
+    #[test]
+    fn the_frame_rule_does_not_outlive_the_slot() {
+        let clock = Instant::now();
+        let mut blocked = RetryBlocks::new();
+        blocked.note_click(10, 0, clock);
+        blocked.note_click(11, 0, clock);
+        assert_eq!(blocked.len(), 2);
+
+        blocked.prune(&[slot(0, 11, 0, 0)]);
+        assert!(!blocked.is_blocked(10, 0), "the clicked-away slot is gone");
+        assert!(
+            blocked.is_blocked(11, 0),
+            "the slot still listed stays held"
+        );
+
+        blocked.clear();
+        assert!(blocked.is_empty());
+        assert!(!blocked.is_blocked(11, 0));
     }
 
     #[test]

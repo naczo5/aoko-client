@@ -607,6 +607,75 @@ mod tests {
         assert_eq!(fresh, reacquired);
     }
 
+    /// The strength curve, pinned as exact pixel deltas at 1% and 40%.
+    ///
+    /// This is the "1% feels like 40% used to be" report, and the numbers are the answer to it:
+    /// at 1% the first step is **3 px** and the saturated step is **4 px**; at 40% the first step
+    /// is **6 px** and the saturated step is **10 px**. Both come straight from the managed
+    /// formulas — `0.08 + 0.36n²` for the gain and `round(4 + 16n)` for the ceiling — so the two
+    /// implementations agree one-for-one, and 1% is about 40% of 40%'s speed *because the managed
+    /// curve says so*, not because this port doubled anything. A change of a single percent in
+    /// either direction moves these numbers, which is the point of pinning them.
+    #[test]
+    fn the_strength_curve_is_pinned_as_exact_pixel_deltas() {
+        // 100 px right of centre at 1920x1080, 70° game FOV, 30° cone: 7.39° off axis, inside the
+        // cone, so the target is eligible and the geometry is the only variable left.
+        let entities = [entity("Player", 1060.0, 540.0, 3.0)];
+
+        let mut one_percent = AimAssistMotionController::new();
+        let mut tick = params();
+        tick.strength = 1;
+        let first = one_percent.update(&entities, &tick, false);
+        assert_eq!(
+            (first.move_x, first.move_y),
+            (3, 0),
+            "1%: round(0.40 * 100 * 0.080036) = 3"
+        );
+
+        let mut forty_percent = AimAssistMotionController::new();
+        tick.strength = 40;
+        let first = forty_percent.update(&entities, &tick, false);
+        assert_eq!(
+            (first.move_x, first.move_y),
+            (6, 0),
+            "40%: round(0.40 * 100 * 0.1376) = 6"
+        );
+
+        // The ceiling is `round(4 + 16n)`: 4 px at 1%, 10 px at 40%.
+        let mut saturated = AimAssistMotionController::new();
+        let mut tick = params();
+        tick.strength = 1;
+        for _ in 0..10 {
+            let _ = saturated.update(&entities, &tick, false);
+        }
+        let held = saturated.update(&entities, &tick, false);
+        assert_eq!((held.move_x, held.move_y), (4, 0), "1% saturates at ±4 px");
+
+        let mut saturated = AimAssistMotionController::new();
+        let mut tick = params();
+        tick.strength = 40;
+        for _ in 0..10 {
+            let _ = saturated.update(&entities, &tick, false);
+        }
+        let held = saturated.update(&entities, &tick, false);
+        assert_eq!(
+            (held.move_x, held.move_y),
+            (10, 0),
+            "40% saturates at ±10 px"
+        );
+
+        // 100% is the top of the same curve, so the band cannot be off by one on either end.
+        let mut full = AimAssistMotionController::new();
+        let mut tick = params();
+        tick.strength = 100;
+        let first = full.update(&entities, &tick, false);
+        assert_eq!(
+            (first.move_x, first.move_y),
+            (18, 0),
+            "round(0.40 * 100 * 0.44) = 18"
+        );
+    }
+
     #[test]
     fn an_unnamed_target_is_identified_by_its_index() {
         let entities = [

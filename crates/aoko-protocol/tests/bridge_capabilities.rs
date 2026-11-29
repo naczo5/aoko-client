@@ -448,3 +448,74 @@ fn native_capabilities_header_advertises_exactly_the_actions_we_parse() {
         assert_eq!(parsed.action_count(), 4, "{json}");
     }
 }
+
+/// The native payload is the contract for the fields a state field must answer for.
+///
+/// `ModernCapabilitiesJson` advertises the 32 state fields `bridge_261.cpp` writes, and the Rust
+/// table has to cover every one of them before the handshake arrives — the rule
+/// `LEGACY_STATE_FIELDS` already carried for the 1.8.9 bridge. It did not: `pitch`, `health`,
+/// `posX`, `posY` and `posZ` are on the wire on every full 26.x frame and were missing here, so a
+/// `pitch`-gated consumer (Pixel Party assist, SpeedBridge's look-down check) read "unknown" for
+/// a field the bridge was publishing at that moment.
+///
+/// Read from the header rather than restated, so a field the bridge starts publishing fails here
+/// instead of shipping silently.
+#[test]
+fn the_modern_state_table_covers_every_field_the_native_payload_advertises() {
+    let header = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../McInjector/src/main/cpp/bridge_capabilities.h"
+    ))
+    .expect("bridge_capabilities.h");
+    let modern = &header[header
+        .find("ModernCapabilitiesJson")
+        .expect("the modern payload")..];
+    let state = modern
+        .split("\\\"state\\\":[")
+        .nth(1)
+        .expect("the state array");
+    let advertised: Vec<String> = state
+        .split(']')
+        .next()
+        .expect("a closed array")
+        .split(',')
+        .map(|item| {
+            item.chars()
+                .filter(char::is_ascii_alphanumeric)
+                .map(|ch| ch.to_ascii_lowercase())
+                .collect::<String>()
+        })
+        .filter(|item: &String| !item.is_empty())
+        .collect();
+    assert!(
+        advertised.len() >= 30,
+        "the payload did not parse: {advertised:?}"
+    );
+
+    let caps = fallback("26.3");
+    for field in &advertised {
+        assert!(
+            caps.supports_state_field(field),
+            "the 26.x bridge publishes {field}, so the modern table must advertise it"
+        );
+    }
+}
+
+/// The two ids that separate the tables are the reason the version has to be known.
+///
+/// `triggerbot` and `autototem` are the only modules the modern bridge adds to the legacy list,
+/// which is exactly what made the 26.3 report look like a bridge problem: gating on the legacy
+/// table grayed out both cards and nothing else.
+#[test]
+fn the_modern_table_adds_only_triggerbot_and_autototem() {
+    let modern = fallback("26.3");
+    let legacy = fallback("1.8.9");
+    let extra: Vec<&str> = modern
+        .modules()
+        .filter(|id| !legacy.supports_module(id))
+        .collect();
+    let mut extra = extra;
+    extra.sort_unstable();
+    assert_eq!(extra, vec!["autototem", "triggerbot"]);
+    assert_eq!(modern.module_count(), legacy.module_count() + 2);
+}

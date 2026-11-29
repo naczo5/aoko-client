@@ -12,6 +12,11 @@ use std::time::Instant;
 fn action_runtime() -> (Runtime, Arc<ScriptedInput>, memory::MemoryPeer) {
     let (mut runtime, scripted, _controller) =
         keybind_runtime(Some(window("Minecraft 1.8.9", "javaw.exe")));
+    // **Open**, not closed: a queue that reads as end-of-stream lets the reader finish its first
+    // read and exit, and then the queued `accountCommand` line is never drained and the exit resets
+    // the advertised cell the binds gate on. The command path is a queue the *next* iteration
+    // drains, so the link has to stay up for there to be a next iteration — the race this test used
+    // to lose about one run in five, with the config frame as the only line the peer ever saw.
     let (transport, peer) = memory::duplex_open();
     runtime.attach_ingest(transport);
     (runtime, scripted, peer)
@@ -258,6 +263,12 @@ fn account_and_server_commands_reach_the_link() {
     assert_eq!(session, Some(1), "the first command takes request id 1");
     let restore = runtime.send_account_command(&AccountCommand::restore_session());
     assert_eq!(restore, Some(2), "ids are one sequence");
+
+    // The queue is drained at the top of the reader's *next* iteration, and a memory transport
+    // has no read timeout to wake it: feed one frame so the reader turns the loop over. On the
+    // socket a `READ_TICK` expiry does this; without either, the two lines wait for whatever the
+    // peer sends next, which is the race this test used to lose about one run in five.
+    peer.feed(b"{\"screenName\":\"Arena\",\"health\":20.0,\"inWorld\":true}\n");
 
     let get = wait_for_line(&peer, "\"action\":\"getSession\"");
     assert!(get.contains("\"type\":\"accountCommand\""), "{get}");

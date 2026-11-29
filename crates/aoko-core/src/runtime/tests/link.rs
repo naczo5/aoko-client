@@ -272,3 +272,50 @@ fn an_attached_capabilities_frame_reaches_the_setting_cell() {
         std::thread::sleep(Duration::from_millis(2));
     }
 }
+
+/// The resolved client version is what the pre-handshake capability answer is built from.
+///
+/// This is the 26.3 report: `triggerbot` and `autototem` (the only two ids the modern bridge adds
+/// to the legacy list) showed as "not supported by the attached bridge" and could not be switched
+/// on, while `bridge_261.dll` advertises both. The cause was not the bridge and not the catalog —
+/// it was that the version the host resolved for the injection never reached this crate, so every
+/// gate before the handshake read the codec's hardcoded `1.8.9` table, and the window caches that
+/// answer in `bootstrap.modules[].supported` until the user acts.
+///
+/// Managed did both halves in `GameStateClient.InjectAsync`: the fallback from the resolved
+/// version (`:275`) and `InjectedVersion` once the link answered (`:294`).
+#[test]
+fn the_resolved_client_version_seeds_the_pre_handshake_capability_answer() {
+    let runtime = Runtime::headless();
+    assert_eq!(
+        runtime.controller().store().version(),
+        None,
+        "nothing has resolved a version yet"
+    );
+    assert!(
+        !runtime.module_supported("triggerbot"),
+        "the unknown-client default is the legacy table, which has no triggerbot"
+    );
+
+    runtime.set_client_version(Some("26.3"));
+    assert_eq!(
+        runtime.controller().store().version().as_deref(),
+        Some("26.3"),
+        "the version is what the panel shows beside the link"
+    );
+    for id in ["triggerbot", "autototem"] {
+        assert!(
+            runtime.module_supported(id),
+            "{id} is on the 26.3 bridge's advertised list"
+        );
+    }
+    assert!(
+        !runtime.controller().ui_snapshot(Instant::now()).injected,
+        "a resolved version is not a link: injection is the reader's answer"
+    );
+
+    // A legacy client is the other direction, and it has to narrow again rather than stay modern.
+    runtime.set_client_version(Some("1.8.9"));
+    assert!(!runtime.module_supported("triggerbot"));
+    assert!(runtime.module_supported("aimassist"));
+}

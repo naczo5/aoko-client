@@ -18,6 +18,7 @@ use crate::runtime::ingest::channels::QueueChannel;
 use crate::runtime::ingest::channels::SocketChannel;
 use crate::runtime::ingest::LinkFailure;
 use crate::runtime::ingest::LinkReport;
+use crate::runtime::link::advertised_write;
 use aoko_protocol::capabilities::BridgeCapabilities;
 use aoko_protocol::codec::Inbound;
 use aoko_protocol::codec::Pump;
@@ -30,7 +31,6 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::sync::RwLock;
-use std::sync::RwLockWriteGuard;
 use std::time::Instant;
 
 impl Ingest {
@@ -123,7 +123,8 @@ pub(super) fn serve(
                          frames fall back to the drained queue, which this path does not install");
                     }
                 }
-                let (reader, counts) = client(transport);
+                let version = controller.store().version();
+                let (reader, counts) = client(transport, version.as_deref());
                 let (_, queued) = QueueChannel::pair();
                 pump(
                     reader, counts, controller, advertised, report, stop, &queued,
@@ -224,6 +225,14 @@ pub(super) fn pump<T: Transport>(
 
     let store = controller.store();
     store.set_connected(true);
+    // A link that came up is the answer the managed injection waited for, so it is also what
+    // marks the session injected (`GameStateClient.cs:294`, `:326`, `:402`). The flag is *not*
+    // cleared on the way out: managed left it set across a dropped socket and only
+    // `Disconnect`/`DisconnectAsync` cleared it (`:700`, `:727`), and the right clicker's
+    // "only when holding block" guard refuses while `injected && !connected`. See
+    // [`crate::app::StateStore::set_injected`]. Without this write nothing ever set it, so the
+    // guard read `injected == false` on every session and failed open.
+    store.set_injected(true);
 
     // The clock the diagnostics window is measured against: `MonitorTransportDiagnostics` was
     // constructed with `Stopwatch.GetTimestamp()`, and this is the Rust equivalent for a window
@@ -348,22 +357,12 @@ pub(super) fn pump<T: Transport>(
     // gates a control on `module_supported` keeps the control enabled for a bridge that cannot
     // answer. The fallback is the same table `Runtime::new` seeds the cell with, so "no link" reads
     // exactly like "not connected yet".
-    *advertised_write(advertised) = BridgeCapabilities::for_version_fallback(None);
-}
-
-/// The advertised-module cell's write guard, with a poisoned lock recovered rather than skipped.
-///
-/// The cell guards the bridge's advertised lists - a table a capability frame replaces wholesale -
-/// so the value a panicking reader left behind is stale, not corrupt, and the same recovery
-/// [`LinkReport::cell`] makes applies: skipping the write would freeze the list for the rest of the
-/// session, and every surface that gates a control on `module_supported` would keep the last frame's
-/// answer while the bridge advertised something else. The readers in `crate::runtime` recover the
-/// same way, so the two sides of the cell agree about what a poisoned lock means.
-pub(super) fn advertised_write(
-    cell: &RwLock<BridgeCapabilities>,
-) -> RwLockWriteGuard<'_, BridgeCapabilities> {
-    cell.write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    // The *resolved* version, not `None`: a link that drops on a 26.x client must fall back to
+    // the table that client's bridge would advertise, because `triggerbot` and `autototem`
+    // exist only in the modern one and a reset to the legacy surface grayed both out for the
+    // rest of the session (`Runtime::set_client_version`).
+    let version = store.version();
+    *advertised_write(advertised) = BridgeCapabilities::for_version_fallback(version.as_deref());
 }
 
 /// Stores an inbound `hudLayout` into the active profile, unless it is the echo of what is there.

@@ -161,6 +161,9 @@ pub fn run(
 
         // A new container id drops the previous window's cooldowns (`:178-185`).
         tracker.observe(chest.window_id, &mut blocked);
+        // A frame newer than the last click is the bridge's own answer about the slot it
+        // clicked, so it reopens the slots that frame has accounted for.
+        blocked.observe_frame(snapshot.at);
         // Slots the bridge stopped reporting cannot be cooling down (`:190-191`).
         blocked.prune(&chest.slots);
 
@@ -241,7 +244,9 @@ pub fn run(
             // `SendInput`'s result. The port records it only for an accepted press, so a
             // refused one does not hide the slot for a cooldown it never spent.
             tracker.note_click();
-            blocked.block(slot.slot_number, millis(runtime));
+            // Both reasons: the managed 85 ms window, and the frame rule that keeps a slow
+            // round trip from re-clicking a slot the server has already emptied.
+            blocked.note_click(slot.slot_number, millis(runtime), snapshot.at);
         }
 
         // `NextIntervalMs(clicker.ChestStealerDelayMs, nextDistance)` minus the click time
