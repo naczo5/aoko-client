@@ -154,7 +154,7 @@ jobs:
           if (-not $entry) { throw 'ui/dist/assets/index-*.js not found' }
           $binary = [System.Text.Encoding]::Latin1.GetString([System.IO.File]::ReadAllBytes($exe))
           if (-not $binary.Contains($entry)) {
-            throw "Aoko.exe does not embed $entry: the host was built without --features custom-protocol."
+            throw "Aoko.exe does not embed ${entry}: the host was built without --features custom-protocol."
           }
 
       - name: upload the artifact
