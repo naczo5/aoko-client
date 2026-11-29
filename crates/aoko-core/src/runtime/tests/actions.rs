@@ -114,11 +114,6 @@ fn the_auto_rod_key_sends_a_press_and_a_release_frame() {
 
     let release = wait_for_line(&peer, "\"phase\":\"release\"");
     assert!(release.contains("\"action\":\"autoRod\""), "{release}");
-    assert_eq!(
-        runtime.pending_action(),
-        1,
-        "the press is tracked as pending until the bridge answers"
-    );
 }
 
 /// A held key repeats and the press is already out: the latch is what keeps one press one frame.

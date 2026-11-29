@@ -282,11 +282,6 @@ impl Runtime {
     pub fn take_action_frames(&mut self) -> usize {
         std::mem::take(&mut self.binds.sent)
     }
-
-    /// The pending action request id, `0` when nothing is in flight.
-    pub fn pending_action(&self) -> u32 {
-        self.binds.tracker.pending()
-    }
 }
 
 #[cfg(test)]

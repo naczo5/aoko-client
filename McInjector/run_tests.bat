@@ -231,6 +231,14 @@ echo [NativeTests] Running session_helper_format_tests.exe...
 tests\session_helper_format_tests.exe
 if %errorlevel% neq 0 exit /b %errorlevel%
 
+echo [NativeTests] Building bedplates_publish_differential_tests.exe...
+"%GPP%" -m64 -std=c++11 -O2 -static-libgcc -static-libstdc++ -Isrc/main/cpp -o tests\bedplates_publish_differential_tests.exe tests\bedplates_publish_differential_tests.cpp
+if %errorlevel% neq 0 exit /b %errorlevel%
+
+echo [NativeTests] Running bedplates_publish_differential_tests.exe...
+tests\bedplates_publish_differential_tests.exe
+if %errorlevel% neq 0 exit /b %errorlevel%
+
 echo [NativeTests] All native harness tests passed.
 exit /b 0
 

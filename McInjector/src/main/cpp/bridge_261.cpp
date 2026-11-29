@@ -8636,9 +8636,7 @@ static const std::string* BlockEspIdForBlock121(JNIEnv* env, jobject block) {
     return &g_blockIdCache_121.back().id;
 }
 
-struct BedPlateCandidate121 { int x, y, z; };
-struct BedPlatesChunkCache121 { std::vector<BedPlateCandidate121> beds; };
-static std::map<long long, BedPlatesChunkCache121> g_bedPlatesChunkCache;
+static std::map<long long, lc::BedPlatesChunkCache> g_bedPlatesChunkCache;
 static Mutex g_bedPlatesCacheMutex;
 
 static jclass g_javaLangClass_121 = nullptr;
@@ -8697,95 +8695,20 @@ static void PublishBlockEspFromCache121(double sx, double sy, double sz, int max
 }
 
 static void PublishBedPlatesFromCache121(JNIEnv* env, double sx, double sy, double sz, DWORD now, int scanned) {
-    std::vector<BedPlateCandidate121> allBeds;
-    for (auto& kv : g_bedPlatesChunkCache)
-        for (auto& b : kv.second.beds) allBeds.push_back(b);
-
-    auto hasBedAt = [&](int x, int y, int z) -> bool {
-        for (auto& b : allBeds) if (b.x == x && b.y == y && b.z == z) return true;
-        return false;
-    };
-
-    struct CanonicalBed121 { int x, y, z; int facing; double dist; };
-    std::vector<CanonicalBed121> canonical;
-    for (auto& b : allBeds) {
-        bool hasNegX = hasBedAt(b.x - 1, b.y, b.z);
-        bool hasNegZ = hasBedAt(b.x, b.y, b.z - 1);
-        if (!lc::BedPlatesIsCanonicalHalf(hasNegX, hasNegZ)) continue;
-        int ox = 0, oz = 0;
-        if (hasBedAt(b.x + 1, b.y, b.z)) ox = 1;
-        else if (hasBedAt(b.x - 1, b.y, b.z)) ox = -1;
-        else if (hasBedAt(b.x, b.y, b.z + 1)) oz = 1;
-        else if (hasBedAt(b.x, b.y, b.z - 1)) oz = -1;
-        int facing = (ox == 0 && oz == 0) ? 0 : lc::BedFacingFromFootOffset(ox, oz);
-        double ddx = ((double)b.x + 0.5) - sx;
-        double ddy = (double)b.y - sy;
-        double ddz = ((double)b.z + 0.5) - sz;
-        CanonicalBed121 cb;
-        cb.x = b.x; cb.y = b.y; cb.z = b.z; cb.facing = facing;
-        cb.dist = std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
-        canonical.push_back(cb);
-    }
-    std::sort(canonical.begin(), canonical.end(),
-              [](const CanonicalBed121& a, const CanonicalBed121& b) { return a.dist < b.dist; });
-    const size_t kMaxBedPlates = 32;
-    if (canonical.size() > kMaxBedPlates) canonical.resize(kMaxBedPlates);
-
-    std::vector<BedPlateRenderData> result;
-    result.reserve(canonical.size());
-    std::vector<lc::BedPlateSample> samples;
-    for (auto& bed : canonical) {
-        lc::CollectBedPlateSamples(bed.x, bed.y, bed.z, bed.facing, samples);
-        lc::BedPlateCountState counts;
-        for (auto& s : samples) {
+    const std::string diagSuffix =
+        std::string(" translationKey=") + (g_blockGetTranslationKey_121 ? "1" : "0");
+    lc::PublishBedPlatesFromCache<BedPlateRenderData>(
+        g_bedPlatesChunkCache, sx, sy, sz, now, scanned, diagSuffix,
+        [&](int x, int y, int z, std::string& outId) {
             std::string descId;
-            if (GetBlockAt121IsNonAir(env, s.x, s.y, s.z, nullptr, &descId)) {
-                std::string id = lc::BlockEspNormalizeId(descId);
-                if (!id.empty()) counts.incrementBlock(s.layer, id);
-            }
-        }
-        counts.sortLayersByFrequency();
-        std::vector<std::string> visible;
-        counts.collectVisibleBlockIds(visible);
-        BedPlateRenderData d;
-        d.x = bed.x; d.y = bed.y; d.z = bed.z;
-        d.dist = bed.dist;
-        d.blocks = visible;
-        result.push_back(std::move(d));
-    }
-
-    // Diagnostics, not telemetry: this publisher runs every scan tick while a bed is
-    // in range, and the old form logged every 2 s regardless of whether anything had
-    // changed - identical "BedPlates: halves=.." repeats dominated the 1.8.9 log and
-    // this one behaves the same way. Log a change only (nametag logger's static
-    // last-logged value) with the 2 s floor, so a flapping count cannot spam. Not
-    // behind the perf switch: a user's log is the only evidence we get from a session
-    // we cannot reproduce.
-    static DWORD s_lastBedDiagMs = 0;
-    static int s_lastBedHalves = -1;
-    static int s_lastBedPlates = -1;
-    static int s_lastBedChunks = -1;
-    static int s_lastBedScanned = -1;
-    if (now - s_lastBedDiagMs > 2000) {
-        const int halves = (int)allBeds.size();
-        const int plates = (int)result.size();
-        const int chunks = (int)g_bedPlatesChunkCache.size();
-        if (halves != s_lastBedHalves || plates != s_lastBedPlates ||
-            chunks != s_lastBedChunks || scanned != s_lastBedScanned) {
-            s_lastBedDiagMs = now;
-            s_lastBedHalves = halves;
-            s_lastBedPlates = plates;
-            s_lastBedChunks = chunks;
-            s_lastBedScanned = scanned;
-            Log("BedPlates: halves=" + std::to_string(halves)
-                + " plates=" + std::to_string(plates)
-                + " cachedChunks=" + std::to_string(chunks)
-                + " scannedThisTick=" + std::to_string(scanned)
-                + " translationKey=" + (g_blockGetTranslationKey_121 ? "1" : "0"));
-        }
-    }
-
-    { LockGuard lk(g_bedPlateListMutex); g_bedPlateList.swap(result); }
+            if (!GetBlockAt121IsNonAir(env, x, y, z, nullptr, &descId)) return false;
+            outId = lc::BlockEspNormalizeId(descId);
+            return !outId.empty();
+        },
+        [](const std::string& msg) { Log(msg); },
+        [](std::vector<BedPlateRenderData>& result) {
+            { LockGuard lk(g_bedPlateListMutex); g_bedPlateList.swap(result); }
+        });
 }
 
 // One section walk fills Block ESP and/or BedPlates for each visited chunk.
@@ -8881,7 +8804,7 @@ static void UpdateSectionChunkScans(JNIEnv* env) {
         if (!needBlock && !needBeds) continue;
 
         BlockEspChunkCache121 blockCache;
-        BedPlatesChunkCache121 bedCache;
+        lc::BedPlatesChunkCache bedCache;
         jobject chunkObj = env->CallObjectMethod(worldObj, g_worldGetChunkMethod_121, cx, cz);
         if (env->ExceptionCheck()) { env->ExceptionClear(); chunkObj = nullptr; }
         if (!chunkObj) continue;
@@ -8928,7 +8851,7 @@ static void UpdateSectionChunkScans(JNIEnv* env) {
                                                 }
                                             }
                                             if (needBeds && IsBedBlock121(env, block, id)) {
-                                                BedPlateCandidate121 c;
+                                                lc::BedPlateCandidate c;
                                                 c.x = (cx << 4) + lx;
                                                 c.y = sectionMinY + ly;
                                                 c.z = (cz << 4) + lz;

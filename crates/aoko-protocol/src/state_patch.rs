@@ -143,7 +143,6 @@ pub fn apply_into(state: &mut GameState, patch: &Map<String, Value>) {
             "killAuraBlocking" => {
                 apply_scalar!(patch, state.kill_aura_blocking, "killAuraBlocking", bool);
             }
-            "lastActionId" => apply_scalar!(patch, state.last_action_id, "lastActionId", i32),
             "lastActionResult" => {
                 apply_scalar!(patch, state.last_action_result, "lastActionResult", String);
             }

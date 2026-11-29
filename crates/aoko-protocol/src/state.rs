@@ -96,9 +96,6 @@ pub struct GameState {
     pub kill_aura_has_target: bool,
     #[serde(rename = "killAuraBlocking", default)]
     pub kill_aura_blocking: bool,
-    /// Last `moduleAction` request the bridge accepted, for acknowledgement.
-    #[serde(rename = "lastActionId", default)]
-    pub last_action_id: i32,
     #[serde(rename = "lastActionResult", default)]
     pub last_action_result: String,
     #[serde(rename = "stateMs", default)]
@@ -157,7 +154,6 @@ impl Default for GameState {
             kill_aura_unavailable_reason: String::new(),
             kill_aura_has_target: false,
             kill_aura_blocking: false,
-            last_action_id: 0,
             last_action_result: String::new(),
             state_ms: 0,
             pos_x: 0.0,

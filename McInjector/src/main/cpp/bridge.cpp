@@ -154,7 +154,6 @@ static void WaitForLegacyRenderCallbacks()
 
 // Rendering
 static GLuint g_fontTexture = 0;
-static bool g_glInitialized = false;
 static bool g_imguiPhase1Done = false;
 static bool g_imguiInitialized = false;
 static bool g_imguiGlBackendReady = false;
@@ -10810,7 +10809,6 @@ static bool CleanupImGuiAndHooks() {
     g_imguiPendingGlrc = nullptr;
     g_imguiGlrc = nullptr;
     g_imguiHwnd = nullptr;
-    g_glInitialized = false;
     g_gameHwnd = nullptr;
 
     if (g_minhookInitialized) {
@@ -10852,7 +10850,6 @@ static void ResetImGuiBackendsForReinit(const char* reason) {
     g_imguiGlrc = nullptr;
     g_imguiHwnd = nullptr;
     g_imguiWarmupFrames = 0;
-    g_glInitialized = false;
 }
 
 static bool WaitForOwnedThreadExit(HANDLE& handle, const char* name, DWORD timeoutMs) {
@@ -14111,9 +14108,7 @@ static jobject EnsureBedBlock18(JNIEnv* env) {
 }
 
 // (via lc::CollectBedPlateSamples) for the on-screen callout.
-struct BedPlateCandidate18 { int x, y, z; };
-struct BedPlatesChunkCache18 { std::vector<BedPlateCandidate18> beds; };
-static std::map<long long, BedPlatesChunkCache18> g_bedPlatesChunkCache18;
+static std::map<long long, lc::BedPlatesChunkCache> g_bedPlatesChunkCache18;
 
 static void PublishBlockEspFromCache18(double px, double py, double pz, int maxCount) {
     static thread_local std::vector<BlockEspData18> merged;
@@ -14133,94 +14128,15 @@ static void PublishBlockEspFromCache18(double px, double py, double pz, int maxC
 }
 
 static void PublishBedPlatesFromCache18(JNIEnv* env, double px, double py, double pz, DWORD now, int scanned) {
-    static thread_local std::vector<BedPlateCandidate18> allBeds;
-    allBeds.clear();
-    for (auto& kv : g_bedPlatesChunkCache18)
-        for (auto& b : kv.second.beds) allBeds.push_back(b);
-
-    auto hasBedAt = [&](int x, int y, int z) -> bool {
-        for (auto& b : allBeds) if (b.x == x && b.y == y && b.z == z) return true;
-        return false;
-    };
-
-    struct CanonicalBed18 { int x, y, z; int facing; double dist; };
-    static thread_local std::vector<CanonicalBed18> canonical;
-    canonical.clear();
-    for (auto& b : allBeds) {
-        bool hasNegX = hasBedAt(b.x - 1, b.y, b.z);
-        bool hasNegZ = hasBedAt(b.x, b.y, b.z - 1);
-        if (!lc::BedPlatesIsCanonicalHalf(hasNegX, hasNegZ)) continue;
-        int ox = 0, oz = 0;
-        if (hasBedAt(b.x + 1, b.y, b.z)) ox = 1;
-        else if (hasBedAt(b.x - 1, b.y, b.z)) ox = -1;
-        else if (hasBedAt(b.x, b.y, b.z + 1)) oz = 1;
-        else if (hasBedAt(b.x, b.y, b.z - 1)) oz = -1;
-        int facing = (ox == 0 && oz == 0) ? 0 : lc::BedFacingFromFootOffset(ox, oz);
-        double ddx = ((double)b.x + 0.5) - px;
-        double ddy = (double)b.y - py;
-        double ddz = ((double)b.z + 0.5) - pz;
-        CanonicalBed18 cb;
-        cb.x = b.x; cb.y = b.y; cb.z = b.z; cb.facing = facing;
-        cb.dist = std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
-        canonical.push_back(cb);
-    }
-    std::sort(canonical.begin(), canonical.end(),
-              [](const CanonicalBed18& a, const CanonicalBed18& b) { return a.dist < b.dist; });
-    const size_t kMaxBedPlates = 32;
-    if (canonical.size() > kMaxBedPlates) canonical.resize(kMaxBedPlates);
-
-    std::vector<BedPlateRenderData> result;
-    result.reserve(canonical.size());
-    static thread_local std::vector<lc::BedPlateSample> samples;
-    for (auto& bed : canonical) {
-        lc::CollectBedPlateSamples(bed.x, bed.y, bed.z, bed.facing, samples);
-        lc::BedPlateCountState counts;
-        for (auto& s : samples) {
-            std::string id;
-            if (LegacyGetBlockIdAtAny(env, s.x, s.y, s.z, &id)) {
-                counts.incrementBlock(s.layer, id);
-            }
-        }
-        counts.sortLayersByFrequency();
-        std::vector<std::string> visible;
-        counts.collectVisibleBlockIds(visible);
-        BedPlateRenderData d;
-        d.x = bed.x; d.y = bed.y; d.z = bed.z;
-        d.dist = bed.dist;
-        d.blocks = visible;
-        result.push_back(std::move(d));
-    }
-
-    // Diagnostics, not telemetry: this publisher runs every scan tick while a bed is
-    // in range, and the old form logged every 2 s regardless of whether anything had
-    // changed - most of a 30 s bridge_debug.log was identical "BedPlates: halves=.."
-    // repeats. Log a change only (nametag logger's static last-logged value) with the
-    // 2 s floor, so a flapping count cannot spam. Not behind the perf switch: a user's
-    // log is the only evidence we get from a session we cannot reproduce.
-    static DWORD s_lastBedDiagMs = 0;
-    static int s_lastBedHalves = -1;
-    static int s_lastBedPlates = -1;
-    static int s_lastBedChunks = -1;
-    static int s_lastBedScanned = -1;
-    if (now - s_lastBedDiagMs > 2000) {
-        const int halves = (int)allBeds.size();
-        const int plates = (int)result.size();
-        const int chunks = (int)g_bedPlatesChunkCache18.size();
-        if (halves != s_lastBedHalves || plates != s_lastBedPlates ||
-            chunks != s_lastBedChunks || scanned != s_lastBedScanned) {
-            s_lastBedDiagMs = now;
-            s_lastBedHalves = halves;
-            s_lastBedPlates = plates;
-            s_lastBedChunks = chunks;
-            s_lastBedScanned = scanned;
-            Log("BedPlates: halves=" + std::to_string(halves)
-                + " plates=" + std::to_string(plates)
-                + " cachedChunks=" + std::to_string(chunks)
-                + " scannedThisTick=" + std::to_string(scanned));
-        }
-    }
-
-    { LockGuard lk(g_bedPlateListMutex); g_bedPlateList.swap(result); }
+    lc::PublishBedPlatesFromCache<BedPlateRenderData>(
+        g_bedPlatesChunkCache18, px, py, pz, now, scanned, std::string(),
+        [&](int x, int y, int z, std::string& outId) {
+            return LegacyGetBlockIdAtAny(env, x, y, z, &outId);
+        },
+        [](const std::string& msg) { Log(msg); },
+        [](std::vector<BedPlateRenderData>& result) {
+            { LockGuard lk(g_bedPlateListMutex); g_bedPlateList.swap(result); }
+        });
 }
 
 static void UpdateSectionChunkScansLegacy(JNIEnv* env, const Config& cfg) {
@@ -14297,7 +14213,7 @@ static void UpdateSectionChunkScansLegacy(JNIEnv* env, const Config& cfg) {
         if (!needBlock && !needBeds) continue;
 
         BlockEspChunkCache18 blockCache;
-        BedPlatesChunkCache18 bedCache;
+        lc::BedPlatesChunkCache bedCache;
         jobject chunk = env->CallObjectMethod(world, g_worldGetChunk18, cx, cz);
         if (env->ExceptionCheck()) { env->ExceptionClear(); chunk = nullptr; }
         if (!chunk) continue;
@@ -14360,7 +14276,7 @@ static void UpdateSectionChunkScansLegacy(JNIEnv* env, const Config& cfg) {
                                                     }
                                                 }
                                                 if (needBeds && env->IsSameObject(block, bedBlock)) {
-                                                    BedPlateCandidate18 c;
+                                                    lc::BedPlateCandidate c;
                                                     c.x = (cx << 4) + lx;
                                                     c.y = sectionMinY + ly;
                                                     c.z = (cz << 4) + lz;
@@ -15866,7 +15782,6 @@ BOOL WINAPI HookedSwapBuffers(HDC hdc) {
         ImGui_ImplOpenGL3_SetSkipGLDeletes(false);
         g_imguiGlBackendReady = false;
         g_imguiInitialized = false;
-        g_glInitialized = false;
         g_imguiGlrc = g_imguiPendingGlrc;
         g_imguiPendingBackendReset = false;
         g_imguiWarmupFrames = 3;
@@ -15917,7 +15832,6 @@ BOOL WINAPI HookedSwapBuffers(HDC hdc) {
 
         g_imguiGlBackendReady = true;
         g_imguiInitialized = true;
-        g_glInitialized = true;
         g_imguiGlrc = currentRc;
         g_imguiWarmupFrames = 3;
         Log("ImGui phase-2 done for legacy bridge (OpenGL backend).");
