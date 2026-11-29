@@ -104,18 +104,25 @@ impl Runtime {
     ///
     /// `down` is the physical state of the control; the latch inside each bind is what turns a
     /// repeat into a hold. Returns whether a frame reached the bridge.
+    ///
+    /// Both binds are read, not just the first one that matches. `Profile::keybind_owner`
+    /// refuses a module bind on a key an action holds, but nothing refused the two action binds
+    /// on each other, so a profile can hold one key for AutoRod and Throwpot at once - and the
+    /// early `return` this used to do there is what made Throwpot inert for a whole session:
+    /// the key never reached its dispatch, and switching AutoRod off did not help, because the
+    /// AutoRod branch was still the one the code compared against first. Each dispatch is
+    /// gated by its own module switch, so a switched-off AutoRod sends nothing and the same
+    /// press still reaches Throwpot.
     pub(crate) fn dispatch_action_key(&mut self, code: i32, down: bool) -> bool {
         let (auto_rod_key, throw_pot_key) = self
             .controller
             .with_profile(|profile| (profile.auto_rod_action_key, profile.throwpot_action_key));
 
-        if code == auto_rod_key && auto_rod_key > 0 {
-            return self.dispatch_auto_rod(down);
-        }
-        if code == throw_pot_key && throw_pot_key > 0 {
-            return self.dispatch_throw_pot(down);
-        }
-        false
+        let auto_rod_sent =
+            code == auto_rod_key && auto_rod_key > 0 && self.dispatch_auto_rod(down);
+        let throw_pot_sent =
+            code == throw_pot_key && throw_pot_key > 0 && self.dispatch_throw_pot(down);
+        auto_rod_sent || throw_pot_sent
     }
 
     /// `InputHooks.HandleAutoRodKey` (`InputHooks.cs:120-135`, `:371-386`).

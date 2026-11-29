@@ -804,6 +804,7 @@ static jobject   g_blindnessPotion = nullptr;      // global ref to static Potio
 static bool g_blindDetectResolved = false;
 static bool g_loggedBlindDetectFail = false;
 static bool g_blindRenderHookArmed = false;
+static bool g_blindRenderHookBound = false;
 static bool g_reachRawInputPrevDown = false;
 static bool g_speedBridgeManagingSneak = false;
 static bool g_speedBridgeReleasePending = false;
@@ -5785,7 +5786,13 @@ static void UpdateAntiDebuffLegacy(JNIEnv* env, const Config& cfg) {
 
     if (g_blindDetectResolved && !g_blindRenderHookArmed) {
         jobject gameLoader = EnsureGameClassLoader(env);
-        anti_debuff_jvmti::BindBlindness(env, g_blindnessPotion, g_isPotionActiveMethod);
+        // BindBlindness takes a NewGlobalRef and drops the previous one, so binding on
+        // every 50 ms tick churned 20 global refs per second for as long as the hook
+        // stayed unarmed. The bindings only change when detection is re-resolved.
+        if (!g_blindRenderHookBound) {
+            anti_debuff_jvmti::BindBlindness(env, g_blindnessPotion, g_isPotionActiveMethod);
+            g_blindRenderHookBound = true;
+        }
         g_blindRenderHookArmed = anti_debuff_jvmti::Arm(env, gameLoader);
     }
 
@@ -16301,6 +16308,11 @@ void ParseConfig(const std::string& line) {
             // One-shot press; no hold/release semantics.
             if (reader.GetBool("enabled", true)) {
                 InterlockedExchange(&g_throwPotRequested, 1);
+                // One line per press. Without it a log cannot tell "the frame never
+                // arrived" (host caught the key on another bind) from "the frame
+                // arrived and the bridge refused it at a gate", which is the whole
+                // diagnosis for a key that looks bound but does nothing.
+                Log("Throwpot: press queued by the host.");
                 SetLastActionResult(requestId, "queued");
             } else {
                 SetLastActionResult(requestId, "rejected");
@@ -17256,6 +17268,7 @@ void ServerLoop() {
         g_isPotionActiveMethod = nullptr;
         g_blindDetectResolved = false;
         g_blindRenderHookArmed = false;
+        g_blindRenderHookBound = false;
         InterlockedExchange(&g_blindFogSuppress, 0);
     }
     // One detach path owns this thread: the attachment from the top of this function

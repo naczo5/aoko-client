@@ -46,6 +46,9 @@ static SurfaceEntry s_surfaces[kMaxSurfaces] = {};
 static RenderMethodEntry s_methods[kMaxMethods] = {};
 static ConfigSnapshot s_config = {};
 static volatile LONG s_loggedUnsupported = 0;
+// The class scan is worthless once both capabilities are known missing; this keeps
+// the reason in the log exactly once instead of every 2 s.
+static volatile LONG s_loggedInert = 0;
 const int kMaxExtraHandlers = 8;
 static JvmtiBreakpointHandler s_extraBreakpoints[kMaxExtraHandlers] = {};
 static JvmtiFramePopHandler s_extraFramePops[kMaxExtraHandlers] = {};
@@ -557,10 +560,25 @@ bool SharedJvmtiAllocate(jlong size, unsigned char** memPtr)
 void RefreshNickHiderJvmtiTargets()
 {
     if (!s_jvmti || !InterlockedCompareExchange(&s_installed, 0, 0)) return;
+    const bool canRewriteLocals = InterlockedCompareExchange(&s_hasLocalVars, 0, 0) != 0;
+    // Both consumers of the surface table need a capability this JVM never granted:
+    // the text rewrite walks String locals, and the renderer entry points are JVMTI
+    // breakpoints. Without either, a sweep can collect classes that nothing reads -
+    // and the bridge calls this every 2 s from the state thread, which is a JVMTI VM
+    // operation plus one signature allocation per class (38 041 of them on the 1.8.9
+    // OneClient smoke test that produced the freeze report). That client logged the
+    // capability refusal at startup and never resolved a surface, so the sweep was
+    // pure cost; the JNI fallback is the path that works there.
+    const bool canBreak = InterlockedCompareExchange(&s_hasBreakpoints, 0, 0) != 0;
+    if (!canRewriteLocals && !canBreak) {
+        if (InterlockedExchange(&s_loggedInert, 1) == 0)
+            Log("NickHider interceptor: JVMTI local-variable access and breakpoints are both "
+                "unavailable; class scan disabled (JNI fallback handles the alias).");
+        return;
+    }
     jint classCount = 0;
     jclass* classes = nullptr;
     if (s_jvmti->GetLoadedClasses(&classCount, &classes) != JVMTI_ERROR_NONE || !classes) return;
-    const bool canRewriteLocals = InterlockedCompareExchange(&s_hasLocalVars, 0, 0) != 0;
     for (jint i = 0; i < classCount; ++i) {
         char* signature = nullptr;
         if (s_jvmti->GetClassSignature(classes[i], &signature, nullptr) != JVMTI_ERROR_NONE || !signature) continue;

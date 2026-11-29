@@ -185,8 +185,9 @@ fn toggling_the_action_modules_arms_their_action_keys() {
             Instant::now(),
         );
         runtime.controller().update_profile(|profile| {
-            // Only the bind under test: with both keys equal the AutoRod branch is checked
-            // first, and the Throwpot case would press a key that never reaches it.
+            // Only the bind under test, so each iteration's press exercises exactly one
+            // dispatch. The shared-key case is its own test
+            // (`one_key_bound_to_both_action_binds_dispatches_both`).
             if module == "autorod" {
                 profile.auto_rod_action_key = action_key;
             } else {
@@ -258,6 +259,50 @@ fn the_throwpot_key_sends_one_frame_per_press() {
         written(&peer, "\"action\":\"throwPot\"").len(),
         1,
         "one press, one frame"
+    );
+}
+
+/// One virtual key stored in **both** action binds reaches both dispatches.
+///
+/// `Profile::keybind_owner` refuses a module bind on a key an action holds, but nothing
+/// refused the two action binds on each other, so a profile can hold one key in
+/// `AutoRodActionKey` and `ThrowpotActionKey` at once. `dispatch_action_key` compared the
+/// AutoRod key first and returned, so the key never reached Throwpot — and switching
+/// AutoRod off did not hand it over, because the branch that swallowed it was still the
+/// AutoRod one. The 1.8.9 OneClient smoke test behind this test reported exactly that:
+/// AutoRod answered the key while Throwpot did nothing, and disabling AutoRod changed
+/// nothing. Each dispatch is gated by its own live switch, so the switched-off AutoRod
+/// sends no frame and the same press still reaches Throwpot.
+#[test]
+fn one_key_bound_to_both_action_binds_dispatches_both() {
+    let (mut runtime, scripted, peer) = action_runtime();
+    announce(&peer, &runtime, &["autorod", "throwpot"]);
+    runtime.controller().store().set_connected(true);
+    runtime.controller().store().publish(
+        GameState {
+            in_world: true,
+            ..GameState::default()
+        },
+        Instant::now(),
+    );
+    runtime.controller().update_profile(|profile| {
+        profile.auto_rod_action_key = 0x54;
+        profile.throwpot_action_key = 0x54;
+        true
+    });
+    // The reported state: AutoRod off, Throwpot on, one key for both.
+    runtime.set_module_enabled("autorod", false);
+    runtime.set_module_enabled("throwpot", true);
+
+    scripted.press(Key::Char('t'));
+    runtime.poll_module_keys();
+
+    let frame = wait_for_line(&peer, "\"action\":\"throwPot\"");
+    assert!(frame.contains("\"phase\":\"press\""), "{frame}");
+    assert!(
+        written(&peer, "\"action\":\"autoRod\"").is_empty(),
+        "the switched-off AutoRod answered the shared key: {:?}",
+        written(&peer, "\"action\":\"autoRod\"")
     );
 }
 
