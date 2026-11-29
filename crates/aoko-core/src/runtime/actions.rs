@@ -123,9 +123,14 @@ impl Runtime {
     /// The latch is fed on both edges: a press that fails the gates is consumed and silent, and
     /// a release is sent whenever the press was owned — even if the module was switched off in
     /// between, or the rod stays held.
+    ///
+    /// The switch is read **live** ([`Runtime::module_enabled`]), not from
+    /// `profile.auto_rod_enabled`. The card's toggle writes the switch set and nothing else, so
+    /// the profile's boolean stays at whatever was last saved and a press gated on it was inert
+    /// for the whole session: turn AutoRod on in the UI and its action key did nothing.
     fn dispatch_auto_rod(&mut self, down: bool) -> bool {
         let settings = self.controller.with_profile(AutoRodSettings::from_profile);
-        let gates = self.action_gates(AUTO_ROD_MODULE, settings.enabled);
+        let gates = self.action_gates(AUTO_ROD_MODULE, self.module_enabled(AUTO_ROD_MODULE));
 
         match self.binds.auto_rod.on_key(down, &gates) {
             ActionStep::Press => {
@@ -156,10 +161,11 @@ impl Runtime {
     ///
     /// One frame per press and none on release: `SendThrowPotActionAsync` was a one-shot, and a
     /// release frame is not part of the protocol for `throwPot`.
+    ///
+    /// The switch is the live one for the same reason as [`Self::dispatch_auto_rod`]:
+    /// `profile.throwpot_enabled` is only written by a save, and the card writes the switch set.
     fn dispatch_throw_pot(&mut self, down: bool) -> bool {
-        let enabled = self
-            .controller
-            .with_profile(|profile| profile.throwpot_enabled);
+        let enabled = self.module_enabled(THROW_POT_MODULE);
         if !down {
             self.binds.throw_pot.end();
             return false;

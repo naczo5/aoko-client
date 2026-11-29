@@ -13,10 +13,37 @@ use std::time::Instant;
 use aoko_core::clicker::toggles::panic_disconnect_delay_ms;
 use aoko_core::runtime::{KeyCapture, Runtime};
 
-use crate::host::profiles::{AutoSaver, Configs};
+use crate::host::auto_save::AutoSaver;
+use crate::host::profiles::Configs;
 
 /// The app-close request, called from the tick thread.
 pub type CloseSink = Arc<dyn Fn() + Send + Sync + 'static>;
+
+/// Closes the application after the panic drain, on a thread of its own.
+///
+/// **The one close both panic paths take.** [`crate::host::core::Core::tick`] reaches it with a
+/// close request the panic *key* recorded, and
+/// [`crate::commands::modules::panic`] with the kill switch's. They answer the same way for the
+/// same reason: the reset that switches every module off and the close are one action, separated by
+/// [`aoko_core::clicker::toggles::panic_disconnect_delay_ms`] — the managed 250 ms between
+/// `TriggerPanicAsync`'s reset and its `DisconnectAsync` (`Clicker.cs:586-587`).
+///
+/// The close used to run in the same tick as the reset, so the app went away before the ingest
+/// thread reached its next `config` write (`crate::runtime`'s pump syncs the frame at the top of
+/// every iteration): Minecraft kept running every module the user had just panicked out of, for
+/// as long as the game outlived the app. Routed through here, the key gets the same quarter
+/// second the card gets to put the final frame — every switch off — on the wire.
+///
+/// The wait runs off the caller's thread so the tick and the IPC command both answer at once:
+/// holding the host mutex for a quarter of a second would freeze the very button that asked.
+pub fn close_after_panic_drain(close: CloseSink, drain_ms: Option<u64>) {
+    std::thread::spawn(move || {
+        if let Some(millis) = drain_ms {
+            std::thread::sleep(std::time::Duration::from_millis(millis));
+        }
+        close();
+    });
+}
 
 /// Whether the window could show the last state event, shared by the emitter and the drain.
 ///
@@ -106,6 +133,12 @@ impl Core {
     /// the drain is what records it. The panic request is taken last: the runtime reset its
     /// loops and switches on the press, and what is left is the shell's close — the same clean
     /// `Application.Shutdown()` the managed host's `TriggerPanic` ended with.
+    ///
+    /// That close goes through [`close_after_panic_drain`], not straight at the sink. The reset
+    /// has already happened by the time the request is read, so the drain is the link's own
+    /// answer ([`Core::panic_drain`]): closing inside this tick shut the window before the
+    /// ingest thread could send the config frame the reset produced, which is the whole reason
+    /// the Panic card waits.
     pub fn tick(&mut self, now: Instant) -> TickReport {
         let flipped = self.runtime.poll_module_keys();
         self.runtime.poll_gtb(now);
@@ -116,9 +149,10 @@ impl Core {
             self.captured = Some((target, code));
         }
         if self.runtime.take_panic_request() {
-            tracing::info!("the panic key asked the shell to close");
+            tracing::info!("the panic key asked the shell to close, after the drain");
+            let drain = self.panic_drain();
             if let Some(shell) = self.shell.as_ref() {
-                (shell.close)();
+                close_after_panic_drain(Arc::clone(&shell.close), drain);
             }
         }
         TickReport {
@@ -139,9 +173,20 @@ impl Core {
     /// for.
     #[must_use]
     pub fn panic(&mut self) -> Option<u64> {
-        let connected = self.runtime.controller().store().is_connected();
         self.runtime.panic_state();
-        panic_disconnect_delay_ms(connected)
+        self.panic_drain()
+    }
+
+    /// How long a panic close has to wait for the final `config` frame to reach the bridge.
+    ///
+    /// Reads the link rather than resetting anything, so the two paths can share it: the card
+    /// asks before its reset ([`Core::panic`]) and the tick asks after the key's
+    /// ([`Runtime::panic`]). Both answers are the same, because the reset does not touch the
+    /// link — `panic_state` stops the loops and the session, and the socket stays up until the
+    /// close takes the process with it.
+    #[must_use]
+    pub fn panic_drain(&self) -> Option<u64> {
+        panic_disconnect_delay_ms(self.runtime.controller().store().is_connected())
     }
 
     /// The capture request the UI asked for, if it is still armed.
@@ -209,6 +254,7 @@ pub struct TickReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc;
     use std::time::Duration;
 
     fn shelled(shown: bool) -> (Core, StateGate) {
@@ -278,5 +324,66 @@ mod tests {
         let mut core = Core::headless();
         assert_eq!(core.next_seq(), 1);
         assert_eq!(core.next_seq(), 2);
+    }
+
+    /// The panic key's close waits for the link, exactly like the Panic card's.
+    ///
+    /// With a link up the drain is the managed 250 ms
+    /// (`aoko_core::clicker::toggles::panic_disconnect_delay_ms`), and the close must leave on a
+    /// thread rather than land inside the tick: the tick used to close the app in the same frame
+    /// as the reset, before the ingest thread ran its next config write, so the bridge kept
+    /// running every module the panic had just switched off.
+    #[test]
+    fn the_panic_key_closes_the_shell_after_the_drain() {
+        let (sender, receiver) = mpsc::channel();
+        let mut core = Core::new(
+            Runtime::headless(),
+            Configs::unavailable("test host"),
+            Some(ShellHooks {
+                close: Arc::new(move || {
+                    let _ = sender.send(());
+                }),
+                shown: Arc::new(AtomicBool::new(true)),
+            }),
+        );
+        core.runtime().controller().store().set_connected(true);
+
+        // A panic press, as the hook drain would have recorded it.
+        core.runtime_mut().panic();
+        core.tick(Instant::now());
+
+        assert!(
+            receiver.try_recv().is_err(),
+            "the close landed inside the tick, before the config frame could go out"
+        );
+        receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the panic key closed the shell");
+    }
+
+    /// The drain is the link's answer, and the reset does not change it.
+    ///
+    /// Both panic halves read it: the card before its reset and the tick after the key's, which
+    /// is the same number because `Runtime::panic_state` stops the loops and the session, not
+    /// the socket.
+    #[test]
+    fn both_panic_paths_read_the_same_drain() {
+        let mut core = Core::headless();
+        assert_eq!(core.panic_drain(), None, "no link, nothing to flush them");
+        assert_eq!(core.panic(), None, "the card waits for nothing either");
+        assert_eq!(core.panic_drain(), None, "the reset invented a link");
+
+        core.runtime().controller().store().set_connected(true);
+        assert_eq!(
+            core.panic_drain(),
+            Some(250),
+            "the managed `TriggerPanicAsync` interval"
+        );
+        assert_eq!(core.panic(), Some(250), "the card's answer is the same one");
+        assert_eq!(
+            core.panic_drain(),
+            Some(250),
+            "and the link survives the reset, which is what the drain is waiting for"
+        );
     }
 }

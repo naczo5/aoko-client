@@ -165,6 +165,27 @@ pub fn probe_capabilities() -> CapabilityReport {
     }
 }
 
+/// The Discord IPC transport for this OS, on its own.
+///
+/// The presence publisher needs this one service for the life of the window and nothing else
+/// [`default_services`] carries, so it asks for the trait object instead of probing processes,
+/// windows and input a second time.
+#[must_use]
+pub fn discord_transport() -> Box<dyn DiscordRpcTransport> {
+    #[cfg(windows)]
+    {
+        Box::new(windows::WindowsDiscordTransport::new())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(linux::LinuxDiscordTransport::new())
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        Box::new(UnsupportedDiscord)
+    }
+}
+
 /// Full service set for this OS: processes, windows, input, injector, Discord.
 #[must_use]
 pub fn default_services() -> PlatformServices {

@@ -212,3 +212,89 @@ fn the_config_commands_round_trip_through_a_real_directory() {
         CommandError::INVALID
     );
 }
+
+/// The auto-save slot's name is not a name a saved config can take.
+///
+/// `config.json` is the slot the app adopts at startup and the one `Configs::list` hides, so a
+/// named config written over it replaced the startup profile while staying invisible in the
+/// picker: the save looked lost and the next launch loaded the wrong settings.
+#[test]
+fn the_reserved_auto_save_name_cannot_be_saved_over() {
+    let root = tempfile::tempdir().expect("a scratch root");
+    let store = aoko_platform::ProfileStore::new(root.path());
+    store.initialize().expect("the directory");
+    let mut core = Core::with_configs(
+        aoko_core::runtime::Runtime::headless(),
+        crate::host::profiles::Configs::at(store),
+    );
+    core.set_module_enabled("autoclicker", true).expect("on");
+
+    for name in ["config", "Config", "CONFIG", " config "] {
+        let error = core.save_config(name).expect_err("reserved");
+        assert_eq!(error.code, CommandError::INVALID, "{name}");
+        assert!(error.message.contains("auto-save slot"), "{name}");
+    }
+
+    // Nothing was written under the reserved name: the picker is still empty, which is the
+    // half the collision used to invert — the file was replaced and the name stayed hidden.
+    assert!(core.list_configs().expect("list").is_empty());
+
+    // A name that merely contains the word is fine.
+    assert_eq!(core.save_config("config 2").expect("saves"), "config 2");
+}
+
+/// `DevOnly` and bridge support are host rules, not card cosmetics.
+///
+/// `F2` and any hand-written IPC call reach `set_module_enabled` without going through a card,
+/// so a guard that lived only in the UI let both enable a module whose card is hidden outside
+/// Developer Mode, or one the attached bridge never advertised.
+#[test]
+fn a_dev_only_or_unsupported_module_cannot_be_enabled_from_the_host() {
+    let mut core = Core::headless();
+
+    // Kill Aura is `DevOnly`; Developer Mode is off by default.
+    let error = core
+        .set_module_enabled("killaura", true)
+        .expect_err("dev only");
+    assert_eq!(error.code, CommandError::INVALID);
+    assert!(
+        error.message.contains("Developer Mode"),
+        "{}",
+        error.message
+    );
+
+    // Triggerbot is not in the legacy fallback table, so no bridge has advertised it yet.
+    let error = core
+        .set_module_enabled("triggerbot", true)
+        .expect_err("unsupported");
+    assert_eq!(error.code, CommandError::INVALID);
+    assert!(error.message.contains("not supported"), "{}", error.message);
+
+    // Disabling never takes the guard: a module already on has to stay reachable.
+    assert!(
+        !core
+            .set_module_enabled("killaura", false)
+            .expect("off is always allowed")
+            .enabled
+    );
+
+    // With Developer Mode on, the dev-only switch closes like any other.
+    core.update_profile(&serde_json::json!({ "devMode": true }))
+        .expect("dev mode");
+    assert!(
+        core.set_module_enabled("killaura", true)
+            .expect("dev mode covers it")
+            .enabled
+    );
+}
+
+/// A bare IPv6 host and a custom port stay two fields, so the join keeps the port.
+#[test]
+fn a_bare_ipv6_host_and_a_custom_port_are_joined_as_two_fields() {
+    let core = Core::headless();
+    // No link up, so the refusal is the link's. An address the parser mangled would answer
+    // `invalid` instead, which is the bug this pins: `::1` + 25566 used to become the host
+    // `::1:25566` on the default port.
+    let error = core.join_server("::1", 25_566).expect_err("no link");
+    assert_eq!(error.code, CommandError::UNAVAILABLE, "{}", error.message);
+}

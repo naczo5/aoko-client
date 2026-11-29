@@ -31,16 +31,30 @@ pub const MAIN_WINDOW: &str = "main";
 
 /// Builds the window and runs until it closes.
 ///
+/// Two close hooks wrap the run: the window's `CloseRequested` and the run loop's `Exit`, both of
+/// which flush the live profile. The UI's close button reaches a third one
+/// ([`commands::window::window_control`]), and none of the three is guaranteed to be the one that
+/// fires — an OS close, a panic close, or a `window.close()` from a command all land somewhere.
+/// A close that skipped the flush would leave the last edit queued for a writer thread the exit
+/// takes with it.
+///
 /// # Errors
-/// Whatever Tauri reports while building or running the application.
+/// Whatever Tauri reports while building the application.
 pub fn run() -> Result<(), tauri::Error> {
     install_logging();
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .setup(|app| {
             let host = build_host(app.handle().clone());
             app.manage(host);
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                if let Some(host) = window.app_handle().try_state::<Host>() {
+                    host.flush_live_profile();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::bootstrap::bootstrap,
@@ -80,7 +94,19 @@ pub fn run() -> Result<(), tauri::Error> {
             commands::stats::state_snapshot,
             commands::window::window_control,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())?;
+
+    // The last flush. `Exit` is the one event every way out passes through, including the panic
+    // closes: the window's own close is not guaranteed to be the last thing that happens, and a
+    // store write is cheap enough to repeat.
+    app.run(|app_handle, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            if let Some(host) = app_handle.try_state::<Host>() {
+                host.flush_live_profile();
+            }
+        }
+    });
+    Ok(())
 }
 
 /// Builds the runtime the window drives, with the auto-save slot loaded and the link dialling.
@@ -109,26 +135,39 @@ fn build_host(handle: tauri::AppHandle) -> Host {
         Arc::new(move |event| emit_state(&handle, event, &shown))
     };
 
-    // The panic key's close path. Closing the main window is the same whole-app shutdown the
+    // The panic paths' close. Closing the main window is the same whole-app shutdown the
     // managed host's `Application.Shutdown()` performed; a window that is already gone (or
-    // refuses the close) falls back to ending the event loop directly.
-    let close: CloseSink = {
-        let handle = handle.clone();
-        Arc::new(move || match handle.get_webview_window(MAIN_WINDOW) {
-            Some(window) => {
-                if let Err(error) = window.close() {
-                    tracing::warn!(%error, "the panic close was refused; exiting instead");
-                    handle.exit(0);
-                }
-            }
-            None => handle.exit(0),
-        })
-    };
+    // refuses the close) falls back to ending the event loop directly. One sink for both panic
+    // halves, so the key and the card cannot drift apart.
+    let close: CloseSink = main_window_close(handle.clone());
 
-    Host::start(
+    let host = Host::start(
         Core::new(runtime, configs, Some(ShellHooks { close, shown })),
         sink,
-    )
+    );
+    // Presence, not gameplay: its own thread, driven by `discordRpcEnabled` and stopped with the
+    // host. `aoko_core::discord` builds the lines and `aoko_platform` owns the pipe; this is the
+    // loop that was missing, which is why the Utility switch used to move nothing but a boolean.
+    host.start_presence();
+    host
+}
+
+/// The close both panic paths take: the main window, or the event loop when it will not close.
+///
+/// A `dyn Fn` rather than a `Window`, because the panic key's close runs on a thread of its own
+/// after the drain and a `Window` is not `Send`. Each call re-reads the handle, so a window that
+/// has already gone ends the event loop instead of reporting a failure nobody can act on.
+#[must_use]
+pub fn main_window_close(handle: tauri::AppHandle) -> CloseSink {
+    Arc::new(move || match handle.get_webview_window(MAIN_WINDOW) {
+        Some(window) => {
+            if let Err(error) = window.close() {
+                tracing::warn!(%error, "the panic close was refused; exiting instead");
+                handle.exit(0);
+            }
+        }
+        None => handle.exit(0),
+    })
 }
 
 /// Loads `config.json` into the controller, which is the managed startup profile.

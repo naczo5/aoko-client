@@ -30,7 +30,13 @@ pub const EXTENSION_TICKS_RANGE: (i32, i32) = (1, 40);
 /// The rod settings the bridge receives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AutoRodSettings {
-    /// `AutoRodEnabled`: the gate `SendAutoRodActionAsync` checks first.
+    /// `AutoRodEnabled`, **the saved copy**.
+    ///
+    /// Not the gate. The card's toggle writes the controller's switch set
+    /// ([`crate::runtime::Runtime::set_module_enabled`]) and leaves this field at whatever was
+    /// last saved, so a press gated on it is inert for the session. The action key reads
+    /// `Runtime::module_enabled("autorod")` instead; this field is the profile's own record of
+    /// the switch and travels with the settings a save writes.
     pub enabled: bool,
     /// `AutoRodSlotMode`, `0..=9`. `0` means "keep the current slot".
     pub slot_mode: i32,
@@ -126,7 +132,7 @@ pub fn release_message() -> String {
 /// [`should_consume_auto_rod_action`], which is easy to transpose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ActionGates {
-    /// `AutoRodEnabled`.
+    /// `AutoRodEnabled`, read off the live switch that toggling the module writes.
     pub enabled: bool,
     /// Transport connected.
     pub connected: bool,

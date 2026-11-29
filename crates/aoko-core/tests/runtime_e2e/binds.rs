@@ -55,9 +55,11 @@ fn the_auto_rod_action_key_reaches_the_socket() {
     });
     runtime.controller().update_profile(|profile| {
         profile.auto_rod_action_key = 0x52;
-        profile.auto_rod_enabled = true;
         true
     });
+    // The card's toggle, not the profile's saved copy: the gate reads the live switch, and a
+    // profile boolean left `false` used to make this press do nothing.
+    runtime.set_module_enabled("autorod", true);
 
     input.push(InputEvent::KeyDown(Key::Char('r')));
     runtime.poll_module_keys();

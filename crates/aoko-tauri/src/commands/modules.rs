@@ -1,9 +1,8 @@
 //! The module switches, and the panic card's kill switch.
 
-use std::time::Duration;
-
 use tauri::{Manager, State, Window};
 
+use crate::host::core::close_after_panic_drain;
 use crate::host::Host;
 use crate::ipc::errors::CommandError;
 use crate::ipc::ModuleStateDto;
@@ -49,18 +48,12 @@ pub fn module_list(host: State<'_, Host>) -> Vec<ModuleStateDto> {
 /// by the time it returns, and holding the IPC call for a quarter of a second would freeze the very
 /// button that asked for it. Nothing here can refuse, which is deliberate: a kill switch one
 /// refusal can block is not one.
+///
+/// The close and its drain are [`close_after_panic_drain`] — **the same function the panic key's
+/// tick takes**. One close for both paths: two spellings of it is how the key ended up closing
+/// before the config frame reached the bridge while the card waited.
 #[tauri::command]
 pub fn panic(host: State<'_, Host>, window: Window) {
-    let drain = host.read(|core| core.panic().map(Duration::from_millis));
-    std::thread::spawn(move || {
-        if let Some(drain) = drain {
-            std::thread::sleep(drain);
-        }
-        // The managed `Application.Shutdown()`, minus a window that refuses: the window is the app,
-        // so a refused close ends the event loop instead of leaving the panic half-applied.
-        if let Err(error) = window.close() {
-            tracing::warn!(%error, "the panic close was refused; exiting instead");
-            window.app_handle().exit(0);
-        }
-    });
+    let drain = host.read(|core| core.panic());
+    close_after_panic_drain(crate::main_window_close(window.app_handle().clone()), drain);
 }

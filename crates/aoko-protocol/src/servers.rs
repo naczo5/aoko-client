@@ -151,6 +151,36 @@ impl ServerAddress {
             None
         }
     }
+
+    /// Parses the two fields the Servers form sends: a host and a port.
+    ///
+    /// The halves are joined in the bracketed form and handed to [`ServerAddress::try_parse`],
+    /// so one parser decides what a host is and the port stays the port. Interpolating the bare
+    /// text instead — `format!("{host}:{port}")` — turned a bare IPv6 host into one long
+    /// address: `::1` with port `25566` became `::1:25566`, which `try_parse` correctly reads as
+    /// an address with several colons and the **default** port, so the join silently landed on
+    /// port 25565 with the requested port folded into the host.
+    ///
+    /// A host given in brackets is accepted too, so a caller that echoes the display form back
+    /// is not punished for it.
+    ///
+    /// # `None`
+    /// A host the parser refuses (empty, a space, a path separator, an unbalanced bracket, too
+    /// long) or a port outside `1..=65535`.
+    #[must_use]
+    pub fn try_parse_parts(host: Option<&str>, port: u16) -> Option<Self> {
+        let host = host?.trim();
+        let host = host
+            .strip_prefix('[')
+            .and_then(|inner| inner.strip_suffix(']'))
+            .unwrap_or(host);
+        // The brackets go around the host, so a host that carries one of its own is malformed
+        // input rather than an address: `[::1` would otherwise land inside them and parse.
+        if host.contains(['[', ']']) {
+            return None;
+        }
+        Self::try_parse(Some(&format!("[{host}]:{port}")))
+    }
 }
 
 fn format_host(host: &str) -> String {
@@ -387,4 +417,53 @@ fn read_name(buffer: &[u8], offset: &mut usize) -> Option<String> {
 #[must_use]
 pub const fn dns_port() -> i32 {
     DNS_PORT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The two-field form keeps the port for a bare IPv6 host.
+    ///
+    /// Interpolating `host:port` made `::1` plus `25566` one address, whose only colon run is
+    /// the IPv6 text itself: the parser read the port as part of the host and fell back to
+    /// [`DEFAULT_PORT`], so the join landed on a server the user never asked for.
+    #[test]
+    fn a_bare_ipv6_host_keeps_the_port_the_form_sent() {
+        let address =
+            ServerAddress::try_parse_parts(Some("::1"), 25_566).expect("a bare IPv6 host");
+        assert_eq!(address.host, "::1");
+        assert_eq!(address.port, 25_566, "the port the form carried");
+        assert!(address.port_specified);
+        assert_eq!(address.display(), "[::1]:25566", "and it round-trips");
+
+        // The bracketed echo of the display form is accepted without doubling the brackets.
+        let bracketed =
+            ServerAddress::try_parse_parts(Some("[::1]"), 25_566).expect("a bracketed IPv6 host");
+        assert_eq!(bracketed.host, "::1");
+
+        // A hostname and a plain IPv4 address behave the same way.
+        let named = ServerAddress::try_parse_parts(Some(" mc.example.net "), 25_566).expect("host");
+        assert_eq!(
+            (named.host.as_str(), named.port),
+            ("mc.example.net", 25_566)
+        );
+    }
+
+    /// A host or port the parser refuses stays refused, rather than being joined anyway.
+    #[test]
+    fn a_refused_host_or_port_is_not_joined() {
+        assert_eq!(ServerAddress::try_parse_parts(Some("  "), 25_565), None);
+        assert_eq!(ServerAddress::try_parse_parts(None, 25_565), None);
+        assert_eq!(ServerAddress::try_parse_parts(Some("a b"), 25_565), None);
+        assert_eq!(ServerAddress::try_parse_parts(Some("a/b"), 25_565), None);
+        // A bracket the pair does not close would otherwise be left inside the brackets.
+        assert_eq!(ServerAddress::try_parse_parts(Some("[::1"), 25_565), None);
+        assert_eq!(ServerAddress::try_parse_parts(Some("::1]"), 25_565), None);
+        // `parse_port` is `1..=65535`, so zero is not a port a join can carry.
+        assert_eq!(
+            ServerAddress::try_parse_parts(Some("mc.example.net"), 0),
+            None
+        );
+    }
 }

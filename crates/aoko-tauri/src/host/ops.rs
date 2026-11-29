@@ -6,10 +6,9 @@
 //! conversion, this is the operation.
 
 use aoko_core::runtime::KeyCapture;
-use aoko_platform::open_path;
 use aoko_protocol::module_catalog;
 use aoko_protocol::palettes;
-use aoko_protocol::profile::{apply_patch, load_profile, to_profile_json};
+use aoko_protocol::profile::apply_patch;
 use serde_json::Value;
 
 use crate::host::core::Core;
@@ -32,17 +31,26 @@ impl Core {
     /// The switch goes through `AokoRuntime::set_module_enabled`, which is the only path that
     /// also reconciles the loop supervisor and routes the HUD editor's modal mode.
     ///
+    /// Turning one on runs the same `DevOnly` and bridge-support guard the cards apply.
+    /// Turning one off never does: a module already on has to stay reachable from every path,
+    /// or a mode the user turned off while the module was running would leave it running with
+    /// no button able to stop it.
+    ///
     /// # Errors
-    /// [`CommandError::INVALID`] for an id the catalog does not carry.
+    /// [`CommandError::INVALID`] for an id the catalog does not carry, a `DevOnly` module while
+    /// Developer Mode is off, or a module the attached bridge does not advertise.
     pub fn set_module_enabled(
         &mut self,
         id: &str,
         enabled: bool,
     ) -> Result<ModuleStateDto, CommandError> {
-        module_state(self.runtime(), id)?;
-        self.runtime_mut().set_module_enabled(id, enabled);
+        let entry = catalog_entry(id)?;
+        if enabled {
+            self.refuse_unavailable_module(entry)?;
+        }
+        self.runtime_mut().set_module_enabled(entry.id, enabled);
         self.persist_auto();
-        module_state(self.runtime(), id)
+        module_state(self.runtime(), entry.id)
     }
 
     /// Applies a partial profile document and returns the clamped result.
@@ -150,86 +158,6 @@ impl Core {
         }
     }
 
-    /// The named configs on disk.
-    ///
-    /// # Errors
-    /// The store's refusal when there is no directory or it cannot be read.
-    pub fn list_configs(&self) -> Result<Vec<String>, CommandError> {
-        self.configs().list()
-    }
-
-    /// Loads a named config into the controller.
-    ///
-    /// The document goes in through `Runtime::apply_profile`, the replace semantics a config
-    /// load has: the switches are reseeded from the file, so a config whose switches differ from
-    /// the running ones starts or stops the loop bundle it describes. A settings patch takes
-    /// `Runtime::patch_profile` instead, because an edit must leave the switches alone.
-    ///
-    /// # Errors
-    /// A miss for a name that is not on disk, or a document that will not parse.
-    pub fn load_config(&mut self, name: &str) -> Result<Value, CommandError> {
-        let document = self.configs().read(name)?;
-        let loaded = load_profile(&document);
-        let Some(profile) = loaded.profile else {
-            return Err(CommandError::invalid(format!(
-                "'{name}' is not a profile document"
-            )));
-        };
-        if !loaded.problems.is_empty() {
-            tracing::warn!(
-                config = name,
-                problems = loaded.problems.len(),
-                "a config loaded with fields this build did not decode"
-            );
-        }
-        self.runtime_mut().apply_profile(profile);
-        self.persist_auto();
-        Ok(self.profile_json())
-    }
-
-    /// Saves the current settings under a name, returning the sanitised name.
-    ///
-    /// # Errors
-    /// [`CommandError::INVALID`] for a name that sanitises to nothing, else the store's error.
-    pub fn save_config(&mut self, name: &str) -> Result<String, CommandError> {
-        let sanitised = aoko_protocol::profile::sanitize_config_name(Some(name));
-        if sanitised.is_empty() {
-            return Err(CommandError::invalid("a config needs a name"));
-        }
-        let document = self.saveable_document(&sanitised);
-        self.configs().write(&sanitised, &document)?;
-        Ok(sanitised)
-    }
-
-    /// Deletes a named config and returns the remaining names.
-    ///
-    /// # Errors
-    /// A miss for a name that is not on disk, else the store's error.
-    pub fn delete_config(&mut self, name: &str) -> Result<Vec<String>, CommandError> {
-        self.configs().delete(name)?;
-        self.configs().list()
-    }
-
-    /// Reveals the config directory in the OS file manager.
-    ///
-    /// # Errors
-    /// [`CommandError::UNAVAILABLE`] when the platform cannot open a path, or there is no
-    /// directory to open.
-    pub fn open_configs_folder(&self) -> Result<(), CommandError> {
-        if !self.runtime().controller().capabilities().open_path {
-            return Err(CommandError::unavailable(
-                "this session has no file manager to open the folder with",
-            ));
-        }
-        let directory = self
-            .configs()
-            .directory()
-            .ok_or_else(|| CommandError::unavailable("there is no config directory"))?;
-        open_path(&directory).map_err(|error| {
-            CommandError::unavailable(format!("could not open {}: {error}", directory.display()))
-        })
-    }
-
     /// Applies a built-in palette by writing the profile's `guiTheme`.
     ///
     /// # Errors
@@ -281,17 +209,21 @@ impl Core {
 
     /// Sends `server.join` for an already-validated address.
     ///
+    /// The host's two-field form is joined by the parser's own bracketed form
+    /// ([`aoko_protocol::servers::ServerAddress::try_parse_parts`]) rather than by string
+    /// interpolation, so a bare IPv6 host keeps the port it was sent with.
+    ///
     /// # Errors
     /// [`CommandError::INVALID`] when the host or port is not usable, or
     /// [`CommandError::UNAVAILABLE`] when no link is up.
     pub fn join_server(&self, host: &str, port: u16) -> Result<i32, CommandError> {
-        let target = aoko_protocol::servers::validate_target(Some(&format!("{host}:{port}")));
-        let Some(address) = target.address else {
-            return Err(CommandError::invalid(format!(
-                "'{host}:{port}' is not a server address: {}",
-                target.error
-            )));
-        };
+        let address = aoko_protocol::servers::ServerAddress::try_parse_parts(Some(host), port)
+            .ok_or_else(|| {
+                CommandError::invalid(format!(
+                    "'{host}' with port {port} is not a server address: {}",
+                    aoko_protocol::servers::INVALID_ADDRESS_MESSAGE
+                ))
+            })?;
         // The bridge wants the parsed host and port, which is what the parser normalised.
         let (host, port) = aoko_protocol::servers::try_build_join_request(&address)
             .ok_or_else(|| CommandError::invalid("that address cannot be joined"))?;
@@ -317,29 +249,33 @@ impl Core {
         serde_json::to_value(self.profile()).unwrap_or(Value::Null)
     }
 
-    /// Queues the auto-save slot with the settings as they now stand.
+    /// The `DevOnly` and bridge-support guard a card applies before it lets a switch close.
     ///
-    /// `AppController::profile_for_save` folds the live switch set into the working copy, so a
-    /// module toggled on is in the file and a switch turned off is not resurrected on the next
-    /// launch — the four-direction rule in `MIGRATION_ARCHITECTURE.md` note 27.
-    fn persist_auto(&self) {
-        let Some(saver) = self.saver() else {
-            return;
-        };
-        let working = self
-            .runtime()
-            .controller()
-            .profile_for_save(&self.profile());
-        saver.queue(to_profile_json(&working));
-    }
-
-    fn saveable_document(&self, name: &str) -> String {
-        let mut profile = self
-            .runtime()
-            .controller()
-            .profile_for_save(&self.profile());
-        profile.name = name.to_owned();
-        to_profile_json(&profile)
+    /// Both rules already existed on the surfaces — the card is hidden outside Developer Mode
+    /// and its toggle is disabled for a module the bridge does not advertise — and neither was
+    /// on the host, so `F2` or a hand-written IPC call could turn on a module whose card the UI
+    /// would not show. The `panic` entry is exempt from the support half: its flag is
+    /// [`module_catalog::EnabledFlag::Never`], it owns no switch, and there is nothing for a
+    /// bridge to advertise.
+    ///
+    /// # Errors
+    /// [`CommandError::INVALID`] naming the module and the rule it broke.
+    fn refuse_unavailable_module(&self, entry: &module_catalog::Entry) -> Result<(), CommandError> {
+        if entry.dev_only && !self.profile().dev_mode {
+            return Err(CommandError::invalid(format!(
+                "{} is a Developer Mode module: turn Developer Mode on to enable it",
+                entry.display_name
+            )));
+        }
+        let carries_a_switch = entry.enabled_flag != module_catalog::EnabledFlag::Never;
+        if carries_a_switch && !self.runtime().module_supported(entry.id) {
+            return Err(CommandError::invalid(format!(
+                "{} is not supported by the attached bridge: update aoko to a build that \
+                 advertises it",
+                entry.display_name
+            )));
+        }
+        Ok(())
     }
 }
 

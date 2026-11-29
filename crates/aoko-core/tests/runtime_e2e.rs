@@ -556,11 +556,13 @@ fn the_action_binds_draw_strictly_increasing_request_ids() {
     });
     runtime.controller().update_profile(|profile| {
         profile.auto_rod_action_key = 0x52;
-        profile.auto_rod_enabled = true;
         profile.throwpot_action_key = 0x54;
-        profile.throwpot_enabled = true;
         true
     });
+    // The card's toggles. Both action gates read the live switch set, so the profile's saved
+    // booleans are irrelevant here — and stale by default.
+    runtime.set_module_enabled("autorod", true);
+    runtime.set_module_enabled("throwpot", true);
 
     // Rod, pot, rod, pot — two presses each, so a per-bind counter would emit 1, 1, 2, 2.
     for key in ['r', 't', 'r', 't'] {

@@ -23,6 +23,9 @@ use aoko_protocol::state::GameState;
 /// The application id the managed build ships with (`:16`).
 pub const DEFAULT_APPLICATION_ID: &str = "1488996793374212272";
 
+/// The repository button the activity carries (`:14`).
+pub const REPO_URL: &str = "https://github.com/naczo5/aoko-client";
+
 /// Discord's limit for `details` and `state` (`:297-299`).
 pub const MAX_PRESENCE_CHARS: usize = 128;
 /// The game line truncates sooner so the mode prefix always fits (`:325`).
@@ -278,6 +281,32 @@ impl RefreshReason {
     }
 }
 
+/// The `SET_ACTIVITY` frame the publisher writes (`TrySetActivityAsync`, `:473-505`).
+///
+/// `nonce` is the caller's. The managed client used `Guid.NewGuid().ToString("N")`, and the id
+/// exists only so Discord's reply can be matched to the request — this side never reads the
+/// reply, so any string unique per publish is as good as a GUID and needs no randomness source.
+///
+/// Key order is `serde_json`'s (alphabetical), not the managed record's: the frame is JSON that
+/// Discord parses, and nothing on either side may depend on member order.
+#[must_use]
+pub fn activity_payload(snapshot: &PresenceSnapshot, pid: u32, nonce: &str) -> String {
+    serde_json::json!({
+        "cmd": "SET_ACTIVITY",
+        "args": {
+            "pid": pid,
+            "activity": {
+                "details": snapshot.details,
+                "state": snapshot.state,
+                "type": 0,
+                "buttons": [{ "label": "Repository", "url": REPO_URL }],
+            },
+        },
+        "nonce": nonce,
+    })
+    .to_string()
+}
+
 /// The publish decision and its bookkeeping (`:167-197`).
 ///
 /// Kept separate from the transport so the rate limiting is testable: the managed
@@ -491,6 +520,28 @@ mod tests {
         policy.forget();
         assert_eq!(policy.last_signature(), None);
         assert!(policy.should_publish("b", start + SIGNATURE_PUBLISH_COOLDOWN));
+    }
+
+    #[test]
+    fn the_activity_frame_carries_the_presence_the_repo_button_and_the_nonce() {
+        let base = state(false, 20.0, None);
+        let snapshot = build_presence(&inputs(&base));
+        let payload = activity_payload(&snapshot, 4_242, "nonce-1");
+        let parsed: serde_json::Value = serde_json::from_str(&payload).expect("the frame is JSON");
+
+        assert_eq!(parsed["cmd"], "SET_ACTIVITY");
+        assert_eq!(parsed["args"]["pid"], 4_242);
+        assert_eq!(parsed["args"]["activity"]["details"], snapshot.details);
+        assert_eq!(parsed["args"]["activity"]["state"], snapshot.state);
+        assert_eq!(
+            parsed["args"]["activity"]["type"], 0,
+            "`ActivityType.Playing`, the managed constant"
+        );
+        assert_eq!(
+            parsed["args"]["activity"]["buttons"][0]["url"], REPO_URL,
+            "the repository button"
+        );
+        assert_eq!(parsed["nonce"], "nonce-1");
     }
 
     #[test]

@@ -77,6 +77,10 @@ fn wait_for_line(peer: &memory::MemoryPeer, needle: &str) -> String {
 }
 
 /// Binds the AutoRod action key and switches its module on, with the gates satisfied.
+///
+/// The switch is set through `Runtime::set_module_enabled`, which is what the card's toggle
+/// does — deliberately **not** `profile.auto_rod_enabled`, because the profile's boolean stays
+/// at whatever was last saved and the action key must not read it.
 fn arm_auto_rod(runtime: &mut Runtime, vk: i32) {
     runtime.controller().store().set_connected(true);
     runtime.controller().store().publish(
@@ -88,12 +92,12 @@ fn arm_auto_rod(runtime: &mut Runtime, vk: i32) {
     );
     runtime.controller().update_profile(|profile| {
         profile.auto_rod_action_key = vk;
-        profile.auto_rod_enabled = true;
         profile.auto_rod_verify_forced_slot = true;
         profile.auto_rod_hold_to_extend = false;
         profile.set_auto_rod_slot_mode(3);
         profile.set_auto_rod_extension_ticks(8)
     });
+    runtime.set_module_enabled("autorod", true);
 }
 
 /// `InputHooks.cs:371-386`: a press sends one `moduleAction`/`autoRod` frame and the release
@@ -148,10 +152,7 @@ fn the_auto_rod_key_is_refused_when_a_gate_is_closed() {
     let (mut runtime, scripted, peer) = action_runtime();
     announce(&peer, &runtime, &["autorod"]);
     arm_auto_rod(&mut runtime, 0x52);
-    runtime.controller().update_profile(|profile| {
-        profile.auto_rod_enabled = false;
-        true
-    });
+    runtime.set_module_enabled("autorod", false);
 
     scripted.press(Key::Char('r'));
     runtime.poll_module_keys();
@@ -159,6 +160,72 @@ fn the_auto_rod_key_is_refused_when_a_gate_is_closed() {
         written(&peer, "\"action\":\"autoRod\"").is_empty(),
         "a switched-off module sent a frame"
     );
+}
+
+/// The two action keys gate on the live switch, not on the profile's saved booleans.
+///
+/// The card's toggle writes the controller's switch set and the profile's
+/// `AutoRodEnabled`/`ThrowPotEnabled` stay at whatever was last saved — `false` by default. A
+/// press gated on the profile was therefore inert for the whole session: turning either module
+/// on in the UI left its action key doing nothing until a save and a reload.
+#[test]
+fn toggling_the_action_modules_arms_their_action_keys() {
+    for (module, action_key, key, action, needle) in [
+        ("autorod", 0x52, 'r', "autoRod", "\"action\":\"autoRod\""),
+        ("throwpot", 0x54, 't', "throwPot", "\"action\":\"throwPot\""),
+    ] {
+        let (mut runtime, scripted, peer) = action_runtime();
+        announce(&peer, &runtime, &[module]);
+        runtime.controller().store().set_connected(true);
+        runtime.controller().store().publish(
+            GameState {
+                in_world: true,
+                ..GameState::default()
+            },
+            Instant::now(),
+        );
+        runtime.controller().update_profile(|profile| {
+            // Only the bind under test: with both keys equal the AutoRod branch is checked
+            // first, and the Throwpot case would press a key that never reaches it.
+            if module == "autorod" {
+                profile.auto_rod_action_key = action_key;
+            } else {
+                profile.throwpot_action_key = action_key;
+            }
+            // The saved copy of both switches stays off, which is what a fresh profile holds.
+            profile.auto_rod_enabled = false;
+            profile.throwpot_enabled = false;
+            true
+        });
+
+        // Switch off: the press is consumed and silent.
+        scripted.press(Key::Char(key));
+        runtime.poll_module_keys();
+        assert!(
+            written(&peer, needle).is_empty(),
+            "{module} sent a frame while its switch was off"
+        );
+
+        // Switch on through the same path the card uses, with no save in between.
+        runtime.set_module_enabled(module, true);
+        assert!(
+            runtime.module_enabled(module),
+            "the toggle moved the live switch"
+        );
+        assert!(
+            !runtime.controller().profile().auto_rod_enabled
+                && !runtime.controller().profile().throwpot_enabled,
+            "the fixture left the saved copies off"
+        );
+
+        scripted.press(Key::Char(key));
+        runtime.poll_module_keys();
+        let frame = wait_for_line(&peer, needle);
+        assert!(
+            frame.contains(&format!("\"action\":\"{action}\"")),
+            "{module}: {frame}"
+        );
+    }
 }
 
 /// `InputHooks.cs:389-402` / `GameStateClient.cs:1034-1044`: one `throwPot` press frame per
@@ -177,9 +244,9 @@ fn the_throwpot_key_sends_one_frame_per_press() {
     );
     runtime.controller().update_profile(|profile| {
         profile.throwpot_action_key = 0x54;
-        profile.throwpot_enabled = true;
         true
     });
+    runtime.set_module_enabled("throwpot", true);
 
     scripted.press(Key::Char('t'));
     runtime.poll_module_keys();

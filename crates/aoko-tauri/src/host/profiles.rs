@@ -1,23 +1,43 @@
-//! The named-config store the host writes through, and the coalesced auto-save writer.
+//! The named-config store the host writes through.
 //!
 //! Every filesystem call goes to [`aoko_platform::ProfileStore`], which owns the atomic swap,
 //! the legacy migration and the classified errors. Nothing here opens a file itself: a second
 //! writer of the same directory is how a profile gets truncated.
 //!
-//! The auto-save slot is the profile's `config.json` (`AUTO_SAVE_CONFIG_NAME`), written by
-//! [`AutoSaver`] on its own thread so a slider drag does not block the IPC call that caused it.
-//! The writer is latest-wins: a drag that queues forty documents writes the fortieth, which is
-//! what `ConfigChangeCoalesceMs` bought in the managed host.
+//! The *auto-save* slot (`config.json`, [`AUTO_SAVE_CONFIG_NAME`]) is the one file this module
+//! must never be confused with — it is [`crate::host::auto_save::AutoSaver`]'s, and
+//! [`is_reserved_config_name`] is what keeps a named save off it.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use aoko_platform::{PlatformError, ProfileStore};
 use aoko_protocol::profile::AUTO_SAVE_CONFIG_NAME;
 
+use crate::host::auto_save::AutoSaver;
 use crate::ipc::errors::CommandError;
 use crate::ipc::ConfigsDto;
+
+/// The refusal for a named config that would land on the auto-save slot's file.
+///
+/// `config.json` is [`crate::host::auto_save::AutoSaver`]'s, and it is deliberately absent from
+/// [`Configs::list`]. A named config saved as `config` therefore overwrote the slot — the
+/// settings the app adopts at startup — while the name itself stayed invisible in the
+/// picker, so the save looked like it had vanished and the next launch loaded the wrong
+/// document.
+pub const RESERVED_CONFIG_NAME_MESSAGE: &str =
+    "'config' is the name of the auto-save slot, so it cannot be used for a saved config; pick \
+     another name";
+
+/// Whether a name belongs to the auto-save slot, matched case-insensitively.
+///
+/// The file system the shipped host targets is case-insensitive, so `Config` and `CONFIG`
+/// are the same file as `config`. The text is trimmed first: a caller that has not sanitised
+/// the name yet (`Configs::write` is the last line of defence, not the first) still gets the
+/// same answer.
+#[must_use]
+pub fn is_reserved_config_name(name: &str) -> bool {
+    name.trim().eq_ignore_ascii_case(AUTO_SAVE_CONFIG_NAME)
+}
 
 /// The named configs, as the host sees them.
 pub struct Configs {
@@ -132,8 +152,12 @@ impl Configs {
     /// Writes one config's document, atomically.
     ///
     /// # Errors
-    /// As [`Self::list`], plus a refusal for an unsanitised name.
+    /// As [`Self::list`], plus a refusal for an unsanitised name or for the auto-save slot's
+    /// own name ([`RESERVED_CONFIG_NAME_MESSAGE`]).
     pub fn write(&self, name: &str, json: &str) -> Result<(), CommandError> {
+        if is_reserved_config_name(name) {
+            return Err(CommandError::invalid(RESERVED_CONFIG_NAME_MESSAGE));
+        }
         let store = self.require()?;
         store.write_profile(name, json).map_err(CommandError::from)
     }
@@ -167,139 +191,6 @@ fn missing_config(name: &str, error: PlatformError) -> CommandError {
             CommandError::invalid(format!("there is no config named '{name}'"))
         }
         other => CommandError::from(other),
-    }
-}
-
-/// The latest-wins writer for the auto-save slot.
-///
-/// One thread for the life of the process. [`Self::queue`] stores the document and wakes it;
-/// the writer takes whatever is newest and writes it, so a burst of slider moves costs one
-/// pass per write rather than one thread per move.
-///
-/// Every lock recovers a poison instead of propagating it. A poisoned mutex used to end the
-/// writer's loop outright — `lock().ok()?` answered `None` — and the auto-save slot then
-/// silently stopped for the rest of the session; the document is a plain `String`, so the
-/// recovered data is as trustworthy as any other read of it.
-///
-/// [`Self::progress`] counts completed write attempts. It exists so a test can wait on a
-/// signal the writer produces instead of sleeping a guessed interval — the repository forbids
-/// timing assertions, and a sleep would be exactly that.
-#[derive(Clone)]
-pub struct AutoSaver {
-    slot: Arc<(Mutex<Option<String>>, Condvar)>,
-    written: Arc<(Mutex<u64>, Condvar)>,
-    stop: Arc<AtomicBool>,
-}
-
-impl AutoSaver {
-    /// Starts the writer against an open store.
-    #[must_use]
-    pub fn start(store: ProfileStore) -> Self {
-        let state = Self::new_state();
-        let writer = state.clone();
-        let spawned = std::thread::Builder::new()
-            .name("aoko-auto-save".to_owned())
-            .spawn(move || {
-                while let Some(document) = take_pending(&writer.slot, &writer.stop) {
-                    if let Err(error) = store.write_profile(AUTO_SAVE_CONFIG_NAME, &document) {
-                        tracing::warn!(%error, "the auto-save slot could not be written");
-                    }
-                    writer.finish_one();
-                }
-            });
-        if let Err(error) = spawned {
-            tracing::warn!(%error, "the auto-save writer could not be started");
-        }
-        state
-    }
-
-    /// The state half, shared with the writer thread.
-    fn new_state() -> Self {
-        Self {
-            slot: Arc::new((Mutex::new(None), Condvar::new())),
-            written: Arc::new((Mutex::new(0), Condvar::new())),
-            stop: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    /// Queues a document, replacing anything not yet written.
-    pub fn queue(&self, document: String) {
-        let (lock, condvar) = &*self.slot;
-        let mut pending = lock.lock().unwrap_or_else(PoisonError::into_inner);
-        *pending = Some(document);
-        condvar.notify_one();
-    }
-
-    /// How many write attempts have finished.
-    #[must_use]
-    pub fn progress(&self) -> u64 {
-        let (lock, _) = &*self.written;
-        lock.lock()
-            .map(|count| *count)
-            .unwrap_or_else(|poisoned| *poisoned.into_inner())
-    }
-
-    /// Waits until at least `at_least` write attempts have finished.
-    ///
-    /// Returns whether the count was reached before `timeout`. Reports a stall rather than
-    /// hanging, so a broken writer fails a test instead of wedging the suite.
-    #[must_use]
-    pub fn wait_for_progress(&self, at_least: u64, timeout: std::time::Duration) -> bool {
-        let (lock, condvar) = &*self.written;
-        let mut count = lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let deadline = std::time::Instant::now() + timeout;
-        while *count < at_least {
-            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-            if remaining.is_zero() {
-                return false;
-            }
-            count = match condvar.wait_timeout(count, remaining) {
-                Ok((next, _)) => next,
-                // The poison wraps the whole `(guard, result)` pair; the guard is `.0`.
-                Err(poisoned) => poisoned.into_inner().0,
-            };
-        }
-        true
-    }
-
-    fn finish_one(&self) {
-        let (lock, condvar) = &*self.written;
-        let mut count = lock.lock().unwrap_or_else(PoisonError::into_inner);
-        *count += 1;
-        condvar.notify_all();
-    }
-}
-
-impl Drop for AutoSaver {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        let (lock, condvar) = &*self.slot;
-        let mut pending = lock.lock().unwrap_or_else(PoisonError::into_inner);
-        // Drop the unwritten document rather than blocking the drop on a disk write.
-        *pending = None;
-        condvar.notify_all();
-    }
-}
-
-/// Blocks until there is a document to write, or the writer is told to stop.
-///
-/// The lock and the wait both recover a poison: this loop is what a panic used to end, which
-/// is how the writer used to die for the rest of the session. The recovered guard comes back
-/// inside the error, so the document queue survives it.
-fn take_pending(slot: &Arc<(Mutex<Option<String>>, Condvar)>, stop: &AtomicBool) -> Option<String> {
-    let (lock, condvar) = &**slot;
-    let mut pending = lock.lock().unwrap_or_else(PoisonError::into_inner);
-    loop {
-        if stop.load(Ordering::Acquire) {
-            return None;
-        }
-        if let Some(document) = pending.take() {
-            return Some(document);
-        }
-        pending = match condvar.wait(pending) {
-            Ok(next) => next,
-            Err(poisoned) => poisoned.into_inner(),
-        };
     }
 }
 
@@ -344,6 +235,26 @@ mod tests {
         );
     }
 
+    /// The auto-save slot's name is refused by the store itself, so no caller can clobber it.
+    ///
+    /// Deterministic and thread-free on purpose: the collision is the store's rule, and the
+    /// auto-save writer's own writes go straight through [`ProfileStore`], so this cannot race
+    /// the writer the host starts.
+    #[test]
+    fn the_store_refuses_the_auto_save_slots_own_name() {
+        let (_root, configs) = store();
+        for name in [AUTO_SAVE_CONFIG_NAME, "Config", "CONFIG"] {
+            let error = configs
+                .write(name, &to_profile_json(&Profile::default()))
+                .expect_err("reserved");
+            assert_eq!(error.code, CommandError::INVALID, "{name}");
+            assert_eq!(error.message, RESERVED_CONFIG_NAME_MESSAGE, "{name}");
+        }
+        assert!(configs.list().expect("list").is_empty());
+        assert!(is_reserved_config_name(" cOnFiG "));
+        assert!(!is_reserved_config_name("Config 2"));
+    }
+
     #[test]
     fn a_missing_store_refuses_every_call_with_the_reason() {
         let configs = Configs::unavailable("no app-data directory");
@@ -362,69 +273,6 @@ mod tests {
             assert_eq!(error.code, CommandError::UNAVAILABLE);
             assert!(error.message.contains("no app-data directory"));
         }
-    }
-
-    #[test]
-    fn queueing_replaces_a_document_that_has_not_been_written_yet() {
-        // No writer thread: this is the queue's own contract, so there is nothing to race.
-        let saver = AutoSaver::new_state();
-        saver.queue("{\"name\":\"first\"}".to_owned());
-        saver.queue("{\"name\":\"last\"}".to_owned());
-        let (lock, _) = &*saver.slot;
-        assert_eq!(
-            lock.lock()
-                .map(|pending| pending.clone())
-                .unwrap_or_default(),
-            Some("{\"name\":\"last\"}".to_owned()),
-            "a drag writes once, with the value it ended on"
-        );
-    }
-
-    #[test]
-    fn the_auto_saver_writes_the_document_it_was_handed() {
-        let (_root, configs) = store();
-        let store = configs.store.clone().expect("a store");
-        let saver = AutoSaver::start(store.clone());
-        let document = "{\"name\":\"queued\"}".to_owned();
-
-        saver.queue(document.clone());
-        assert!(
-            saver.wait_for_progress(1, std::time::Duration::from_secs(5)),
-            "the writer never reported a write"
-        );
-        // Read back through the store, so the assertion follows the same directory the host
-        // and the app agree on rather than a path this test guessed.
-        assert_eq!(
-            store.read_profile(AUTO_SAVE_CONFIG_NAME).expect("the slot"),
-            document
-        );
-    }
-
-    #[test]
-    fn a_poisoned_slot_does_not_end_the_auto_saver() {
-        let (_root, configs) = store();
-        let store = configs.store.clone().expect("a store");
-        let saver = AutoSaver::start(store.clone());
-
-        // A panic while the slot lock is held: exactly the event that used to end the writer,
-        // because its next `lock().ok()?` answered `None` and the loop returned for good.
-        let slot = Arc::clone(&saver.slot);
-        let _ = std::thread::spawn(move || {
-            let (lock, _) = &*slot;
-            let _guard = lock.lock().expect("held while the panic lands");
-            panic!("the writer died holding the slot lock");
-        })
-        .join();
-
-        saver.queue("{\"name\":\"after the poison\"}".to_owned());
-        assert!(
-            saver.wait_for_progress(1, std::time::Duration::from_secs(5)),
-            "the writer kept going after the poison"
-        );
-        assert_eq!(
-            store.read_profile(AUTO_SAVE_CONFIG_NAME).expect("the slot"),
-            "{\"name\":\"after the poison\"}"
-        );
     }
 
     #[test]

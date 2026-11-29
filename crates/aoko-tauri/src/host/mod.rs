@@ -6,8 +6,11 @@
 //! window is in a state to receive it. Nothing else in this process reads the runtime, so the
 //! mutex is never contended for longer than one tick.
 
+pub mod auto_save;
+pub mod config_ops;
 pub mod core;
 pub mod ops;
+pub mod presence;
 pub mod profiles;
 pub mod snapshot;
 pub mod targets;
@@ -92,6 +95,27 @@ impl Host {
     /// Stops the tick thread at its next wakeup.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Release);
+    }
+
+    /// Starts the Discord presence publisher on its own thread.
+    ///
+    /// Explicit rather than part of [`Host::start`]: the tests build hosts by the dozen, none of
+    /// them has a Discord to talk to, and a publisher that probed a pipe in every one of them
+    /// would be noise. The window always starts it — the profile decides whether it connects.
+    pub fn start_presence(&self) {
+        presence::spawn(Arc::clone(&self.core), Arc::clone(&self.stop));
+    }
+
+    /// Writes the live profile to the auto-save slot, reporting a failure instead of raising it.
+    ///
+    /// Every close path calls this before the window goes: the profile edits a session makes
+    /// are *queued* for the auto-save writer, and a process that exits before the writer runs
+    /// loses them. A failing write must not stop the close, because a window that refuses to
+    /// close is worse than an edit that did not land — but it is logged rather than swallowed.
+    pub fn flush_live_profile(&self) {
+        if let Err(error) = self.read(|core| core.flush_live_profile()) {
+            tracing::warn!(%error, "the live profile was not flushed before the window closed");
+        }
     }
 }
 
