@@ -5,6 +5,8 @@
 //! These tests drive the real `crate::runtime::ingest::pump` over a memory duplex, so the
 //! correlation is the shipped one rather than a map poked by hand.
 
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -12,8 +14,11 @@ use aoko_protocol::command_result::failure_message;
 use aoko_protocol::commands::AccountCommand;
 use aoko_protocol::transport::memory;
 use aoko_protocol::transport::memory::MemoryPeer;
+use aoko_protocol::transport::TransportError;
 
+use crate::runtime::commands::CommandChannel;
 use crate::runtime::commands::CommandReplyError;
+use crate::runtime::commands::CommandSender;
 use crate::runtime::Runtime;
 
 /// Attaches a reader over an open memory duplex and waits until it has claimed the link.
@@ -249,4 +254,119 @@ fn a_resolved_client_version_advances_the_revision() {
         runtime.module_supported("autototem"),
         "the modern table carries the two ids the legacy one does not"
     );
+}
+
+/// A writer that records what it was asked to send, and answers `Err` when told to fail.
+struct RecordingChannel {
+    lines: Mutex<Vec<String>>,
+    fail: bool,
+}
+
+impl RecordingChannel {
+    fn new(fail: bool) -> Arc<Self> {
+        Arc::new(Self {
+            lines: Mutex::new(Vec::new()),
+            fail,
+        })
+    }
+
+    /// The same recorder, as the trait object the slot holds.
+    fn writer(recorder: &Arc<Self>) -> Arc<dyn CommandChannel> {
+        let shared: Arc<Self> = Arc::clone(recorder);
+        shared
+    }
+
+    fn lines(&self) -> Vec<String> {
+        self.lines
+            .lock()
+            .expect("the recorder is not poisoned")
+            .clone()
+    }
+}
+
+impl CommandChannel for RecordingChannel {
+    fn send_line(&self, line: &str) -> Result<(), TransportError> {
+        if self.fail {
+            return Err(TransportError::Closed);
+        }
+        self.lines
+            .lock()
+            .expect("the recorder is not poisoned")
+            .push(line.to_owned());
+        Ok(())
+    }
+}
+
+/// A reader that was replaced cannot clear the writer of the reader that replaced it.
+///
+/// The replaced reader is not joined: a Connect press installs a new reader, and the one it
+/// replaced exits whenever its own thread notices its raised stop flag. That exit path can
+/// therefore run *after* the new reader installed its writer, and an unconditional detach there
+/// cleared the *new* link's write half — which reads exactly like a bridge that stopped accepting
+/// actions while the telemetry it keeps publishing says the link is fine. The token makes the
+/// detach local to the link that asked for it.
+#[test]
+fn a_replaced_readers_detach_leaves_the_newer_writer_installed() {
+    let sender = CommandSender::new();
+    let replaced = RecordingChannel::new(false);
+    let replacement = RecordingChannel::new(false);
+
+    let replaced_token = sender.attach(RecordingChannel::writer(&replaced));
+    // The press: a second reader installs over the first, which has not noticed yet.
+    let replacement_token = sender.attach(RecordingChannel::writer(&replacement));
+    sender.detach(replaced_token);
+
+    assert!(
+        sender.is_live(),
+        "the newer link's writer survives the replaced reader's exit"
+    );
+    assert!(
+        sender.send("{\"type\":\"moduleAction\"}"),
+        "and it is the writer an action command reaches"
+    );
+    assert_eq!(replacement.lines().len(), 1, "one frame, one write");
+    assert!(
+        replaced.lines().is_empty(),
+        "the replaced reader's writer is gone and wrote nothing"
+    );
+
+    sender.detach(replacement_token);
+    assert!(!sender.is_live(), "its own detach still detaches it");
+}
+
+/// A write failure detaches the writer it wrote on, and nothing a later reader installs.
+///
+/// Same race, one step later: the reader that owned the failed writer reconnects, its replacement
+/// installs a working writer, and only then does the old reader's detach arrive. Both detaches
+/// carry the dead writer's token, so neither touches the link that is working.
+#[test]
+fn a_write_failure_detaches_only_the_writer_it_wrote_on() {
+    let sender = CommandSender::new();
+    let failing = RecordingChannel::new(true);
+    let working = RecordingChannel::new(false);
+
+    let failing_token = sender.attach(RecordingChannel::writer(&failing));
+    assert!(
+        !sender.send("{\"type\":\"moduleAction\"}"),
+        "the write failed"
+    );
+    assert!(!sender.is_live(), "and the dead writer is gone");
+
+    // The reader that owned it reconnects; its own detach follows the new install.
+    let working_token = sender.attach(RecordingChannel::writer(&working));
+    sender.detach(failing_token);
+
+    assert!(
+        sender.is_live(),
+        "the stale detach is not the new writer's to make"
+    );
+    assert!(sender.send("{\"type\":\"moduleAction\"}"));
+    assert_eq!(
+        working.lines().len(),
+        1,
+        "the replacement is the writer in use"
+    );
+
+    sender.detach(working_token);
+    assert!(!sender.is_live());
 }

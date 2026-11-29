@@ -182,6 +182,11 @@ impl Core {
     /// reaches the injector, so a seed that sat under the load left a 26.x window reconnected to
     /// still advertising the legacy surface.
     ///
+    /// A link that is *already* up and has negotiated its own table keeps it, which is the press
+    /// that re-selected the process it is connected to: `reconnect_bridge` does not re-dial a live
+    /// link, so the bridge never re-sends the handshake the seed would have overwritten. The
+    /// condition lives in `Runtime::set_client_version` (`aoko_core`).
+    ///
     /// The dial is `Runtime::reconnect_bridge` rather than `connect_bridge`: the reader started
     /// at launch may still be inside its retry window, and the guarded call would leave the bridge
     /// that has just bound waiting on it. It belongs to the press rather than to the next tick

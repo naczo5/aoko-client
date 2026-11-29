@@ -69,6 +69,16 @@ pub struct StateStore {
     /// bridge advertises (a `capabilities` frame, the resolved-version fallback, the link's own
     /// entry and exit) moves it, and the state event carries it so the window can refetch.
     capabilities_revision: AtomicU64,
+    /// Whether the advertised set is the bridge's own answer rather than a seeded guess.
+    ///
+    /// `capabilities_revision` says *that* the set changed; this says *what* the change was. The
+    /// codec's table is derived from the resolved version and
+    /// [`crate::runtime::Runtime::set_client_version`] is entitled to replace it. A table the
+    /// bridge sent over a live link is not replaceable: nothing re-dials, so nothing re-sends the
+    /// frame, and a version seed written over it hides every module that bridge advertises —
+    /// `triggerbot` and `autototem` on a 26.x client, Reload Mappings on a modern one — until the
+    /// session ends.
+    capabilities_negotiated: AtomicBool,
     /// The `requestId`s waiting for a correlated `commandResult`.
     ///
     /// Lives here rather than on the runtime because the two halves are on different threads: the
@@ -208,6 +218,25 @@ impl StateStore {
     /// count is one per change rather than one per frame.
     pub fn bump_capabilities_revision(&self) -> u64 {
         self.capabilities_revision.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    /// Records where the advertised set came from: `true` for the bridge's own handshake, `false`
+    /// for a table this client seeded from a version.
+    ///
+    /// Every writer of the advertised cell sets it in the same breath as the table, so the flag
+    /// always describes what the cell holds: the bridge reader publishes the codec's table on
+    /// entry (`false`), the bridge's `capabilities` frame while the link is up (`true`), and the
+    /// version fallback on the way out (`false`);
+    /// [`crate::runtime::Runtime::set_client_version`] seeds a fallback (`false`).
+    pub fn set_capabilities_negotiated(&self, negotiated: bool) {
+        self.capabilities_negotiated
+            .store(negotiated, Ordering::Release);
+    }
+
+    /// Whether the advertised set is the bridge's own answer rather than a seeded guess.
+    #[must_use]
+    pub fn capabilities_negotiated(&self) -> bool {
+        self.capabilities_negotiated.load(Ordering::Acquire)
     }
 
     /// The requests waiting for a correlated `commandResult`.

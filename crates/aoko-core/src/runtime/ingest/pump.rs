@@ -116,20 +116,27 @@ pub(super) fn serve(
                 // lands on the wire the moment the key is pressed, rather than waiting for this
                 // reader's next read timeout. A transport that cannot be cloned keeps the
                 // queue channel `attach` installed instead.
-                match transport.try_clone_writer() {
-                    Ok(writer) => commands.attach(Arc::new(SocketChannel::new(writer))),
+                //
+                // The token is what the detach below needs: a press can replace this reader
+                // without joining it, so the exit that follows may run *after* the reader that
+                // replaced it installed its writer, and a bare detach would clear that one.
+                let seated = match transport.try_clone_writer() {
+                    Ok(writer) => Some(commands.attach(Arc::new(SocketChannel::new(writer)))),
                     Err(error) => {
                         tracing::warn!(%error, "bridge link cannot clone its writer; action \
                          frames fall back to the drained queue, which this path does not install");
+                        None
                     }
-                }
+                };
                 let version = controller.store().version();
                 let (reader, counts) = client(transport, version.as_deref());
                 let (_, queued) = QueueChannel::pair();
                 pump(
                     reader, counts, controller, advertised, report, stop, &queued,
                 );
-                commands.detach();
+                if let Some(token) = seated {
+                    commands.detach(token);
+                }
                 // The pump owns the transport, so its return is the end of this connection:
                 // releasing the duplicate keeps one handle per link rather than one per reader.
                 link.cut();
@@ -274,8 +281,13 @@ pub(super) fn pump<T: Transport>(
     // asks the same question the decoder would answer, rather than reading an empty list. The
     // revision moves with every write to this cell, because the flags a `bootstrap` payload
     // carries are only as current as the moment it was built.
+    //
+    // Not negotiated: the codec built this from the version the link was opened with, so
+    // `Runtime::set_client_version` may still replace it — the bridge's own `capabilities` frame
+    // is what closes that window, and the arm below is what marks it.
     let capabilities = client.decoder().capabilities().clone();
     *advertised_write(advertised) = capabilities;
+    store.set_capabilities_negotiated(false);
     store.bump_capabilities_revision();
 
     loop {
@@ -354,6 +366,10 @@ pub(super) fn pump<T: Transport>(
             Ok(Pump::Frame(Inbound::Capabilities(_))) => {
                 let capabilities = client.decoder().capabilities().clone();
                 *advertised_write(advertised) = capabilities;
+                // The bridge's own answer, which is now the authority on what this link supports:
+                // it is sent once per connection, so a version seed written over it would not be
+                // undone by anything short of a re-dial. `Runtime::set_client_version` reads this.
+                store.set_capabilities_negotiated(true);
                 store.bump_capabilities_revision();
             }
             Ok(Pump::Frame(_)) => {}
@@ -407,6 +423,7 @@ pub(super) fn pump<T: Transport>(
     // rest of the session (`Runtime::set_client_version`).
     let version = store.version();
     *advertised_write(advertised) = BridgeCapabilities::for_version_fallback(version.as_deref());
+    store.set_capabilities_negotiated(false);
     store.bump_capabilities_revision();
 }
 

@@ -238,7 +238,9 @@ impl Ingest {
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let (channel, queued) = QueueChannel::pair();
-        commands.attach(Arc::new(channel));
+        // The token, not a bare detach: this reader can be replaced while it is still exiting, and
+        // the reader that replaced it installs its own writer. See `CommandSender::detach`.
+        let token = commands.attach(Arc::new(channel));
         let reading = {
             let stop = Arc::clone(&stop);
             move || {
@@ -253,7 +255,7 @@ impl Ingest {
                     stop.as_ref(),
                     &queued,
                 );
-                commands.detach();
+                commands.detach(token);
             }
         };
         Self::start("aoko-bridge-read", stop, LinkGuard::default(), reading)

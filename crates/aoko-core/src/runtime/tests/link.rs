@@ -319,3 +319,63 @@ fn the_resolved_client_version_seeds_the_pre_handshake_capability_answer() {
     assert!(!runtime.module_supported("triggerbot"));
     assert!(runtime.module_supported("aimassist"));
 }
+
+/// Re-selecting the app that is already connected keeps the table its bridge negotiated.
+///
+/// The picker's press calls `Runtime::set_injected_target` even when the process it selected is the
+/// one it is already talking to, and `Runtime::reconnect_bridge` underneath it leaves a live link
+/// alone — so the bridge never re-sends the `capabilities` frame a version seed would overwrite.
+/// Seeding there therefore removed exactly what the running bridge had just claimed: on a 26.x
+/// client `triggerbot` and `autototem` went back to "not supported by the attached bridge", a
+/// modern bridge's Reload Mappings went with them, and nothing short of a reconnect brought the
+/// real answer back. The seed belongs to the pre-handshake window, which this leaves intact.
+#[test]
+fn reselecting_the_connected_target_keeps_its_negotiated_capabilities() {
+    let mut runtime = Runtime::headless();
+    let (transport, peer) = aoko_protocol::transport::memory::duplex_open();
+    peer.feed(
+        b"{\"type\":\"capabilities\",\"modules\":[\"TRIGGERBOT\"],\"settings\":[\"reloadMappingsNonce\"]}\n",
+    );
+    runtime.attach_ingest(transport);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !runtime.module_supported("triggerbot") {
+        assert!(
+            Instant::now() < deadline,
+            "the reader never adopted the handshake"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(
+        runtime.setting_supported("reloadMappingsNonce"),
+        "the handshake carries the settings half too"
+    );
+
+    let store = runtime.controller().store();
+    let negotiated = store.capabilities_revision();
+
+    // The press: the same process, and the version its detector read. `1.8.9` is the legacy
+    // fallback table, and adopting it here is what grayed the modern surface out.
+    runtime.set_injected_target(Some(4242), Some("1.8.9"));
+
+    assert!(
+        runtime.module_supported("triggerbot"),
+        "the live link's own answer stands: nothing re-dials, so nothing re-sends it"
+    );
+    assert!(
+        runtime.setting_supported("reloadMappingsNonce"),
+        "and Reload Mappings stays offered"
+    );
+    assert_eq!(
+        store.capabilities_revision(),
+        negotiated,
+        "nothing was re-seeded, so the window has nothing to refetch"
+    );
+    assert_eq!(
+        store.version().as_deref(),
+        Some("1.8.9"),
+        "the version the press carried is still the version the panel shows"
+    );
+
+    peer.close();
+}

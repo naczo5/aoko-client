@@ -17,6 +17,10 @@
 //
 // Exit codes: 0 staged, 1 usage, unsafe --out or --zip, or missing input, 2 bridges missing, 3 zip failed.
 //
+// `--triple` names the build to stage, so only `target/<triple>/{release,debug}` is searched for the
+// executable: a cross-build must not pick up the host's own binary from `target/<profile>` and stage
+// it under the name of the Windows target.
+//
 // `--out` is replaced, never merged: everything is written to a sibling staging directory first and
 // only renamed into place once complete, so a failed run leaves whatever was there untouched. A
 // directory holding anything outside `BUNDLE_FILES`, or any destination that is a root, the
@@ -25,8 +29,8 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, parse, resolve, sep } from 'node:path';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, parse, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateRawSync } from 'node:zlib';
 
@@ -132,7 +136,15 @@ function targetDirectories() {
   return directories;
 }
 
-/** Where `cargo build -p aoko-tauri --release [--target <triple>]` leaves the host binary. */
+/**
+ * Where `cargo build -p aoko-tauri --release [--target <triple>]` leaves the host binary.
+ *
+ * `--triple` names the build that is wanted, so only that target's directories are searched. The
+ * untripled `target/<profile>` is the host's own build — on a Linux cross-build, a Linux
+ * executable, and on a Windows machine, whatever was built last — and staging it under the name of
+ * the target that was asked for is the kind of mistake that only shows up when the bundle is
+ * double-clicked.
+ */
 function findExecutable(options) {
   if (options.exe !== null) {
     if (!existsSync(options.exe)) {
@@ -144,21 +156,20 @@ function findExecutable(options) {
   const profiles = ['release', 'debug'];
   for (const directory of targetDirectories()) {
     for (const profile of profiles) {
-      const bases = [join(directory, profile)];
-      if (options.triple !== null) {
-        bases.unshift(join(directory, options.triple, profile));
-      }
-      for (const base of bases) {
-        for (const name of ['aoko-tauri.exe', 'aoko-tauri']) {
-          const candidate = join(base, name);
-          if (existsSync(candidate)) {
-            return candidate;
-          }
+      const base = options.triple === null
+        ? join(directory, profile)
+        : join(directory, options.triple, profile);
+      for (const name of ['aoko-tauri.exe', 'aoko-tauri']) {
+        const candidate = join(base, name);
+        if (existsSync(candidate)) {
+          return candidate;
         }
       }
     }
   }
-  console.error('no aoko-tauri binary; run: cargo build -p aoko-tauri --release --features custom-protocol');
+  console.error(options.triple === null
+    ? 'no aoko-tauri binary; run: cargo build -p aoko-tauri --release --features custom-protocol'
+    : `no aoko-tauri binary for ${options.triple}; run: cargo build -p aoko-tauri --release --features custom-protocol --target ${options.triple}`);
   process.exit(1);
 }
 
@@ -235,9 +246,34 @@ function assertZipOutsideOutput(options) {
 }
 
 /**
+ * `path` with every symbolic link in it resolved, as far as the filesystem can.
+ *
+ * A destination that does not exist yet is resolved through its parent, which is the half that
+ * matters for an `--out` spelled through a link. A parent that does not exist either is returned as
+ * it is: `mkdirSync` will create real directories under it.
+ */
+function resolveThroughLinks(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    // Not there yet, or a dangling link: put the leaf back on its resolved parent.
+  }
+  try {
+    return join(realpathSync(dirname(path)), basename(path));
+  } catch {
+    return path;
+  }
+}
+
+/**
  * Refuses an `--out` whose replacement could destroy something that is not a bundle: a filesystem
  * root, the repository, a directory containing it, the home or working directory, a symbolic link,
  * and any directory holding a file this script does not stage. Nothing here writes or removes.
+ *
+ * Every destination is judged twice when the two spellings differ: once as written, and once
+ * resolved through `resolveThroughLinks`. A symlinked parent (`--out /tmp/link/bundle` with
+ * `link -> /`) makes the destination `/bundle` to the OS while the text of the path says nothing of
+ * the sort, and the renames and the `rmSync` in `promote` act on the directory, not on the spelling.
  */
 function assertReplaceableOutput(options) {
   const out = options.out;
@@ -246,42 +282,55 @@ function assertReplaceableOutput(options) {
     process.exit(1);
   };
 
-  if (out === parse(out).root) {
-    refuse('it is the filesystem root');
-  }
-  for (const variable of ['HOME', 'USERPROFILE']) {
-    const home = process.env[variable];
-    if (home !== undefined && resolve(home) === out) {
-      refuse(`it is ${variable}`);
+  const resolvedOut = resolveThroughLinks(out);
+  const destinations = resolvedOut === out ? [out] : [out, resolvedOut];
+  const repository = resolveThroughLinks(ROOT);
+  const working = resolve('.');
+
+  for (const destination of destinations) {
+    if (destination === parse(destination).root) {
+      refuse('it is the filesystem root');
+    }
+    for (const variable of ['HOME', 'USERPROFILE']) {
+      const home = process.env[variable];
+      if (home !== undefined && resolve(home) === destination) {
+        refuse(`it is ${variable}`);
+      }
+    }
+    if (destination === ROOT || destination === repository) {
+      refuse('it is the repository root');
+    }
+    const prefix = destination.endsWith(sep) ? destination : `${destination}${sep}`;
+    if (ROOT.startsWith(prefix) || repository.startsWith(prefix)) {
+      refuse('it contains the repository');
+    }
+    if (destination === working || destination === resolve('..')) {
+      refuse('it is the working directory or its parent');
     }
   }
-  if (out === ROOT) {
-    refuse('it is the repository root');
-  }
-  if (ROOT.startsWith(out.endsWith(sep) ? out : `${out}${sep}`)) {
-    refuse('it contains the repository');
-  }
-  if (out === resolve('.') || out === resolve('..')) {
-    refuse('it is the working directory or its parent');
-  }
 
-  if (!existsSync(out)) {
+  // `lstatSync` rather than `existsSync`: `existsSync` answers `false` for a *dangling* symlink, so
+  // the link would skip every check below and fail the rename in `promote` instead — after the
+  // staging directory was created. `lstat` sees the link itself, which is the case this refuses.
+  let leaf;
+  try {
+    leaf = lstatSync(out);
+  } catch {
     return;
   }
-  const stats = lstatSync(out);
-  if (stats.isSymbolicLink()) {
+  if (leaf.isSymbolicLink()) {
     refuse('it is a symbolic link, not a directory');
   }
-  if (!stats.isDirectory()) {
+  if (!leaf.isDirectory()) {
     refuse('it is a file, not a directory');
   }
 
   const unknown = [];
   const notFiles = [];
-  for (const name of readdirSync(out)) {
+  for (const name of readdirSync(resolvedOut)) {
     if (!BUNDLE_FILES.includes(name)) {
       unknown.push(name);
-    } else if (!statSync(join(out, name)).isFile()) {
+    } else if (!statSync(join(resolvedOut, name)).isFile()) {
       notFiles.push(name);
     }
   }
@@ -405,6 +454,10 @@ function writeZip(entries, destination) {
 
 function main() {
   const options = parseArgs(process.argv.slice(2));
+  // Every refusal comes before any write. These three only read — `resolveInputs` resolves and
+  // checks each source without creating a directory — and the first thing that creates or removes
+  // anything is the staging directory below, so a bad `--out`, a bad `--zip` or a missing input
+  // exits with the destination exactly as it was found.
   assertZipOutsideOutput(options);
   assertReplaceableOutput(options);
   const { executable, inputs, missing } = resolveInputs(options);
@@ -452,7 +505,17 @@ function main() {
   }
 
   if (options.zip !== null) {
-    const result = writeZip(files, options.zip);
+    // The folder is staged and in place by now, so a failed archive is exit 3 and leaves it alone:
+    // the zip is the transport, not the bundle. An unwritable destination — a missing parent
+    // directory, a path that is a directory — used to surface as an uncaught exception after the
+    // folder had already been replaced.
+    let result;
+    try {
+      result = writeZip(files, options.zip);
+    } catch (error) {
+      console.error(`staged ${options.out}, but could not write ${options.zip}: ${error.message}`);
+      process.exit(3);
+    }
     console.log(`wrote ${options.zip} (${result.bytes} bytes, sha256 ${result.digest}…)`);
   }
 

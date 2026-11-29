@@ -98,6 +98,10 @@ export function ModuleTab({ spec }: { spec: TabSpec }) {
           data-supported={supported}
           onClick={() => setPicked(card.id)}
           onKeyDown={(event) => {
+            // The row is a `role="button"` wrapping a switch, and a key press on the switch
+            // bubbles here: cancelling Enter/Space on the way up would stop the focused switch
+            // from activating, so the row only handles keys it was itself focused for.
+            if (event.target !== event.currentTarget) return;
             if (event.key === 'Enter' || event.key === ' ') {
               event.preventDefault();
               setPicked(card.id);

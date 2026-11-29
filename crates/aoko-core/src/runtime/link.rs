@@ -161,7 +161,7 @@ impl Runtime {
     }
 
     /// Records the client version the host resolved for the pending injection, and re-seeds the
-    /// advertised list from it.
+    /// advertised list from it — unless a live link has already negotiated that list.
     ///
     /// The managed equivalent is two lines of `GameStateClient.InjectAsync`: `Capabilities =
     /// BridgeCapabilities.ForVersionFallback(resolvedVersion)` before anything is loaded
@@ -177,18 +177,41 @@ impl Runtime {
     /// unresolvable target is injected with `bridge.dll` (`resolve_bridge_dll_name("")`), which
     /// is the legacy bridge with the legacy surface.
     ///
+    /// The seed is skipped while a live link has negotiated its own table
+    /// ([`crate::app::StateStore::capabilities_negotiated`]). A press through the picker calls
+    /// this even when it selected the process it is already connected to, and that press does not
+    /// re-dial (`connect_bridge_at_force` returns on a live link), so overwriting the bridge's
+    /// answer with a version guess hid exactly the modules the connected bridge had just claimed.
+    /// A close or a fresh dial clears the flag first, so both still get their seed.
+    ///
     /// The pid half is [`crate::app::StateStore::set_injected_pid`]: the window this session may
     /// act on. See [`Runtime::set_injected_target`].
     pub fn set_client_version(&self, version: Option<&str>) {
-        self.controller
-            .store()
-            .set_version(version.map(str::to_owned));
+        let store = self.controller.store();
+        store.set_version(version.map(str::to_owned));
+
+        // A live link that negotiated its own table keeps it. Re-selecting the app the client is
+        // already connected to is exactly this call, and `reconnect_bridge` leaves a live link
+        // alone (`connect_bridge_at_force`): nothing re-dials, so the bridge never re-sends its
+        // `capabilities` frame, and a fallback written here would stay for the rest of the
+        // session — Reload Mappings grayed out, `triggerbot` and `autototem` grayed out on a 26.x
+        // client. The seed is for the pre-handshake window and for a fresh dial, which is what
+        // "not connected with a negotiated table" means.
+        if store.is_connected() && store.capabilities_negotiated() {
+            tracing::debug!(
+                version = version.unwrap_or("unknown"),
+                "the live link negotiated its capability table; keeping it"
+            );
+            return;
+        }
+
         *advertised_write(&self.advertised) = BridgeCapabilities::for_version_fallback(version);
+        store.set_capabilities_negotiated(false);
         // The table this just seeded is what every capability-gated control reads, so it is a
         // change the window has to notice: `bootstrap` built before the injection carries the
         // unresolvable-target surface, and `Triggerbot`/`AutoTotem` stay disabled until something
         // else refetches. See `StateStore::capabilities_revision`.
-        self.controller.store().bump_capabilities_revision();
+        store.bump_capabilities_revision();
     }
 
     /// Records which process the press injected into, and the version it resolved for it.

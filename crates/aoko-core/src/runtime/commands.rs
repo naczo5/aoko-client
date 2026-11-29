@@ -21,6 +21,8 @@
 //! ten seconds later would act on a game state nobody asked about.
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -182,13 +184,32 @@ pub trait CommandChannel: Send + Sync {
     fn send_line(&self, line: &str) -> Result<(), TransportError>;
 }
 
+/// The identity of one installed writer, handed out by [`CommandSender::attach`].
+///
+/// A replaced reader is not joined: a press installs the new reader, and the one it replaced leaves
+/// whenever its own thread notices. That exit can run *after* the replacement installed its writer,
+/// so a detach that cleared the slot unconditionally took the new link's write half with it while
+/// the new reader kept publishing telemetry — the window said connected, states kept arriving, and
+/// every action command silently failed. The token is what makes the clear conditional: see
+/// [`CommandSender::detach`].
+pub(crate) type WriterToken = u64;
+
+/// One writer in the slot, with the token its install was handed.
+struct InstalledWriter {
+    token: WriterToken,
+    channel: Arc<dyn CommandChannel>,
+}
+
 /// The runtime's handle on the current link's write half.
 ///
 /// Cheap to clone (one `Arc`), always present, and `is_live` is the question a caller asks
 /// before it builds a frame it cannot send.
 #[derive(Clone, Default)]
 pub struct CommandSender {
-    cell: Arc<Mutex<Option<Arc<dyn CommandChannel>>>>,
+    cell: Arc<Mutex<Option<InstalledWriter>>>,
+    /// The next [`WriterToken`], shared by every clone so the sequence is the process's: a token
+    /// is never handed out twice while a reader holding an older one is still on its way out.
+    next_token: Arc<AtomicU64>,
 }
 
 impl std::fmt::Debug for CommandSender {
@@ -215,9 +236,10 @@ impl CommandSender {
     /// Writes one line, reporting whether it reached a link.
     ///
     /// A failed write detaches the channel: the reader owns the reconnect, and a second frame
-    /// on a dead socket would only produce a second error.
+    /// on a dead socket would only produce a second error. The detach is the token's, so a write
+    /// that failed on a writer the slot has already replaced leaves the replacement alone.
     pub fn send(&self, line: &str) -> bool {
-        let Some(channel) = self.cell() else {
+        let Some((token, channel)) = self.cell() else {
             tracing::debug!("no bridge link to carry a command frame");
             return false;
         };
@@ -225,27 +247,39 @@ impl CommandSender {
             Ok(()) => true,
             Err(error) => {
                 tracing::warn!(%error, "bridge command frame failed");
-                self.detach();
+                self.detach(token);
                 false
             }
         }
     }
 
-    /// Installs the writer for a link that just came up. Reader only.
-    pub(crate) fn attach(&self, channel: Arc<dyn CommandChannel>) {
-        *self.cell_guard() = Some(channel);
+    /// Installs the writer for a link that just came up, returning the token its own detach needs.
+    /// Reader only.
+    pub(crate) fn attach(&self, channel: Arc<dyn CommandChannel>) -> WriterToken {
+        let token = self.next_token.fetch_add(1, Ordering::Relaxed) + 1;
+        *self.cell_guard() = Some(InstalledWriter { token, channel });
+        token
     }
 
-    /// Forgets the writer, e.g. when the link closes. Reader only.
-    pub(crate) fn detach(&self) {
-        *self.cell_guard() = None;
+    /// Forgets the writer `token` was handed out for — and only that writer.
+    ///
+    /// The token guard is the whole point: a reader that was replaced reaches this on its exit
+    /// path while the reader that replaced it is already on a live link, and clearing the slot
+    /// there would break every action command on a link nothing else noticed.
+    pub(crate) fn detach(&self, token: WriterToken) {
+        let mut slot = self.cell_guard();
+        if slot.as_ref().is_some_and(|writer| writer.token == token) {
+            *slot = None;
+        }
     }
 
-    fn cell(&self) -> Option<Arc<dyn CommandChannel>> {
-        self.cell_guard().clone()
+    fn cell(&self) -> Option<(WriterToken, Arc<dyn CommandChannel>)> {
+        self.cell_guard()
+            .as_ref()
+            .map(|writer| (writer.token, Arc::clone(&writer.channel)))
     }
 
-    fn cell_guard(&self) -> std::sync::MutexGuard<'_, Option<Arc<dyn CommandChannel>>> {
+    fn cell_guard(&self) -> std::sync::MutexGuard<'_, Option<InstalledWriter>> {
         // A reader that panicked mid-write must not take the runtime's command path with it:
         // the worst outcome of recovering is one more failed write, which detaches anyway.
         self.cell
