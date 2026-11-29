@@ -62,6 +62,7 @@
 #include "screen_projection.h"
 #include "telemetry_schedule.h"
 #include "native_perf_diagnostics.h"
+#include "bridge_log.h"
 #include "mc_overlay_font.h"
 #include "mapping_probe_gate.h"
 #include "jni_core/scoped_env.h"
@@ -363,7 +364,6 @@ static lc::HudLayout g_hudLayout = lc::HudLayout::DefaultLayout();
 static lc::HudEditorState g_hudEditor;
 static Mutex g_hudEditorMutex;
 static volatile LONG g_forceGlobalJniRemap_121 = 0;
-static void SetNativePerfDiagnosticsEnabled(bool enabled);
 static void SetLastActionResult(int requestId, const char* result);
 static std::string LastActionJson();
 // Runs accountCommand / serverCommand on the inbound socket thread and queues the
@@ -420,7 +420,7 @@ static void ParseConfig(const std::string& line) {
 
     const std::string perfDiagnostics = reader.GetString("perfDiagnostics");
     if (!perfDiagnostics.empty())
-        SetNativePerfDiagnosticsEnabled(reader.GetBool("perfDiagnostics"));
+        lc::SetNativePerfDiagnosticsEnabled(reader.GetBool("perfDiagnostics"));
 
     {
     LockGuard lk(g_configMutex);
@@ -825,208 +825,35 @@ static std::string ToLowerAscii(std::string value)
     return value;
 }
 
-static OverlayTheme ResolveOverlayTheme(const std::string& guiTheme)
-{
-    std::string key = ToLowerAscii(guiTheme);
+static ImU32 ThemeImU32FromPalette(const aoko::ui::ThemeRgba& color) {
+    return IM_COL32(color.r, color.g, color.b, color.a);
+}
 
-    if (key == "ink") {
-        return {
-            IM_COL32(176, 182, 192, 255), IM_COL32(176, 182, 192, 255), IM_COL32(176, 182, 192, 255),
-            IM_COL32(176, 182, 192, 255), IM_COL32(232, 234, 238, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(16, 17, 21, 200), IM_COL32(22, 24, 28, 200), IM_COL32(232, 234, 238, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(122, 130, 143, 220), IM_COL32(22, 24, 28, 130),
-            IM_COL32(16, 17, 21, 200), IM_COL32(176, 182, 192, 90), IM_COL32(232, 234, 238, 245),
-            IM_COL32(176, 182, 192, 200), IM_COL32(232, 234, 238, 245), IM_COL32(176, 182, 192, 235),
-            false, false
-        };
-    }
-    if (key == "graphite") {
-        return {
-            IM_COL32(184, 155, 130, 255), IM_COL32(184, 155, 130, 255), IM_COL32(184, 155, 130, 255),
-            IM_COL32(184, 155, 130, 255), IM_COL32(232, 232, 234, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(19, 19, 22, 200), IM_COL32(25, 25, 28, 200), IM_COL32(232, 232, 234, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(130, 130, 126, 220), IM_COL32(25, 25, 28, 130),
-            IM_COL32(19, 19, 22, 200), IM_COL32(184, 155, 130, 90), IM_COL32(232, 232, 234, 245),
-            IM_COL32(184, 155, 130, 200), IM_COL32(232, 232, 234, 245), IM_COL32(184, 155, 130, 235),
-            false, false
-        };
-    }
-    if (key == "steel") {
-        return {
-            IM_COL32(107, 141, 171, 255), IM_COL32(107, 141, 171, 255), IM_COL32(107, 141, 171, 255),
-            IM_COL32(107, 141, 171, 255), IM_COL32(229, 232, 238, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(15, 18, 24, 200), IM_COL32(22, 26, 33, 200), IM_COL32(229, 232, 238, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(114, 134, 160, 220), IM_COL32(22, 26, 33, 130),
-            IM_COL32(15, 18, 24, 200), IM_COL32(107, 141, 171, 90), IM_COL32(229, 232, 238, 245),
-            IM_COL32(107, 141, 171, 200), IM_COL32(229, 232, 238, 245), IM_COL32(107, 141, 171, 235),
-            false, false
-        };
-    }
-    if (key == "blend") {
-        return {
-            IM_COL32(71, 148, 253, 255), IM_COL32(71, 253, 160, 255), IM_COL32(71, 253, 160, 255),
-            IM_COL32(71, 148, 253, 255), IM_COL32(71, 253, 160, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(13, 20, 36, 200), IM_COL32(19, 30, 51, 200), IM_COL32(237, 243, 247, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(123, 148, 181, 220), IM_COL32(19, 30, 51, 130),
-            IM_COL32(13, 20, 36, 200), IM_COL32(71, 148, 253, 90), IM_COL32(5, 11, 23, 245),
-            IM_COL32(71, 148, 253, 200), IM_COL32(237, 243, 247, 245), IM_COL32(71, 148, 253, 235),
-            true, false
-        };
-    }
-    if (key == "lush") {
-        return {
-            IM_COL32(168, 224, 99, 255), IM_COL32(86, 171, 47, 255), IM_COL32(86, 171, 47, 255),
-            IM_COL32(168, 224, 99, 255), IM_COL32(86, 171, 47, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(15, 23, 16, 200), IM_COL32(23, 36, 26, 200), IM_COL32(238, 245, 238, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(122, 156, 125, 220), IM_COL32(23, 36, 26, 130),
-            IM_COL32(15, 23, 16, 200), IM_COL32(168, 224, 99, 90), IM_COL32(6, 13, 8, 245),
-            IM_COL32(168, 224, 99, 200), IM_COL32(238, 245, 238, 245), IM_COL32(168, 224, 99, 235),
-            true, false
-        };
-    }
-    if (key == "water" || key == "ocean") {
-        return {
-            IM_COL32(12, 232, 199, 255), IM_COL32(12, 163, 232, 255), IM_COL32(12, 163, 232, 255),
-            IM_COL32(12, 232, 199, 255), IM_COL32(12, 163, 232, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(11, 22, 36, 200), IM_COL32(16, 33, 54, 200), IM_COL32(234, 247, 248, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(112, 156, 184, 220), IM_COL32(16, 33, 54, 130),
-            IM_COL32(11, 22, 36, 200), IM_COL32(12, 232, 199, 90), IM_COL32(5, 11, 18, 245),
-            IM_COL32(12, 232, 199, 200), IM_COL32(234, 247, 248, 245), IM_COL32(12, 232, 199, 235),
-            true, false
-        };
-    }
-    if (key == "lime water" || key == "limewater") {
-        return {
-            IM_COL32(18, 255, 247, 255), IM_COL32(179, 255, 171, 255), IM_COL32(179, 255, 171, 255),
-            IM_COL32(18, 255, 247, 255), IM_COL32(179, 255, 171, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(11, 27, 27, 200), IM_COL32(17, 40, 40, 200), IM_COL32(240, 250, 249, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(112, 165, 160, 220), IM_COL32(17, 40, 40, 130),
-            IM_COL32(11, 27, 27, 200), IM_COL32(18, 255, 247, 90), IM_COL32(4, 12, 11, 245),
-            IM_COL32(18, 255, 247, 200), IM_COL32(240, 250, 249, 245), IM_COL32(18, 255, 247, 235),
-            true, false
-        };
-    }
-    if (key == "digital horizon" || key == "digitalhorizon") {
-        return {
-            IM_COL32(95, 195, 228, 255), IM_COL32(229, 93, 135, 255), IM_COL32(229, 93, 135, 255),
-            IM_COL32(95, 195, 228, 255), IM_COL32(229, 93, 135, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(18, 19, 36, 200), IM_COL32(27, 29, 51, 200), IM_COL32(243, 237, 245, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(142, 127, 168, 220), IM_COL32(27, 29, 51, 130),
-            IM_COL32(18, 19, 36, 200), IM_COL32(95, 195, 228, 90), IM_COL32(9, 10, 20, 245),
-            IM_COL32(95, 195, 228, 200), IM_COL32(243, 237, 245, 245), IM_COL32(95, 195, 228, 235),
-            true, false
-        };
-    }
-    if (key == "coral") {
-        return {
-            IM_COL32(244, 168, 150, 255), IM_COL32(52, 133, 151, 255), IM_COL32(52, 133, 151, 255),
-            IM_COL32(244, 168, 150, 255), IM_COL32(52, 133, 151, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(20, 21, 28, 200), IM_COL32(30, 32, 43, 200), IM_COL32(247, 237, 235, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(160, 135, 133, 220), IM_COL32(30, 32, 43, 130),
-            IM_COL32(20, 21, 28, 200), IM_COL32(244, 168, 150, 90), IM_COL32(10, 11, 15, 245),
-            IM_COL32(244, 168, 150, 200), IM_COL32(247, 237, 235, 245), IM_COL32(244, 168, 150, 235),
-            true, false
-        };
-    }
-    if (key == "magic") {
-        return {
-            IM_COL32(127, 158, 255, 255), IM_COL32(142, 45, 226, 255), IM_COL32(74, 0, 224, 255),
-            IM_COL32(127, 158, 255, 255), IM_COL32(142, 45, 226, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(13, 15, 36, 200), IM_COL32(21, 24, 56, 200), IM_COL32(237, 241, 255, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(128, 142, 199, 220), IM_COL32(21, 24, 56, 130),
-            IM_COL32(13, 15, 36, 200), IM_COL32(127, 158, 255, 90), IM_COL32(6, 7, 20, 245),
-            IM_COL32(127, 158, 255, 200), IM_COL32(237, 241, 255, 245), IM_COL32(127, 158, 255, 235),
-            true, true
-        };
-    }
-    if (key == "blossom") {
-        return {
-            IM_COL32(226, 208, 249, 255), IM_COL32(49, 119, 115, 255), IM_COL32(49, 119, 115, 255),
-            IM_COL32(226, 208, 249, 255), IM_COL32(49, 119, 115, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(22, 17, 33, 200), IM_COL32(34, 27, 48, 200), IM_COL32(247, 242, 253, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(158, 140, 174, 220), IM_COL32(34, 27, 48, 130),
-            IM_COL32(22, 17, 33, 200), IM_COL32(226, 208, 249, 90), IM_COL32(11, 8, 18, 245),
-            IM_COL32(226, 208, 249, 200), IM_COL32(247, 242, 253, 245), IM_COL32(226, 208, 249, 235),
-            true, false
-        };
-    }
-    if (key == "pastel") {
-        return {
-            IM_COL32(243, 155, 178, 255), IM_COL32(207, 196, 243, 255), IM_COL32(207, 196, 243, 255),
-            IM_COL32(243, 155, 178, 255), IM_COL32(207, 196, 243, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(24, 19, 30, 200), IM_COL32(36, 29, 43, 200), IM_COL32(251, 243, 246, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(168, 144, 157, 220), IM_COL32(36, 29, 43, 130),
-            IM_COL32(24, 19, 30, 200), IM_COL32(243, 155, 178, 90), IM_COL32(13, 10, 16, 245),
-            IM_COL32(243, 155, 178, 200), IM_COL32(251, 243, 246, 245), IM_COL32(243, 155, 178, 235),
-            true, false
-        };
-    }
-    if (key == "sunkist") {
-        return {
-            IM_COL32(242, 201, 76, 255), IM_COL32(242, 153, 74, 255), IM_COL32(242, 153, 74, 255),
-            IM_COL32(242, 201, 76, 255), IM_COL32(242, 153, 74, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(26, 21, 13, 200), IM_COL32(38, 32, 20, 200), IM_COL32(255, 249, 237, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(168, 150, 117, 220), IM_COL32(38, 32, 20, 130),
-            IM_COL32(26, 21, 13, 200), IM_COL32(242, 201, 76, 90), IM_COL32(14, 11, 7, 245),
-            IM_COL32(242, 201, 76, 200), IM_COL32(255, 249, 237, 245), IM_COL32(242, 201, 76, 235),
-            true, false
-        };
-    }
-    if (key == "nord") {
-        return {
-            IM_COL32(143, 188, 187, 255), IM_COL32(163, 190, 140, 255), IM_COL32(236, 239, 244, 255),
-            IM_COL32(143, 188, 187, 255), IM_COL32(163, 190, 140, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(18, 24, 31, 200), IM_COL32(27, 36, 46, 200), IM_COL32(236, 239, 244, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(123, 136, 155, 220), IM_COL32(27, 36, 46, 130),
-            IM_COL32(18, 24, 31, 200), IM_COL32(143, 188, 187, 90), IM_COL32(11, 14, 18, 245),
-            IM_COL32(143, 188, 187, 200), IM_COL32(236, 239, 244, 245), IM_COL32(143, 188, 187, 235),
-            true, true
-        };
-    }
-    if (key == "cherry") {
-        return {
-            IM_COL32(187, 55, 125, 255), IM_COL32(251, 211, 233, 255), IM_COL32(251, 211, 233, 255),
-            IM_COL32(187, 55, 125, 255), IM_COL32(251, 211, 233, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(28, 16, 24, 200), IM_COL32(43, 25, 37, 200), IM_COL32(252, 242, 247, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(168, 124, 147, 220), IM_COL32(43, 25, 37, 130),
-            IM_COL32(28, 16, 24, 200), IM_COL32(187, 55, 125, 90), IM_COL32(15, 8, 12, 245),
-            IM_COL32(187, 55, 125, 200), IM_COL32(252, 242, 247, 245), IM_COL32(187, 55, 125, 235),
-            true, false
-        };
-    }
-    if (key == "aubergine") {
-        return {
-            IM_COL32(170, 7, 107, 255), IM_COL32(97, 4, 95, 255), IM_COL32(97, 4, 95, 255),
-            IM_COL32(170, 7, 107, 255), IM_COL32(97, 4, 95, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(26, 12, 24, 200), IM_COL32(40, 19, 37, 200), IM_COL32(250, 235, 247, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(158, 110, 149, 220), IM_COL32(40, 19, 37, 130),
-            IM_COL32(26, 12, 24, 200), IM_COL32(170, 7, 107, 90), IM_COL32(14, 6, 13, 245),
-            IM_COL32(170, 7, 107, 200), IM_COL32(250, 235, 247, 245), IM_COL32(170, 7, 107, 235),
-            true, false
-        };
-    }
-    if (key == "snowy sky" || key == "snowysky" || key == "frost") {
-        return {
-            IM_COL32(1, 171, 179, 255), IM_COL32(18, 232, 232, 255), IM_COL32(234, 234, 234, 255),
-            IM_COL32(1, 171, 179, 255), IM_COL32(18, 232, 232, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(12, 24, 32, 200), IM_COL32(19, 36, 48, 200), IM_COL32(234, 248, 250, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(117, 162, 172, 220), IM_COL32(19, 36, 48, 130),
-            IM_COL32(12, 24, 32, 200), IM_COL32(1, 171, 179, 90), IM_COL32(6, 12, 16, 245),
-            IM_COL32(1, 171, 179, 200), IM_COL32(234, 248, 250, 245), IM_COL32(1, 171, 179, 235),
-            true, true
-        };
-    }
-
-    // Default = Slate (monochrome navy + coral accent)
-    return {
-        IM_COL32(199, 98, 90, 255), IM_COL32(199, 98, 90, 255), IM_COL32(199, 98, 90, 255),
-        IM_COL32(199, 98, 90, 255), IM_COL32(232, 234, 238, 255), IM_COL32(0, 0, 0, 200),
-        IM_COL32(18, 20, 26, 200), IM_COL32(24, 27, 34, 200), IM_COL32(232, 234, 238, 240),
-        IM_COL32(0, 0, 0, 200), IM_COL32(122, 130, 144, 220), IM_COL32(24, 27, 34, 130),
-        IM_COL32(18, 20, 26, 200), IM_COL32(199, 98, 90, 90), IM_COL32(232, 234, 238, 245),
-        IM_COL32(199, 98, 90, 200), IM_COL32(232, 234, 238, 245), IM_COL32(199, 98, 90, 235),
-        false, false
-    };
+static OverlayTheme ResolveOverlayTheme(const std::string& guiTheme) {
+    const std::string key = ToLowerAscii(guiTheme);
+    const aoko::ui::ThemePalette& p = aoko::ui::ResolveThemePalette(key);
+    OverlayTheme theme;
+    theme.accentPrimary = ThemeImU32FromPalette(p.accentPrimary);
+    theme.accentSecondary = ThemeImU32FromPalette(p.accentSecondary);
+    theme.accentTertiary = ThemeImU32FromPalette(p.accentTertiary);
+    theme.logoColor = ThemeImU32FromPalette(p.logoColor);
+    theme.logoSecondary = ThemeImU32FromPalette(p.logoSecondary);
+    theme.logoShadow = ThemeImU32FromPalette(p.logoShadow);
+    theme.moduleBg = ThemeImU32FromPalette(p.moduleBg);
+    theme.moduleBorder = ThemeImU32FromPalette(p.moduleBorder);
+    theme.moduleText = ThemeImU32FromPalette(p.moduleText);
+    theme.moduleTextShadow = ThemeImU32FromPalette(p.moduleTextShadow);
+    theme.moduleTagText = ThemeImU32FromPalette(p.moduleTagText);
+    theme.moduleMinimalBg = ThemeImU32FromPalette(p.moduleMinimalBg);
+    theme.moduleOutlinedBg = ThemeImU32FromPalette(p.moduleOutlinedBg);
+    theme.moduleGlassBorder = ThemeImU32FromPalette(p.moduleGlassBorder);
+    theme.moduleBoldText = ThemeImU32FromPalette(p.moduleBoldText);
+    theme.gtbBorder = ThemeImU32FromPalette(p.gtbBorder);
+    theme.gtbTitle = ThemeImU32FromPalette(p.gtbTitle);
+    theme.gtbRow = ThemeImU32FromPalette(p.gtbRow);
+    theme.isGradient = p.gradient;
+    theme.isTriColor = p.triColor;
+    return theme;
 }
 
 // Shared overlay UI theme derived from the modern theme table.
@@ -13168,109 +12995,21 @@ static bool WaitForOwnedThreadExit(HANDLE& handle, const char* name, DWORD timeo
 // ===================== LOGGER =====================
 static std::string g_logPath = "bridge_261_debug.log";
 
-static void Log(const std::string& msg) {
-    // Several threads log (render, state reader, scan worker, socket). Each call opens
-    // its own stream, so two concurrent appends interleaved mid-line and produced the
-    // torn fragments that made bridge_261_debug.log unreadable. The mutex is a leaf
-    // lock: nothing is acquired while it is held.
-    static Mutex s_logMutex;
-    LockGuard lk(s_logMutex);
-    std::ofstream out(g_logPath, std::ios_base::app);
-    out << msg << "\n";
+static void Log(const std::string& msg)
+{
+    lc::AppendLogLine(g_logPath, "", msg);
 }
 
 static void ObserveExclusiveResource(lc::ExclusiveResource resource,
-                                     lc::ExclusiveOwner owner) {
-    lc::ExclusiveResourceArbiter::Attempt attempt =
-        g_exclusiveArbiter.ObserveAttempt(resource, owner);
-    if (!attempt.conflict) return;
-
-    static std::atomic<DWORD> lastConflictLogMs(0);
-    const DWORD now = GetTickCount();
-    DWORD last = lastConflictLogMs.load(std::memory_order_relaxed);
-    if (now - last < 2000) return;
-    if (!lastConflictLogMs.compare_exchange_strong(last, now)) return;
-    Log(std::string("Resource conflict (shadow): ")
-        + lc::ExclusiveResourceName(resource) + " held by "
-        + lc::ExclusiveOwnerName(attempt.previous) + ", claimed by "
-        + lc::ExclusiveOwnerName(owner));
-}
-
-static bool NativePerfDiagnosticsEnabled()
+                                     lc::ExclusiveOwner owner)
 {
-    char value[16] = {};
-    const DWORD length = GetEnvironmentVariableA(
-        "AOKO_PERF_DIAGNOSTICS",
-        value,
-        static_cast<DWORD>(sizeof(value)));
-    if (length == 0 || length >= sizeof(value)) return false;
-    return std::strcmp(value, "1") == 0 ||
-        _stricmp(value, "true") == 0;
+    const std::string line =
+        lc::ExclusiveResourceConflictLine(g_exclusiveArbiter, resource, owner);
+    if (!line.empty()) Log(line);
 }
-
-static lc::NativePerfDiagnostics& GetNativePerfDiagnostics()
-{
-    static lc::NativePerfDiagnostics diagnostics(
-        NativePerfDiagnosticsEnabled(),
-        5000,
-        GetTickCount());
-    return diagnostics;
-}
-
-static void SetNativePerfDiagnosticsEnabled(bool enabled)
-{
-    GetNativePerfDiagnostics().SetEnabled(enabled, GetTickCount());
-}
-
-static unsigned long long NativePerfTimestamp()
-{
-    LARGE_INTEGER value = {};
-    QueryPerformanceCounter(&value);
-    return static_cast<unsigned long long>(value.QuadPart);
-}
-
-static void RecordNativePerfSince(
-    lc::NativePerfMetric metric,
-    unsigned long long started,
-    unsigned long long units = 0)
-{
-    lc::NativePerfDiagnostics& diagnostics = GetNativePerfDiagnostics();
-    if (!diagnostics.Enabled() || started == 0) return;
-    diagnostics.Record(metric, NativePerfTimestamp() - started, units);
-}
-
-class NativePerfScope
-{
-public:
-    explicit NativePerfScope(lc::NativePerfMetric metric)
-        : _metric(metric),
-          _started(GetNativePerfDiagnostics().Enabled()
-              ? NativePerfTimestamp()
-              : 0)
-    {
-    }
-
-    ~NativePerfScope()
-    {
-        RecordNativePerfSince(_metric, _started);
-    }
-
-private:
-    lc::NativePerfMetric _metric;
-    unsigned long long _started;
-};
 
 static void MaybeLogNativePerfDiagnostics()
 {
-    lc::NativePerfDiagnostics& diagnostics = GetNativePerfDiagnostics();
-    lc::NativePerfSummary summary;
-    if (!diagnostics.TryTakeSummary(GetTickCount(), summary)) return;
-
-    LARGE_INTEGER frequency = {};
-    QueryPerformanceFrequency(&frequency);
-    const double ticksToMs = frequency.QuadPart > 0
-        ? 1000.0 / static_cast<double>(frequency.QuadPart)
-        : 0.0;
     static const char* names[lc::PERF_METRIC_COUNT] = {
         "scanLoop",
         "playerScan",
@@ -13279,21 +13018,7 @@ static void MaybeLogNativePerfDiagnostics()
         "statePublish",
         "overlayRender"
     };
-
-    std::ostringstream line;
-    line << "[perf] family=modern window=" << summary.windowMs << "ms";
-    for (int i = 0; i < lc::PERF_METRIC_COUNT; ++i) {
-        const lc::NativePerfMetricSnapshot& metric = summary.metrics[i];
-        if (metric.count == 0) continue;
-        line << " " << names[i]
-             << "{count=" << metric.count
-             << ",totalMs=" << (metric.totalTicks * ticksToMs)
-             << ",maxMs=" << (metric.maxTicks * ticksToMs);
-        if (metric.units != 0)
-            line << ",units=" << metric.units;
-        line << "}";
-    }
-    Log(line.str());
+    lc::MaybeLogNativePerfDiagnostics(g_logPath, "", "modern", names);
 }
 
 static bool FileExistsA(const std::string& path) {
@@ -18678,7 +18403,7 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
     bool hadLivePlayer = false;
     while (IsBridgeRunning121()) {
         const unsigned long long scanLoopPerfStarted =
-            GetNativePerfDiagnostics().Enabled() ? NativePerfTimestamp() : 0;
+            lc::NativePerfDiagnosticsShared().Enabled() ? lc::NativePerfTimestamp() : 0;
         const DWORD nickHiderNow = GetTickCount();
         if (nickHiderNow - lastNickHiderRefreshMs >= 2000) {
             lastNickHiderRefreshMs = nickHiderNow;
@@ -18987,7 +18712,7 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
                         cfg.aimAssist || cfg.triggerbot);
                     if (entityProducerEnabled) {
                         if (lc::IsTelemetryIntervalDue(nowMs, lastPlayerScanMs, playerInterval)) {
-                            NativePerfScope playerScanPerf(lc::PERF_PLAYER_SCAN);
+                            lc::NativePerfScope playerScanPerf(lc::PERF_PLAYER_SCAN);
                             UpdatePlayerListOverlay(env);
                             lastPlayerScanMs = nowMs;
                         }
@@ -19008,14 +18733,14 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
                             lastChestEspScanMs,
                             lc::kChestEspScanIntervalMs);
                     if (chestEspScanEnabled && chestEspScanDue && chunkScanReady) {
-                        NativePerfScope chestScanPerf(lc::PERF_CHEST_SCAN);
+                        lc::NativePerfScope chestScanPerf(lc::PERF_CHEST_SCAN);
                         UpdateChestList(env);
                         lastChestEspScanMs = producerNowMs;
                     }
                     chestEspScanWasEnabled = chestEspScanEnabled;
 
                     if (cfg.blockEsp || cfg.bedPlates) {
-                        NativePerfScope sectionScanPerf(lc::PERF_BLOCK_SCAN);
+                        lc::NativePerfScope sectionScanPerf(lc::PERF_BLOCK_SCAN);
                         UpdateSectionChunkScans(env);
                     }
                 }
@@ -19082,7 +18807,7 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
             { LockGuard lkTnt(g_modernTntMutex); g_modernTntRecords.clear(); }
             ClearModernBetaOverlays(env);
         }
-        RecordNativePerfSince(lc::PERF_SCAN_LOOP, scanLoopPerfStarted);
+        lc::RecordNativePerfSince(lc::PERF_SCAN_LOOP, scanLoopPerfStarted);
         MaybeLogNativePerfDiagnostics();
         if (inWorldForSleep) {
             const DWORD sleepNow = GetTickCount();
@@ -19325,7 +19050,7 @@ static void RenderOverlayPanels(
     int winW,
     int winH) {
     if (!inWorld || IsWorldTransitionActive()) return;
-    NativePerfScope overlayPerf(lc::PERF_OVERLAY_RENDER);
+    lc::NativePerfScope overlayPerf(lc::PERF_OVERLAY_RENDER);
     TRACE261_PATH("overlay-render-active");
             ImDrawList* fg = ImGui::GetForegroundDrawList();
             ImGuiIO& io = ImGui::GetIO();
@@ -20601,71 +20326,53 @@ static void RenderOverlayPanels(
             bool renderModuleList = TRACE261_IF("renderModuleList", cfg.showModuleList);
             if (renderModuleList) {
                 static thread_local std::vector<aoko::ui::ModuleEntry> modEntries;
-                modEntries.clear();
-                if (modEntries.capacity() < 32) modEntries.reserve(32);
+                std::string cpsTag;
+                if (cfg.armed) cpsTag = aoko::ui::CpsTag(cfg.minCPS, cfg.maxCPS);
 
-                auto pushMod = [&](const std::string& name, const std::string& tag = "") {
-                    if (name.empty()) return;
-                    modEntries.push_back(aoko::ui::ModuleEntry(name, tag, 0));
-                    aoko::ui::ModuleEntry& e = modEntries.back();
-                    e.nameW = ImGui::CalcTextSize(name.c_str()).x;
-                    e.tagW = tag.empty() ? 0.0f : ImGui::CalcTextSize(tag.c_str()).x;
-                    e.sortW = e.nameW + (tag.empty() ? 0.0f : e.tagW * 0.82f + 14.0f);
+                const aoko::ui::ModuleEntryState mods[] = {
+                    { cfg.armed,               "Autoclicker",      cpsTag.c_str() },
+                    { cfg.clickInChests,       "Click in Chests",  nullptr },
+                    { cfg.closestPlayer,       "Closest Player",   nullptr },
+                    { cfg.fightStatus,         "Fight Status",     nullptr },
+                    { cfg.rightClick,          "Rightclick",       nullptr },
+                    { cfg.aimAssist,           "Aim Assist",       nullptr },
+                    { cfg.triggerbot,          "Triggerbot",       nullptr },
+                    { cfg.killAura,            "Kill Aura",        nullptr },
+                    { cfg.speedBridge,         "SpeedBridge",      nullptr },
+                    { cfg.autoRodEnabled,      "Auto Rod",         nullptr },
+                    { cfg.throwpotEnabled,     "Throwpot",         nullptr },
+                    { cfg.autoHealEnabled,     "AutoHeal",         nullptr },
+                    { cfg.autoToolEnabled,     "AutoTool",         nullptr },
+                    { cfg.chestStealer,        "Chest Stealer",    nullptr },
+                    { cfg.refill,              "Refill",           nullptr },
+                    { cfg.chestEsp,            "Chest ESP",        nullptr },
+                    { cfg.blockEsp,            "Block ESP",        nullptr },
+                    { cfg.nametags,            "Nametags",         nullptr },
+                    { cfg.nickHiderEnabled,    "Nick Hider",       nullptr },
+                    { cfg.gtbHelper,           "GTB Helper",       nullptr },
+                    { cfg.pixelPartyAssist,    "Pixel Party",      nullptr },
+                    { cfg.jitter,              "Jitter",           nullptr },
+                    { cfg.breakBlocks,         "Break Blocks",     nullptr },
+                    { cfg.reachEnabled,        "Reach",            nullptr },
+                    { cfg.velocityEnabled,     "Velocity",         nullptr },
+                    { cfg.autoTotemEnabled,    "AutoTotem",        nullptr },
+                    { cfg.antiDebuffEnabled,   "AntiDebuff",       nullptr },
+                    { cfg.bedPlates,           "BedPlates",        nullptr },
+                    { cfg.fireballWarning,     "Fireball Warning", nullptr },
+                    { cfg.fastPlace,           "Fast Place",       nullptr },
+                    { cfg.noHurtCam,           "No Hurt Cam",      nullptr },
+                    { cfg.sprint,              "Sprint",           nullptr },
+                    { cfg.tntTimer,            "TNT Timer",        nullptr },
+                    { cfg.wTap,                "WTap",             nullptr },
+                    { cfg.jumpReset,           "Jump Reset",       nullptr },
+                    { cfg.hitSelect,           "Hit Select",       nullptr },
+                    { cfg.trajectories,        "Trajectories",     nullptr },
+                    { cfg.murderMystery,       "Murder Mystery",   nullptr },
+                    { cfg.breakProgress,       "Break Progress",   nullptr },
+                    { cfg.hitDelayFixEnabled,  "Hit Delay Fix",    nullptr },
                 };
+                aoko::ui::BuildModuleEntries(modEntries, mods, sizeof(mods) / sizeof(mods[0]));
 
-                if (cfg.armed) {
-                    int lo = (int)cfg.minCPS;
-                    int hi = (int)cfg.maxCPS;
-                    if (hi < lo) std::swap(hi, lo);
-                    char tagBuf[32];
-                    snprintf(tagBuf, sizeof(tagBuf), "%d-%d", lo, hi);
-                    pushMod("Autoclicker", tagBuf);
-                }
-                if (cfg.clickInChests) pushMod("Click in Chests");
-                if (cfg.closestPlayer) pushMod("Closest Player");
-                if (cfg.fightStatus)   pushMod("Fight Status");
-                if (cfg.rightClick)    pushMod("Rightclick");
-                if (cfg.aimAssist)     pushMod("Aim Assist");
-                if (cfg.triggerbot)    pushMod("Triggerbot");
-                if (cfg.killAura)      pushMod("Kill Aura");
-                if (cfg.speedBridge)   pushMod("SpeedBridge");
-                if (cfg.autoRodEnabled) pushMod("Auto Rod");
-                if (cfg.throwpotEnabled) pushMod("Throwpot");
-                if (cfg.autoHealEnabled) pushMod("AutoHeal");
-                if (cfg.autoToolEnabled) pushMod("AutoTool");
-                if (cfg.chestStealer)  pushMod("Chest Stealer");
-                if (cfg.refill)        pushMod("Refill");
-                if (cfg.chestEsp)      pushMod("Chest ESP");
-                if (cfg.blockEsp)      pushMod("Block ESP");
-                if (cfg.nametags)      pushMod("Nametags");
-                if (cfg.nickHiderEnabled) pushMod("Nick Hider");
-                if (cfg.gtbHelper)     pushMod("GTB Helper");
-                if (cfg.pixelPartyAssist) pushMod("Pixel Party");
-                if (cfg.jitter)        pushMod("Jitter");
-                if (cfg.breakBlocks)   pushMod("Break Blocks");
-                if (cfg.reachEnabled)  pushMod("Reach");
-                if (cfg.velocityEnabled) pushMod("Velocity");
-                if (cfg.autoTotemEnabled) pushMod("AutoTotem");
-                if (cfg.antiDebuffEnabled) pushMod("AntiDebuff");
-                if (cfg.bedPlates)     pushMod("BedPlates");
-                if (cfg.fireballWarning) pushMod("Fireball Warning");
-                if (cfg.fastPlace)     pushMod("Fast Place");
-                if (cfg.noHurtCam)     pushMod("No Hurt Cam");
-                if (cfg.sprint)        pushMod("Sprint");
-                if (cfg.tntTimer)      pushMod("TNT Timer");
-                if (cfg.wTap)          pushMod("WTap");
-                if (cfg.jumpReset)     pushMod("Jump Reset");
-                if (cfg.hitSelect)     pushMod("Hit Select");
-                if (cfg.trajectories)  pushMod("Trajectories");
-                if (cfg.murderMystery) pushMod("Murder Mystery");
-                if (cfg.breakProgress) pushMod("Break Progress");
-                if (cfg.hitDelayFixEnabled) pushMod("Hit Delay Fix");
-
-                std::sort(modEntries.begin(), modEntries.end(),
-                    [](const aoko::ui::ModuleEntry& a, const aoko::ui::ModuleEntry& b) {
-                        if (a.sortW != b.sortW) return a.sortW > b.sortW;
-                        return a.name < b.name;
-                    });
                 aoko::ui::Theme accentTheme = BuildOverlayUiTheme(overlayTheme);
                 for (size_t i = 0; i < modEntries.size(); ++i) {
                     const float t = modEntries.size() > 1
@@ -21306,7 +21013,7 @@ glfw_done:;
             // Send state
             {
                 const unsigned long long statePublishPerfStarted =
-                    GetNativePerfDiagnostics().Enabled() ? NativePerfTimestamp() : 0;
+                    lc::NativePerfDiagnosticsShared().Enabled() ? lc::NativePerfTimestamp() : 0;
                 std::string sn;
                 std::string actionBar;
                 bool jniGui;
@@ -21591,7 +21298,7 @@ glfw_done:;
                 }
                 state += "}\n";
                 if (lc::SendJsonLine(cli, state) < 0) break;
-                RecordNativePerfSince(
+                lc::RecordNativePerfSince(
                     lc::PERF_STATE_PUBLISH,
                     statePublishPerfStarted,
                     static_cast<unsigned long long>(state.size()));

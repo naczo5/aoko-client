@@ -52,6 +52,7 @@
 #include "kill_aura_core.h"
 #include "kill_aura_premotion.h"
 #include "native_perf_diagnostics.h"
+#include "bridge_log.h"
 #include "telemetry_schedule.h"
 #include "mc_overlay_font.h"
 #include "jni_core/scoped_env.h"
@@ -1250,108 +1251,17 @@ void InitLogPath(HMODULE hModule) {
 }
 
 void Log(const std::string& msg) {
-    // Several threads log (render, state reader, scan worker, socket). Each call opens
-    // its own stream, so two concurrent appends interleaved mid-line and produced the
-    // torn fragments ("18 player/ClientLevel;") that made bridge_debug.log unreadable.
-    // The mutex is a leaf lock: nothing is acquired while it is held.
-    static Mutex s_logMutex;
-    LockGuard lk(s_logMutex);
-    std::ofstream f(g_logPath.c_str(), std::ios_base::app);
-    f << "[Bridge] " << msg << std::endl;
+    lc::AppendLogLine(g_logPath, "[Bridge] ", msg);
 }
 
 static void ObserveExclusiveResource(lc::ExclusiveResource resource,
                                      lc::ExclusiveOwner owner) {
-    lc::ExclusiveResourceArbiter::Attempt attempt =
-        g_exclusiveArbiter.ObserveAttempt(resource, owner);
-    if (!attempt.conflict) return;
-
-    static std::atomic<DWORD> lastConflictLogMs(0);
-    const DWORD now = GetTickCount();
-    DWORD last = lastConflictLogMs.load(std::memory_order_relaxed);
-    if (now - last < 2000) return;
-    if (!lastConflictLogMs.compare_exchange_strong(last, now)) return;
-    Log(std::string("Resource conflict (shadow): ")
-        + lc::ExclusiveResourceName(resource) + " held by "
-        + lc::ExclusiveOwnerName(attempt.previous) + ", claimed by "
-        + lc::ExclusiveOwnerName(owner));
+    const std::string line =
+        lc::ExclusiveResourceConflictLine(g_exclusiveArbiter, resource, owner);
+    if (!line.empty()) Log(line);
 }
 
-static bool NativePerfDiagnosticsEnabled()
-{
-    char value[16] = {};
-    const DWORD length = GetEnvironmentVariableA(
-        "AOKO_PERF_DIAGNOSTICS",
-        value,
-        static_cast<DWORD>(sizeof(value)));
-    if (length == 0 || length >= sizeof(value)) return false;
-    return std::strcmp(value, "1") == 0 ||
-        _stricmp(value, "true") == 0;
-}
-
-static lc::NativePerfDiagnostics& GetNativePerfDiagnostics()
-{
-    static lc::NativePerfDiagnostics diagnostics(
-        NativePerfDiagnosticsEnabled(),
-        5000,
-        GetTickCount());
-    return diagnostics;
-}
-
-static void SetNativePerfDiagnosticsEnabled(bool enabled)
-{
-    GetNativePerfDiagnostics().SetEnabled(enabled, GetTickCount());
-}
-
-static unsigned long long NativePerfTimestamp()
-{
-    LARGE_INTEGER value = {};
-    QueryPerformanceCounter(&value);
-    return static_cast<unsigned long long>(value.QuadPart);
-}
-
-static void RecordNativePerfSince(
-    lc::NativePerfMetric metric,
-    unsigned long long started,
-    unsigned long long units = 0)
-{
-    lc::NativePerfDiagnostics& diagnostics = GetNativePerfDiagnostics();
-    if (!diagnostics.Enabled() || started == 0) return;
-    diagnostics.Record(metric, NativePerfTimestamp() - started, units);
-}
-
-class NativePerfScope
-{
-public:
-    explicit NativePerfScope(lc::NativePerfMetric metric)
-        : _metric(metric),
-          _started(GetNativePerfDiagnostics().Enabled()
-              ? NativePerfTimestamp()
-              : 0)
-    {
-    }
-
-    ~NativePerfScope()
-    {
-        RecordNativePerfSince(_metric, _started);
-    }
-
-private:
-    lc::NativePerfMetric _metric;
-    unsigned long long _started;
-};
-
-static void MaybeLogNativePerfDiagnostics()
-{
-    lc::NativePerfDiagnostics& diagnostics = GetNativePerfDiagnostics();
-    lc::NativePerfSummary summary;
-    if (!diagnostics.TryTakeSummary(GetTickCount(), summary)) return;
-
-    LARGE_INTEGER frequency = {};
-    QueryPerformanceFrequency(&frequency);
-    const double ticksToMs = frequency.QuadPart > 0
-        ? 1000.0 / static_cast<double>(frequency.QuadPart)
-        : 0.0;
+static void MaybeLogNativePerfDiagnostics() {
     static const char* names[lc::PERF_METRIC_COUNT] = {
         "stateScan",
         "playerRenderScan",
@@ -1360,21 +1270,7 @@ static void MaybeLogNativePerfDiagnostics()
         "statePublish",
         "overlayRender"
     };
-
-    std::ostringstream line;
-    line << "[perf] family=legacy window=" << summary.windowMs << "ms";
-    for (int i = 0; i < lc::PERF_METRIC_COUNT; ++i) {
-        const lc::NativePerfMetricSnapshot& metric = summary.metrics[i];
-        if (metric.count == 0) continue;
-        line << " " << names[i]
-             << "{count=" << metric.count
-             << ",totalMs=" << (metric.totalTicks * ticksToMs)
-             << ",maxMs=" << (metric.maxTicks * ticksToMs);
-        if (metric.units != 0)
-            line << ",units=" << metric.units;
-        line << "}";
-    }
-    Log(line.str());
+    lc::MaybeLogNativePerfDiagnostics(g_logPath, "[Bridge] ", "legacy", names);
 }
 
 static void TraceValue(const char* fn, const char* key, const std::string& value) {
@@ -12325,189 +12221,32 @@ static Color4 LerpColor4(const Color4& a, const Color4& b, float t) {
     return c;
 }
 
+static Color4 ThemeColor4FromPalette(const aoko::ui::ThemeRgba& color) {
+    return MakeColor4(color.r, color.g, color.b, color.a);
+}
+
 static OverlayTheme ResolveOverlayTheme(const std::string& guiTheme) {
-    std::string key = ToLowerAscii(guiTheme);
-
-    if (key == "ink") {
-        return {
-            MakeColor4(176, 182, 192, 255), MakeColor4(176, 182, 192, 255), MakeColor4(176, 182, 192, 255),
-            MakeColor4(176, 182, 192, 255), MakeColor4(232, 234, 238, 255), MakeColor4(0, 0, 0, 200),
-            MakeColor4(16, 17, 21, 200), MakeColor4(22, 24, 28, 200), MakeColor4(232, 234, 238, 240),
-            MakeColor4(0, 0, 0, 200), MakeColor4(122, 130, 143, 220), MakeColor4(22, 24, 28, 130),
-            MakeColor4(16, 17, 21, 200), MakeColor4(176, 182, 192, 90), MakeColor4(232, 234, 238, 245),
-            false, false
-        };
-    }
-    if (key == "graphite") {
-        return {
-            MakeColor4(184, 155, 130, 255), MakeColor4(184, 155, 130, 255), MakeColor4(184, 155, 130, 255),
-            MakeColor4(184, 155, 130, 255), MakeColor4(232, 232, 234, 255), MakeColor4(0, 0, 0, 200),
-            MakeColor4(19, 19, 22, 200), MakeColor4(25, 25, 28, 200), MakeColor4(232, 232, 234, 240),
-            MakeColor4(0, 0, 0, 200), MakeColor4(130, 130, 126, 220), MakeColor4(25, 25, 28, 130),
-            MakeColor4(19, 19, 22, 200), MakeColor4(184, 155, 130, 90), MakeColor4(232, 232, 234, 245),
-            false, false
-        };
-    }
-    if (key == "steel") {
-        return {
-            MakeColor4(107, 141, 171, 255), MakeColor4(107, 141, 171, 255), MakeColor4(107, 141, 171, 255),
-            MakeColor4(107, 141, 171, 255), MakeColor4(229, 232, 238, 255), MakeColor4(0, 0, 0, 200),
-            MakeColor4(15, 18, 24, 200), MakeColor4(22, 26, 33, 200), MakeColor4(229, 232, 238, 240),
-            MakeColor4(0, 0, 0, 200), MakeColor4(114, 134, 160, 220), MakeColor4(22, 26, 33, 130),
-            MakeColor4(15, 18, 24, 200), MakeColor4(107, 141, 171, 90), MakeColor4(229, 232, 238, 245),
-            false, false
-        };
-    }
-    if (key == "blend") {
-        return {
-            MakeColor4(71, 148, 253, 255), MakeColor4(71, 253, 160, 255), MakeColor4(71, 253, 160, 255),
-            MakeColor4(71, 148, 253, 255), MakeColor4(71, 253, 160, 255), MakeColor4(0, 0, 0, 200),
-            MakeColor4(13, 20, 36, 200), MakeColor4(19, 30, 51, 200), MakeColor4(237, 243, 247, 240),
-            MakeColor4(0, 0, 0, 200), MakeColor4(123, 148, 181, 220), MakeColor4(19, 30, 51, 130),
-            MakeColor4(13, 20, 36, 200), MakeColor4(71, 148, 253, 90), MakeColor4(5, 11, 23, 245),
-            true, false
-        };
-    }
-    if (key == "lush") {
-        return {
-            MakeColor4(168, 224, 99, 255), MakeColor4(86, 171, 47, 255), MakeColor4(86, 171, 47, 255),
-            MakeColor4(168, 224, 99, 255), MakeColor4(86, 171, 47, 255), MakeColor4(0, 0, 0, 200),
-            MakeColor4(15, 23, 16, 200), MakeColor4(23, 36, 26, 200), MakeColor4(238, 245, 238, 240),
-            MakeColor4(0, 0, 0, 200), MakeColor4(122, 156, 125, 220), MakeColor4(23, 36, 26, 130),
-            MakeColor4(15, 23, 16, 200), MakeColor4(168, 224, 99, 90), MakeColor4(6, 13, 8, 245),
-            true, false
-        };
-    }
-    if (key == "water" || key == "ocean") {
-        return {
-            MakeColor4(12, 232, 199, 255), MakeColor4(12, 163, 232, 255), MakeColor4(12, 163, 232, 255),
-            MakeColor4(12, 232, 199, 255), MakeColor4(12, 163, 232, 255), MakeColor4(0, 0, 0, 200),
-            MakeColor4(11, 22, 36, 200), MakeColor4(16, 33, 54, 200), MakeColor4(234, 247, 248, 240),
-            MakeColor4(0, 0, 0, 200), MakeColor4(112, 156, 184, 220), MakeColor4(16, 33, 54, 130),
-            MakeColor4(11, 22, 36, 200), MakeColor4(12, 232, 199, 90), MakeColor4(5, 11, 18, 245),
-            true, false
-        };
-    }
-    if (key == "lime water" || key == "limewater") {
-        return {
-            MakeColor4(18, 255, 247, 255), MakeColor4(179, 255, 171, 255), MakeColor4(179, 255, 171, 255),
-            MakeColor4(18, 255, 247, 255), MakeColor4(179, 255, 171, 255), MakeColor4(0, 0, 0, 200),
-            MakeColor4(11, 27, 27, 200), MakeColor4(17, 40, 40, 200), MakeColor4(240, 250, 249, 240),
-            MakeColor4(0, 0, 0, 200), MakeColor4(112, 165, 160, 220), MakeColor4(17, 40, 40, 130),
-            MakeColor4(11, 27, 27, 200), MakeColor4(18, 255, 247, 90), MakeColor4(4, 12, 11, 245),
-            true, false
-        };
-    }
-    if (key == "digital horizon" || key == "digitalhorizon") {
-        return {
-            MakeColor4(95, 195, 228, 255), MakeColor4(229, 93, 135, 255), MakeColor4(229, 93, 135, 255),
-            MakeColor4(95, 195, 228, 255), MakeColor4(229, 93, 135, 255), MakeColor4(0, 0, 0, 200),
-            MakeColor4(18, 19, 36, 200), MakeColor4(27, 29, 51, 200), MakeColor4(243, 237, 245, 240),
-            MakeColor4(0, 0, 0, 200), MakeColor4(142, 127, 168, 220), MakeColor4(27, 29, 51, 130),
-            MakeColor4(18, 19, 36, 200), MakeColor4(95, 195, 228, 90), MakeColor4(9, 10, 20, 245),
-            true, false
-        };
-    }
-    if (key == "coral") {
-        return {
-            MakeColor4(244, 168, 150, 255), MakeColor4(52, 133, 151, 255), MakeColor4(52, 133, 151, 255),
-            MakeColor4(244, 168, 150, 255), MakeColor4(52, 133, 151, 255), MakeColor4(0, 0, 0, 200),
-            MakeColor4(20, 21, 28, 200), MakeColor4(30, 32, 43, 200), MakeColor4(247, 237, 235, 240),
-            MakeColor4(0, 0, 0, 200), MakeColor4(160, 135, 133, 220), MakeColor4(30, 32, 43, 130),
-            MakeColor4(20, 21, 28, 200), MakeColor4(244, 168, 150, 90), MakeColor4(10, 11, 15, 245),
-            true, false
-        };
-    }
-    if (key == "magic") {
-        return {
-            MakeColor4(127, 158, 255, 255), MakeColor4(142, 45, 226, 255), MakeColor4(74, 0, 224, 255),
-            MakeColor4(127, 158, 255, 255), MakeColor4(142, 45, 226, 255), MakeColor4(0, 0, 0, 200),
-            MakeColor4(13, 15, 36, 200), MakeColor4(21, 24, 56, 200), MakeColor4(237, 241, 255, 240),
-            MakeColor4(0, 0, 0, 200), MakeColor4(128, 142, 199, 220), MakeColor4(21, 24, 56, 130),
-            MakeColor4(13, 15, 36, 200), MakeColor4(127, 158, 255, 90), MakeColor4(6, 7, 20, 245),
-            true, true
-        };
-    }
-    if (key == "blossom") {
-        return {
-            MakeColor4(226, 208, 249, 255), MakeColor4(49, 119, 115, 255), MakeColor4(49, 119, 115, 255),
-            MakeColor4(226, 208, 249, 255), MakeColor4(49, 119, 115, 255), MakeColor4(0, 0, 0, 200),
-            MakeColor4(22, 17, 33, 200), MakeColor4(34, 27, 48, 200), MakeColor4(247, 242, 253, 240),
-            MakeColor4(0, 0, 0, 200), MakeColor4(158, 140, 174, 220), MakeColor4(34, 27, 48, 130),
-            MakeColor4(22, 17, 33, 200), MakeColor4(226, 208, 249, 90), MakeColor4(11, 8, 18, 245),
-            true, false
-        };
-    }
-    if (key == "pastel") {
-        return {
-            MakeColor4(243, 155, 178, 255), MakeColor4(207, 196, 243, 255), MakeColor4(207, 196, 243, 255),
-            MakeColor4(243, 155, 178, 255), MakeColor4(207, 196, 243, 255), MakeColor4(0, 0, 0, 200),
-            MakeColor4(24, 19, 30, 200), MakeColor4(36, 29, 43, 200), MakeColor4(251, 243, 246, 240),
-            MakeColor4(0, 0, 0, 200), MakeColor4(168, 144, 157, 220), MakeColor4(36, 29, 43, 130),
-            MakeColor4(24, 19, 30, 200), MakeColor4(243, 155, 178, 90), MakeColor4(13, 10, 16, 245),
-            true, false
-        };
-    }
-    if (key == "sunkist") {
-        return {
-            MakeColor4(242, 201, 76, 255), MakeColor4(242, 153, 74, 255), MakeColor4(242, 153, 74, 255),
-            MakeColor4(242, 201, 76, 255), MakeColor4(242, 153, 74, 255), MakeColor4(0, 0, 0, 200),
-            MakeColor4(26, 21, 13, 200), MakeColor4(38, 32, 20, 200), MakeColor4(255, 249, 237, 240),
-            MakeColor4(0, 0, 0, 200), MakeColor4(168, 150, 117, 220), MakeColor4(38, 32, 20, 130),
-            MakeColor4(26, 21, 13, 200), MakeColor4(242, 201, 76, 90), MakeColor4(14, 11, 7, 245),
-            true, false
-        };
-    }
-    if (key == "nord") {
-        return {
-            MakeColor4(143, 188, 187, 255), MakeColor4(163, 190, 140, 255), MakeColor4(236, 239, 244, 255),
-            MakeColor4(143, 188, 187, 255), MakeColor4(163, 190, 140, 255), MakeColor4(0, 0, 0, 200),
-            MakeColor4(18, 24, 31, 200), MakeColor4(27, 36, 46, 200), MakeColor4(236, 239, 244, 240),
-            MakeColor4(0, 0, 0, 200), MakeColor4(123, 136, 155, 220), MakeColor4(27, 36, 46, 130),
-            MakeColor4(18, 24, 31, 200), MakeColor4(143, 188, 187, 90), MakeColor4(11, 14, 18, 245),
-            true, true
-        };
-    }
-    if (key == "cherry") {
-        return {
-            MakeColor4(187, 55, 125, 255), MakeColor4(251, 211, 233, 255), MakeColor4(251, 211, 233, 255),
-            MakeColor4(187, 55, 125, 255), MakeColor4(251, 211, 233, 255), MakeColor4(0, 0, 0, 200),
-            MakeColor4(28, 16, 24, 200), MakeColor4(43, 25, 37, 200), MakeColor4(252, 242, 247, 240),
-            MakeColor4(0, 0, 0, 200), MakeColor4(168, 124, 147, 220), MakeColor4(43, 25, 37, 130),
-            MakeColor4(28, 16, 24, 200), MakeColor4(187, 55, 125, 90), MakeColor4(15, 8, 12, 245),
-            true, false
-        };
-    }
-    if (key == "aubergine") {
-        return {
-            MakeColor4(170, 7, 107, 255), MakeColor4(97, 4, 95, 255), MakeColor4(97, 4, 95, 255),
-            MakeColor4(170, 7, 107, 255), MakeColor4(97, 4, 95, 255), MakeColor4(0, 0, 0, 200),
-            MakeColor4(26, 12, 24, 200), MakeColor4(40, 19, 37, 200), MakeColor4(250, 235, 247, 240),
-            MakeColor4(0, 0, 0, 200), MakeColor4(158, 110, 149, 220), MakeColor4(40, 19, 37, 130),
-            MakeColor4(26, 12, 24, 200), MakeColor4(170, 7, 107, 90), MakeColor4(14, 6, 13, 245),
-            true, false
-        };
-    }
-    if (key == "snowy sky" || key == "snowysky" || key == "frost") {
-        return {
-            MakeColor4(1, 171, 179, 255), MakeColor4(18, 232, 232, 255), MakeColor4(234, 234, 234, 255),
-            MakeColor4(1, 171, 179, 255), MakeColor4(18, 232, 232, 255), MakeColor4(0, 0, 0, 200),
-            MakeColor4(12, 24, 32, 200), MakeColor4(19, 36, 48, 200), MakeColor4(234, 248, 250, 240),
-            MakeColor4(0, 0, 0, 200), MakeColor4(117, 162, 172, 220), MakeColor4(19, 36, 48, 130),
-            MakeColor4(12, 24, 32, 200), MakeColor4(1, 171, 179, 90), MakeColor4(6, 12, 16, 245),
-            true, true
-        };
-    }
-
-    // Default = Slate (monochrome navy + coral accent)
-    return {
-        MakeColor4(199, 98, 90, 255), MakeColor4(199, 98, 90, 255), MakeColor4(199, 98, 90, 255),
-        MakeColor4(199, 98, 90, 255), MakeColor4(232, 234, 238, 255), MakeColor4(0, 0, 0, 200),
-        MakeColor4(18, 20, 26, 200), MakeColor4(24, 27, 34, 200), MakeColor4(232, 234, 238, 240),
-        MakeColor4(0, 0, 0, 200), MakeColor4(122, 130, 144, 220), MakeColor4(24, 27, 34, 130),
-        MakeColor4(18, 20, 26, 200), MakeColor4(199, 98, 90, 90), MakeColor4(232, 234, 238, 245),
-        false, false
-    };
+    const std::string key = ToLowerAscii(guiTheme);
+    const aoko::ui::ThemePalette& p = aoko::ui::ResolveThemePalette(key);
+    OverlayTheme theme;
+    theme.accentPrimary = ThemeColor4FromPalette(p.accentPrimary);
+    theme.accentSecondary = ThemeColor4FromPalette(p.accentSecondary);
+    theme.accentTertiary = ThemeColor4FromPalette(p.accentTertiary);
+    theme.logoColor = ThemeColor4FromPalette(p.logoColor);
+    theme.logoSecondary = ThemeColor4FromPalette(p.logoSecondary);
+    theme.logoShadow = ThemeColor4FromPalette(p.logoShadow);
+    theme.moduleBg = ThemeColor4FromPalette(p.moduleBg);
+    theme.moduleBorder = ThemeColor4FromPalette(p.moduleBorder);
+    theme.moduleText = ThemeColor4FromPalette(p.moduleText);
+    theme.moduleTextShadow = ThemeColor4FromPalette(p.moduleTextShadow);
+    theme.moduleTagText = ThemeColor4FromPalette(p.moduleTagText);
+    theme.moduleMinimalBg = ThemeColor4FromPalette(p.moduleMinimalBg);
+    theme.moduleOutlinedBg = ThemeColor4FromPalette(p.moduleOutlinedBg);
+    theme.moduleGlassBorder = ThemeColor4FromPalette(p.moduleGlassBorder);
+    theme.moduleBoldText = ThemeColor4FromPalette(p.moduleBoldText);
+    theme.isGradient = p.gradient;
+    theme.isTriColor = p.triColor;
+    return theme;
 }
 
 // Shared overlay UI theme derived from the legacy theme table.
@@ -13181,70 +12920,52 @@ void RenderHUD(
 
     // ── Signature watermark + module list ──────────────────────────────
     static thread_local std::vector<aoko::ui::ModuleEntry> modEntries;
-    modEntries.clear();
-    if (modEntries.capacity() < 32) modEntries.reserve(32);
+    std::string cpsTag;
+    if (cfg.armed) cpsTag = aoko::ui::CpsTag(cfg.minCPS, cfg.maxCPS);
 
-    auto pushMod = [&](const std::string& name, const std::string& tag = "") {
-        if (name.empty()) return;
-        modEntries.push_back(aoko::ui::ModuleEntry(name, tag, 0));
-        aoko::ui::ModuleEntry& e = modEntries.back();
-        e.nameW = ImGui::CalcTextSize(name.c_str()).x;
-        e.tagW = tag.empty() ? 0.0f : ImGui::CalcTextSize(tag.c_str()).x;
-        e.sortW = e.nameW + (tag.empty() ? 0.0f : e.tagW * 0.82f + 14.0f);
+    const aoko::ui::ModuleEntryState mods[] = {
+        { cfg.armed,               "Autoclicker",      cpsTag.c_str() },
+        { cfg.clickInChests,       "Click in Chests",  nullptr },
+        { cfg.closestPlayerInfo,   "Closest Player",   nullptr },
+        { cfg.fightStatus,         "Fight Status",     nullptr },
+        { cfg.rightClick,          "Rightclick",       nullptr },
+        { cfg.aimAssist,           "Aim Assist",       nullptr },
+        { cfg.triggerbot,          "Triggerbot",       nullptr },
+        { cfg.killAura,            "Kill Aura",        nullptr },
+        { cfg.speedBridge,         "SpeedBridge",      nullptr },
+        { cfg.autoRodEnabled,      "Auto Rod",         nullptr },
+        { cfg.throwpotEnabled,     "Throwpot",         nullptr },
+        { cfg.autoHealEnabled,     "AutoHeal",         nullptr },
+        { cfg.autoToolEnabled,     "AutoTool",         nullptr },
+        { cfg.chestEsp,            "Chest ESP",        nullptr },
+        { cfg.blockEsp,            "Block ESP",        nullptr },
+        { cfg.chestStealer,        "Chest Stealer",    nullptr },
+        { cfg.refill,              "Refill",           nullptr },
+        { cfg.nametags,            "Nametags",         nullptr },
+        { cfg.nickHiderEnabled,    "Nick Hider",       nullptr },
+        { cfg.gtbHelper,           "GTB Helper",       nullptr },
+        { cfg.pixelPartyAssist,    "Pixel Party",      nullptr },
+        { cfg.jitter,              "Jitter",           nullptr },
+        { cfg.breakBlocks,         "Break Blocks",     nullptr },
+        { cfg.reachEnabled,        "Reach",            nullptr },
+        { cfg.velocityEnabled,     "Velocity",         nullptr },
+        { cfg.antiDebuffEnabled,   "AntiDebuff",       nullptr },
+        { cfg.bedPlates,           "BedPlates",        nullptr },
+        { cfg.fireballWarning,     "Fireball Warning", nullptr },
+        { cfg.fastPlace,           "Fast Place",       nullptr },
+        { cfg.noHurtCam,           "No Hurt Cam",      nullptr },
+        { cfg.sprint,              "Sprint",           nullptr },
+        { cfg.tntTimer,            "TNT Timer",        nullptr },
+        { cfg.wTap,                "WTap",             nullptr },
+        { cfg.jumpReset,           "Jump Reset",       nullptr },
+        { cfg.hitSelect,           "Hit Select",       nullptr },
+        { cfg.trajectories,        "Trajectories",     nullptr },
+        { cfg.murderMystery,       "Murder Mystery",   nullptr },
+        { cfg.breakProgress,       "Break Progress",   nullptr },
+        { cfg.hitDelayFixEnabled,  "Hit Delay Fix",    nullptr },
     };
+    aoko::ui::BuildModuleEntries(modEntries, mods, sizeof(mods) / sizeof(mods[0]));
 
-    if (cfg.armed) {
-        int lo = (int)cfg.minCPS;
-        int hi = (int)cfg.maxCPS;
-        if (hi < lo) std::swap(hi, lo);
-        char tagBuf[32];
-        snprintf(tagBuf, sizeof(tagBuf), "%d-%d", lo, hi);
-        pushMod("Autoclicker", tagBuf);
-    }
-    if (cfg.clickInChests)     pushMod("Click in Chests");
-    if (cfg.closestPlayerInfo) pushMod("Closest Player");
-    if (cfg.fightStatus)       pushMod("Fight Status");
-    if (cfg.rightClick)        pushMod("Rightclick");
-    if (cfg.aimAssist)         pushMod("Aim Assist");
-    if (cfg.triggerbot)        pushMod("Triggerbot");
-    if (cfg.killAura)          pushMod("Kill Aura");
-    if (cfg.speedBridge)       pushMod("SpeedBridge");
-    if (cfg.autoRodEnabled)    pushMod("Auto Rod");
-    if (cfg.throwpotEnabled)   pushMod("Throwpot");
-    if (cfg.autoHealEnabled)   pushMod("AutoHeal");
-    if (cfg.autoToolEnabled)   pushMod("AutoTool");
-    if (cfg.chestEsp)          pushMod("Chest ESP");
-    if (cfg.blockEsp)          pushMod("Block ESP");
-    if (cfg.chestStealer)      pushMod("Chest Stealer");
-    if (cfg.refill)            pushMod("Refill");
-    if (cfg.nametags)          pushMod("Nametags");
-    if (cfg.nickHiderEnabled)  pushMod("Nick Hider");
-    if (cfg.gtbHelper)         pushMod("GTB Helper");
-    if (cfg.pixelPartyAssist)  pushMod("Pixel Party");
-    if (cfg.jitter)            pushMod("Jitter");
-    if (cfg.breakBlocks)       pushMod("Break Blocks");
-    if (cfg.reachEnabled)      pushMod("Reach");
-    if (cfg.velocityEnabled)   pushMod("Velocity");
-    if (cfg.antiDebuffEnabled) pushMod("AntiDebuff");
-    if (cfg.bedPlates)         pushMod("BedPlates");
-    if (cfg.fireballWarning)   pushMod("Fireball Warning");
-    if (cfg.fastPlace)         pushMod("Fast Place");
-    if (cfg.noHurtCam)         pushMod("No Hurt Cam");
-    if (cfg.sprint)            pushMod("Sprint");
-    if (cfg.tntTimer)          pushMod("TNT Timer");
-    if (cfg.wTap)              pushMod("WTap");
-    if (cfg.jumpReset)         pushMod("Jump Reset");
-    if (cfg.hitSelect)         pushMod("Hit Select");
-    if (cfg.trajectories)      pushMod("Trajectories");
-    if (cfg.murderMystery)     pushMod("Murder Mystery");
-    if (cfg.breakProgress)     pushMod("Break Progress");
-    if (cfg.hitDelayFixEnabled) pushMod("Hit Delay Fix");
-
-    std::sort(modEntries.begin(), modEntries.end(),
-        [](const aoko::ui::ModuleEntry& a, const aoko::ui::ModuleEntry& b) {
-            if (a.sortW != b.sortW) return a.sortW > b.sortW;
-            return a.name < b.name;
-        });
     aoko::ui::Theme accentTheme = BuildOverlayUiTheme(theme);
     for (size_t i = 0; i < modEntries.size(); ++i) {
         const float t = modEntries.size() > 1
@@ -15897,7 +15618,7 @@ static DWORD WINAPI OverlayScanThreadProc18(LPVOID) {
     bool entityProducerWasEnabled = false;
     while (IsBridgeRunning()) {
         const unsigned long long scanLoopPerfStarted =
-            GetNativePerfDiagnostics().Enabled() ? NativePerfTimestamp() : 0;
+            lc::NativePerfDiagnosticsShared().Enabled() ? lc::NativePerfTimestamp() : 0;
         Config cfg;
         { LockGuard lk(g_configMutex); cfg = g_config; }
         GameState stateSnap;
@@ -15929,7 +15650,7 @@ static DWORD WINAPI OverlayScanThreadProc18(LPVOID) {
                     }
                     if (entityProducerEnabled) {
                         if (lc::IsTelemetryIntervalDue(nowMs, lastPlayerScanMs, playerInterval)) {
-                            NativePerfScope playerScanPerf(lc::PERF_PLAYER_SCAN);
+                            lc::NativePerfScope playerScanPerf(lc::PERF_PLAYER_SCAN);
                             UpdatePlayerListOverlayLegacy(env, cfg);
                             lastPlayerScanMs = nowMs;
                         }
@@ -15979,7 +15700,7 @@ static DWORD WINAPI OverlayScanThreadProc18(LPVOID) {
                         !chestEspScanWasEnabled ||
                         lc::IsTelemetryIntervalDue(nowMs, lastChestEspScanMs, lc::kChestEspScanIntervalMs);
                     if (chestEspScanEnabled && chestEspScanDue) {
-                        NativePerfScope chestScanPerf(lc::PERF_CHEST_SCAN);
+                        lc::NativePerfScope chestScanPerf(lc::PERF_CHEST_SCAN);
                         UpdateChestListLegacy(env, cfg);
                         lastChestEspScanMs = nowMs;
                     } else if (!chestEspScanEnabled && chestEspScanWasEnabled) {
@@ -15994,7 +15715,7 @@ static DWORD WINAPI OverlayScanThreadProc18(LPVOID) {
         // them outside g_renderJniMutex (the function self-locks on g_blockScanJniMutex) so a
         // long scan never stalls the camera / nametag / chest-ESP producers above.
         if (worldReady && overlayWork && chunkScanEnabled) {
-            NativePerfScope sectionScanPerf(lc::PERF_BLOCK_SCAN);
+            lc::NativePerfScope sectionScanPerf(lc::PERF_BLOCK_SCAN);
             UpdateSectionChunkScansLegacy(env, cfg);
         }
 
@@ -16016,7 +15737,7 @@ static DWORD WINAPI OverlayScanThreadProc18(LPVOID) {
                 { LockGuard lk(g_bgCamMutex18); g_bgCamState18 = BgCamState18(); }
             }
         }
-        RecordNativePerfSince(lc::PERF_SCAN_LOOP, scanLoopPerfStarted);
+        lc::RecordNativePerfSince(lc::PERF_SCAN_LOOP, scanLoopPerfStarted);
         unsigned int sleepMs = lc::kWorkerIdleIntervalMs;
         if (worldReady) {
             const DWORD sleepNow = GetTickCount();
@@ -16846,7 +16567,7 @@ BOOL WINAPI HookedSwapBuffers(HDC hdc) {
     ImGui::NewFrame();
 
     {
-        NativePerfScope overlayPerf(lc::PERF_OVERLAY_RENDER);
+        lc::NativePerfScope overlayPerf(lc::PERF_OVERLAY_RENDER);
         UpdateHudEditor(w, h);
         Config renderConfig;
         lc::HudLayout renderHudLayout;
@@ -17144,7 +16865,7 @@ void ParseConfig(const std::string& line) {
     if (type == "config") {
         const std::string perfDiagnostics = reader.GetString("perfDiagnostics");
         if (!perfDiagnostics.empty())
-            SetNativePerfDiagnosticsEnabled(reader.GetBool("perfDiagnostics"));
+            lc::SetNativePerfDiagnosticsEnabled(reader.GetBool("perfDiagnostics"));
 
         {
         LockGuard lk(g_configMutex);
@@ -17713,7 +17434,7 @@ void ServerLoop() {
                 lc::IsTelemetryIntervalDue(nowMs, lastAntiDebuffMs, lc::kAntiDebuffIntervalMs);
 
             const unsigned long long stateScanPerfStarted =
-                GetNativePerfDiagnostics().Enabled() ? NativePerfTimestamp() : 0;
+                lc::NativePerfDiagnosticsShared().Enabled() ? lc::NativePerfTimestamp() : 0;
             GameState state;
             const bool jniDue =
                 stateDue || speedBridgeDue || autoRodDue || throwPotDue || autoHealDue || autoToolDue || hitDelayDue ||
@@ -17827,7 +17548,7 @@ void ServerLoop() {
                 LockGuard lk(g_stateMutex);
                 state = g_gameState;
             }
-            RecordNativePerfSince(lc::PERF_SCAN_LOOP, stateScanPerfStarted);
+            lc::RecordNativePerfSince(lc::PERF_SCAN_LOOP, stateScanPerfStarted);
             if (!cfgSnapshot.reachEnabled) {
                 g_reachEngine.Reset();
             }
@@ -17841,7 +17562,7 @@ void ServerLoop() {
             bool publishFailed = false;
             if (publishDue) {
                 const unsigned long long statePublishPerfStarted =
-                    GetNativePerfDiagnostics().Enabled() ? NativePerfTimestamp() : 0;
+                    lc::NativePerfDiagnosticsShared().Enabled() ? lc::NativePerfTimestamp() : 0;
                 std::string jsonToSend = "{";
                 jsonToSend += "\"mapped\":" + std::string(state.mapped ? "true" : "false") + ",";
                 jsonToSend += "\"inWorld\":" + std::string(state.inWorld ? "true" : "false") + ",";
@@ -17941,7 +17662,7 @@ void ServerLoop() {
                     LockGuard lk(g_socketMutex);
                     if (lc::SendJsonLine(clientSocket, jsonToSend) < 0) publishFailed = true;
                 }
-                RecordNativePerfSince(
+                lc::RecordNativePerfSince(
                     lc::PERF_STATE_PUBLISH,
                     statePublishPerfStarted,
                     static_cast<unsigned long long>(jsonToSend.size()));

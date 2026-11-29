@@ -1,7 +1,14 @@
 #pragma once
 
+#include <windows.h>
+
 #include <atomic>
 #include <cstddef>
+#include <cstring>
+#include <sstream>
+#include <string>
+
+#include "bridge_log.h"
 
 namespace lc {
 
@@ -137,5 +144,105 @@ private:
     std::atomic<unsigned int> _windowStartedMs;
     MetricCounter _metrics[PERF_METRIC_COUNT];
 };
+
+// ── Win32 glue ──────────────────────────────────────────────────────────────
+// The process-wide collector the bridges time their loops with: the env
+// kill-switch, the clock, the scope guard and the periodic log line. It lives
+// next to the counters so a bridge only names its own metric labels and log
+// destination.
+
+// AOKO_PERF_DIAGNOSTICS=1 (or true) starts collection at load time.
+inline bool NativePerfDiagnosticsFromEnvironment() {
+    char value[16] = {};
+    const DWORD length = GetEnvironmentVariableA(
+        "AOKO_PERF_DIAGNOSTICS",
+        value,
+        static_cast<DWORD>(sizeof(value)));
+    if (length == 0 || length >= sizeof(value)) return false;
+    return std::strcmp(value, "1") == 0 ||
+        _stricmp(value, "true") == 0;
+}
+
+// One 5 s window for the whole process: every loop records into the same
+// counters, and the summary drains all of them at once.
+inline NativePerfDiagnostics& NativePerfDiagnosticsShared() {
+    static NativePerfDiagnostics diagnostics(
+        NativePerfDiagnosticsFromEnvironment(),
+        5000,
+        GetTickCount());
+    return diagnostics;
+}
+
+inline void SetNativePerfDiagnosticsEnabled(bool enabled) {
+    NativePerfDiagnosticsShared().SetEnabled(enabled, GetTickCount());
+}
+
+inline unsigned long long NativePerfTimestamp() {
+    LARGE_INTEGER value = {};
+    QueryPerformanceCounter(&value);
+    return static_cast<unsigned long long>(value.QuadPart);
+}
+
+inline void RecordNativePerfSince(
+    NativePerfMetric metric,
+    unsigned long long started,
+    unsigned long long units = 0) {
+    NativePerfDiagnostics& diagnostics = NativePerfDiagnosticsShared();
+    if (!diagnostics.Enabled() || started == 0) return;
+    diagnostics.Record(metric, NativePerfTimestamp() - started, units);
+}
+
+// Times one block; a disabled collector stamps 0 and records nothing.
+class NativePerfScope {
+public:
+    explicit NativePerfScope(NativePerfMetric metric)
+        : _metric(metric),
+          _started(NativePerfDiagnosticsShared().Enabled()
+              ? NativePerfTimestamp()
+              : 0) {
+    }
+
+    ~NativePerfScope() {
+        RecordNativePerfSince(_metric, _started);
+    }
+
+private:
+    NativePerfMetric _metric;
+    unsigned long long _started;
+};
+
+// One "[perf] family=... window=...ms" line per interval. `names` is indexed by
+// NativePerfMetric and stays with the caller, because the two versions label
+// the same counters differently.
+inline void MaybeLogNativePerfDiagnostics(const std::string& logPath,
+                                          const char* logPrefix,
+                                          const char* family,
+                                          const char* const* names) {
+    NativePerfDiagnostics& diagnostics = NativePerfDiagnosticsShared();
+    NativePerfSummary summary;
+    if (!diagnostics.TryTakeSummary(GetTickCount(), summary)) return;
+
+    LARGE_INTEGER frequency = {};
+    QueryPerformanceFrequency(&frequency);
+    const double ticksToMs = frequency.QuadPart > 0
+        ? 1000.0 / static_cast<double>(frequency.QuadPart)
+        : 0.0;
+
+    std::ostringstream line;
+    line << "[perf] family=" << (family ? family : "?")
+         << " window=" << summary.windowMs << "ms";
+    for (int i = 0; i < PERF_METRIC_COUNT; ++i) {
+        const NativePerfMetricSnapshot& metric = summary.metrics[i];
+        if (metric.count == 0) continue;
+        line << " " << names[i]
+             << "{count=" << metric.count
+             << ",totalMs=" << (metric.totalTicks * ticksToMs)
+             << ",maxMs=" << (metric.maxTicks * ticksToMs);
+        if (metric.units != 0)
+            line << ",units=" << metric.units;
+        line << "}";
+    }
+    AppendLogLine(logPath, logPrefix, line.str());
+}
 
 } // namespace lc

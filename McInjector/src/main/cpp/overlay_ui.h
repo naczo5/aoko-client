@@ -165,6 +165,202 @@ struct Theme {
     }
 };
 
+// ── Theme palette data ──────────────────────────────────────────────────────
+// The 17 named GUI themes plus the Slate default, as both bridges resolve them
+// from the guiTheme config key. Data only: 1.8.9 keeps Color4 (float) members and
+// 1.21 keeps ImU32 members, so each bridge maps these quadruples into its own
+// OverlayTheme container and keeps its own lerp helpers.
+//
+// gtbBorder / gtbTitle / gtbRow are read by the 1.21 bridge only; 1.8.9 draws no
+// GTB border, title or row colours.
+struct ThemeRgba {
+    int r, g, b, a;
+};
+
+struct ThemePalette {
+    // Lowercase keys this theme answers to; nullptr past the last one.
+    const char* keys[4];
+    ThemeRgba accentPrimary;
+    ThemeRgba accentSecondary;
+    ThemeRgba accentTertiary;
+    ThemeRgba logoColor;
+    ThemeRgba logoSecondary;
+    ThemeRgba logoShadow;
+    ThemeRgba moduleBg;
+    ThemeRgba moduleBorder;
+    ThemeRgba moduleText;
+    ThemeRgba moduleTextShadow;
+    ThemeRgba moduleTagText;
+    ThemeRgba moduleMinimalBg;
+    ThemeRgba moduleOutlinedBg;
+    ThemeRgba moduleGlassBorder;
+    ThemeRgba moduleBoldText;
+    ThemeRgba gtbBorder;
+    ThemeRgba gtbTitle;
+    ThemeRgba gtbRow;
+    bool gradient;
+    bool triColor;
+};
+
+// Palette for one already-lowercased theme key. The Slate default closes the
+// table and answers every key the named entries do not.
+inline const ThemePalette& ResolveThemePalette(const std::string& key) {
+    static const ThemePalette palettes[] = {
+        { { "ink", nullptr, nullptr, nullptr },
+          {176, 182, 192, 255}, {176, 182, 192, 255}, {176, 182, 192, 255},
+          {176, 182, 192, 255}, {232, 234, 238, 255}, {0, 0, 0, 200},
+          {16, 17, 21, 200}, {22, 24, 28, 200}, {232, 234, 238, 240},
+          {0, 0, 0, 200}, {122, 130, 143, 220}, {22, 24, 28, 130},
+          {16, 17, 21, 200}, {176, 182, 192, 90}, {232, 234, 238, 245},
+          {176, 182, 192, 200}, {232, 234, 238, 245}, {176, 182, 192, 235},
+          false, false },
+        { { "graphite", nullptr, nullptr, nullptr },
+          {184, 155, 130, 255}, {184, 155, 130, 255}, {184, 155, 130, 255},
+          {184, 155, 130, 255}, {232, 232, 234, 255}, {0, 0, 0, 200},
+          {19, 19, 22, 200}, {25, 25, 28, 200}, {232, 232, 234, 240},
+          {0, 0, 0, 200}, {130, 130, 126, 220}, {25, 25, 28, 130},
+          {19, 19, 22, 200}, {184, 155, 130, 90}, {232, 232, 234, 245},
+          {184, 155, 130, 200}, {232, 232, 234, 245}, {184, 155, 130, 235},
+          false, false },
+        { { "steel", nullptr, nullptr, nullptr },
+          {107, 141, 171, 255}, {107, 141, 171, 255}, {107, 141, 171, 255},
+          {107, 141, 171, 255}, {229, 232, 238, 255}, {0, 0, 0, 200},
+          {15, 18, 24, 200}, {22, 26, 33, 200}, {229, 232, 238, 240},
+          {0, 0, 0, 200}, {114, 134, 160, 220}, {22, 26, 33, 130},
+          {15, 18, 24, 200}, {107, 141, 171, 90}, {229, 232, 238, 245},
+          {107, 141, 171, 200}, {229, 232, 238, 245}, {107, 141, 171, 235},
+          false, false },
+        { { "blend", nullptr, nullptr, nullptr },
+          {71, 148, 253, 255}, {71, 253, 160, 255}, {71, 253, 160, 255},
+          {71, 148, 253, 255}, {71, 253, 160, 255}, {0, 0, 0, 200},
+          {13, 20, 36, 200}, {19, 30, 51, 200}, {237, 243, 247, 240},
+          {0, 0, 0, 200}, {123, 148, 181, 220}, {19, 30, 51, 130},
+          {13, 20, 36, 200}, {71, 148, 253, 90}, {5, 11, 23, 245},
+          {71, 148, 253, 200}, {237, 243, 247, 245}, {71, 148, 253, 235},
+          true, false },
+        { { "lush", nullptr, nullptr, nullptr },
+          {168, 224, 99, 255}, {86, 171, 47, 255}, {86, 171, 47, 255},
+          {168, 224, 99, 255}, {86, 171, 47, 255}, {0, 0, 0, 200},
+          {15, 23, 16, 200}, {23, 36, 26, 200}, {238, 245, 238, 240},
+          {0, 0, 0, 200}, {122, 156, 125, 220}, {23, 36, 26, 130},
+          {15, 23, 16, 200}, {168, 224, 99, 90}, {6, 13, 8, 245},
+          {168, 224, 99, 200}, {238, 245, 238, 245}, {168, 224, 99, 235},
+          true, false },
+        { { "water", "ocean", nullptr, nullptr },
+          {12, 232, 199, 255}, {12, 163, 232, 255}, {12, 163, 232, 255},
+          {12, 232, 199, 255}, {12, 163, 232, 255}, {0, 0, 0, 200},
+          {11, 22, 36, 200}, {16, 33, 54, 200}, {234, 247, 248, 240},
+          {0, 0, 0, 200}, {112, 156, 184, 220}, {16, 33, 54, 130},
+          {11, 22, 36, 200}, {12, 232, 199, 90}, {5, 11, 18, 245},
+          {12, 232, 199, 200}, {234, 247, 248, 245}, {12, 232, 199, 235},
+          true, false },
+        { { "lime water", "limewater", nullptr, nullptr },
+          {18, 255, 247, 255}, {179, 255, 171, 255}, {179, 255, 171, 255},
+          {18, 255, 247, 255}, {179, 255, 171, 255}, {0, 0, 0, 200},
+          {11, 27, 27, 200}, {17, 40, 40, 200}, {240, 250, 249, 240},
+          {0, 0, 0, 200}, {112, 165, 160, 220}, {17, 40, 40, 130},
+          {11, 27, 27, 200}, {18, 255, 247, 90}, {4, 12, 11, 245},
+          {18, 255, 247, 200}, {240, 250, 249, 245}, {18, 255, 247, 235},
+          true, false },
+        { { "digital horizon", "digitalhorizon", nullptr, nullptr },
+          {95, 195, 228, 255}, {229, 93, 135, 255}, {229, 93, 135, 255},
+          {95, 195, 228, 255}, {229, 93, 135, 255}, {0, 0, 0, 200},
+          {18, 19, 36, 200}, {27, 29, 51, 200}, {243, 237, 245, 240},
+          {0, 0, 0, 200}, {142, 127, 168, 220}, {27, 29, 51, 130},
+          {18, 19, 36, 200}, {95, 195, 228, 90}, {9, 10, 20, 245},
+          {95, 195, 228, 200}, {243, 237, 245, 245}, {95, 195, 228, 235},
+          true, false },
+        { { "coral", nullptr, nullptr, nullptr },
+          {244, 168, 150, 255}, {52, 133, 151, 255}, {52, 133, 151, 255},
+          {244, 168, 150, 255}, {52, 133, 151, 255}, {0, 0, 0, 200},
+          {20, 21, 28, 200}, {30, 32, 43, 200}, {247, 237, 235, 240},
+          {0, 0, 0, 200}, {160, 135, 133, 220}, {30, 32, 43, 130},
+          {20, 21, 28, 200}, {244, 168, 150, 90}, {10, 11, 15, 245},
+          {244, 168, 150, 200}, {247, 237, 235, 245}, {244, 168, 150, 235},
+          true, false },
+        { { "magic", nullptr, nullptr, nullptr },
+          {127, 158, 255, 255}, {142, 45, 226, 255}, {74, 0, 224, 255},
+          {127, 158, 255, 255}, {142, 45, 226, 255}, {0, 0, 0, 200},
+          {13, 15, 36, 200}, {21, 24, 56, 200}, {237, 241, 255, 240},
+          {0, 0, 0, 200}, {128, 142, 199, 220}, {21, 24, 56, 130},
+          {13, 15, 36, 200}, {127, 158, 255, 90}, {6, 7, 20, 245},
+          {127, 158, 255, 200}, {237, 241, 255, 245}, {127, 158, 255, 235},
+          true, true },
+        { { "blossom", nullptr, nullptr, nullptr },
+          {226, 208, 249, 255}, {49, 119, 115, 255}, {49, 119, 115, 255},
+          {226, 208, 249, 255}, {49, 119, 115, 255}, {0, 0, 0, 200},
+          {22, 17, 33, 200}, {34, 27, 48, 200}, {247, 242, 253, 240},
+          {0, 0, 0, 200}, {158, 140, 174, 220}, {34, 27, 48, 130},
+          {22, 17, 33, 200}, {226, 208, 249, 90}, {11, 8, 18, 245},
+          {226, 208, 249, 200}, {247, 242, 253, 245}, {226, 208, 249, 235},
+          true, false },
+        { { "pastel", nullptr, nullptr, nullptr },
+          {243, 155, 178, 255}, {207, 196, 243, 255}, {207, 196, 243, 255},
+          {243, 155, 178, 255}, {207, 196, 243, 255}, {0, 0, 0, 200},
+          {24, 19, 30, 200}, {36, 29, 43, 200}, {251, 243, 246, 240},
+          {0, 0, 0, 200}, {168, 144, 157, 220}, {36, 29, 43, 130},
+          {24, 19, 30, 200}, {243, 155, 178, 90}, {13, 10, 16, 245},
+          {243, 155, 178, 200}, {251, 243, 246, 245}, {243, 155, 178, 235},
+          true, false },
+        { { "sunkist", nullptr, nullptr, nullptr },
+          {242, 201, 76, 255}, {242, 153, 74, 255}, {242, 153, 74, 255},
+          {242, 201, 76, 255}, {242, 153, 74, 255}, {0, 0, 0, 200},
+          {26, 21, 13, 200}, {38, 32, 20, 200}, {255, 249, 237, 240},
+          {0, 0, 0, 200}, {168, 150, 117, 220}, {38, 32, 20, 130},
+          {26, 21, 13, 200}, {242, 201, 76, 90}, {14, 11, 7, 245},
+          {242, 201, 76, 200}, {255, 249, 237, 245}, {242, 201, 76, 235},
+          true, false },
+        { { "nord", nullptr, nullptr, nullptr },
+          {143, 188, 187, 255}, {163, 190, 140, 255}, {236, 239, 244, 255},
+          {143, 188, 187, 255}, {163, 190, 140, 255}, {0, 0, 0, 200},
+          {18, 24, 31, 200}, {27, 36, 46, 200}, {236, 239, 244, 240},
+          {0, 0, 0, 200}, {123, 136, 155, 220}, {27, 36, 46, 130},
+          {18, 24, 31, 200}, {143, 188, 187, 90}, {11, 14, 18, 245},
+          {143, 188, 187, 200}, {236, 239, 244, 245}, {143, 188, 187, 235},
+          true, true },
+        { { "cherry", nullptr, nullptr, nullptr },
+          {187, 55, 125, 255}, {251, 211, 233, 255}, {251, 211, 233, 255},
+          {187, 55, 125, 255}, {251, 211, 233, 255}, {0, 0, 0, 200},
+          {28, 16, 24, 200}, {43, 25, 37, 200}, {252, 242, 247, 240},
+          {0, 0, 0, 200}, {168, 124, 147, 220}, {43, 25, 37, 130},
+          {28, 16, 24, 200}, {187, 55, 125, 90}, {15, 8, 12, 245},
+          {187, 55, 125, 200}, {252, 242, 247, 245}, {187, 55, 125, 235},
+          true, false },
+        { { "aubergine", nullptr, nullptr, nullptr },
+          {170, 7, 107, 255}, {97, 4, 95, 255}, {97, 4, 95, 255},
+          {170, 7, 107, 255}, {97, 4, 95, 255}, {0, 0, 0, 200},
+          {26, 12, 24, 200}, {40, 19, 37, 200}, {250, 235, 247, 240},
+          {0, 0, 0, 200}, {158, 110, 149, 220}, {40, 19, 37, 130},
+          {26, 12, 24, 200}, {170, 7, 107, 90}, {14, 6, 13, 245},
+          {170, 7, 107, 200}, {250, 235, 247, 245}, {170, 7, 107, 235},
+          true, false },
+        { { "snowy sky", "snowysky", "frost", nullptr },
+          {1, 171, 179, 255}, {18, 232, 232, 255}, {234, 234, 234, 255},
+          {1, 171, 179, 255}, {18, 232, 232, 255}, {0, 0, 0, 200},
+          {12, 24, 32, 200}, {19, 36, 48, 200}, {234, 248, 250, 240},
+          {0, 0, 0, 200}, {117, 162, 172, 220}, {19, 36, 48, 130},
+          {12, 24, 32, 200}, {1, 171, 179, 90}, {6, 12, 16, 245},
+          {1, 171, 179, 200}, {234, 248, 250, 245}, {1, 171, 179, 235},
+          true, true },
+        // Default = Slate (monochrome navy + coral accent)
+        { { nullptr, nullptr, nullptr, nullptr },
+          {199, 98, 90, 255}, {199, 98, 90, 255}, {199, 98, 90, 255},
+          {199, 98, 90, 255}, {232, 234, 238, 255}, {0, 0, 0, 200},
+          {18, 20, 26, 200}, {24, 27, 34, 200}, {232, 234, 238, 240},
+          {0, 0, 0, 200}, {122, 130, 144, 220}, {24, 27, 34, 130},
+          {18, 20, 26, 200}, {199, 98, 90, 90}, {232, 234, 238, 245},
+          {199, 98, 90, 200}, {232, 234, 238, 245}, {199, 98, 90, 235},
+          false, false },
+    };
+    const size_t count = sizeof(palettes) / sizeof(palettes[0]);
+    for (size_t i = 0; i + 1 < count; ++i) {
+        for (int k = 0; k < 4 && palettes[i].keys[k]; ++k) {
+            if (key == palettes[i].keys[k]) return palettes[i];
+        }
+    }
+    return palettes[count - 1];
+}
+
 // ── Geometry primitives ─────────────────────────────────────────────────────
 inline void Panel(ImDrawList* dl, const Theme& th, ImVec2 a, ImVec2 b,
                   float rounding, float glow = 0.0f, bool sheen = true) {
@@ -534,6 +730,48 @@ struct ModuleEntry {
     ModuleEntry(const std::string& n, const std::string& t, ImU32 a)
         : name(n), tag(t), accent(a), nameW(0.0f), tagW(0.0f), sortW(0.0f) {}
 };
+
+// One enabled-module probe. The order of the caller's array is the order the
+// rows are measured in; each bridge keeps its own, because 1.8.9 and 1.21 do not
+// list Chest ESP / Block ESP / Chest Stealer / Refill the same way.
+struct ModuleEntryState {
+    bool enabled;
+    const char* name;
+    const char* tag;  // nullptr when the row carries no tag
+};
+
+// Measure the enabled rows and order them widest first, name as the tiebreak.
+// sortW is name width plus the tag it draws beside it.
+inline void BuildModuleEntries(std::vector<ModuleEntry>& out,
+                               const ModuleEntryState* states,
+                               size_t count) {
+    out.clear();
+    if (out.capacity() < 32) out.reserve(32);
+    for (size_t i = 0; i < count; ++i) {
+        const ModuleEntryState& state = states[i];
+        if (!state.enabled || !state.name) continue;
+        out.push_back(ModuleEntry(state.name, state.tag ? state.tag : "", 0));
+        ModuleEntry& e = out.back();
+        e.nameW = ImGui::CalcTextSize(e.name.c_str()).x;
+        e.tagW = e.tag.empty() ? 0.0f : ImGui::CalcTextSize(e.tag.c_str()).x;
+        e.sortW = e.nameW + (e.tag.empty() ? 0.0f : e.tagW * 0.82f + 14.0f);
+    }
+    std::sort(out.begin(), out.end(),
+        [](const ModuleEntry& a, const ModuleEntry& b) {
+            if (a.sortW != b.sortW) return a.sortW > b.sortW;
+            return a.name < b.name;
+        });
+}
+
+// The Autoclicker row's tag: "lo-hi", swapped when the range arrives backwards.
+inline std::string CpsTag(float minCps, float maxCps) {
+    int lo = (int)minCps;
+    int hi = (int)maxCps;
+    if (hi < lo) std::swap(hi, lo);
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%d-%d", lo, hi);
+    return std::string(buf);
+}
 
 struct ModuleListRow {
     std::string name;
