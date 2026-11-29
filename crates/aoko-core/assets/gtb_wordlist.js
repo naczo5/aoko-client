@@ -1,11 +1,10 @@
 // GTB wordlist: data, not code.
 //
 // Copied verbatim from Aoko/Data/gtb_wordlist.js in the managed host, where
-// Aoko/Core/GtbWordSolver.cs reads it. That file stays the source of truth until
-// Aoko/ is deleted at sign-off; this copy exists because aoko-app must embed an
-// asset from inside its own package (include_str! may not leave the crate
-// directory, and cargo package refuses it), and because the binary has to
-// outlive the C# tree that MIGRATION_ARCHITECTURE.md section 2 removes.
+// Aoko/Core/GtbWordSolver.cs reads it. The managed tree is gone from this
+// branch (git history is the provenance); this copy is the live asset,
+// include_str!'d by aoko-core's runtime (src/runtime/gtb.rs). The binary has
+// to outlive the C# tree that MIGRATION_ARCHITECTURE.md section 2 removes.
 //
 // Everything below this header is the managed file, unchanged. If the two
 // disagree, this copy is stale and that is a bug. Compare with:

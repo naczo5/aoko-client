@@ -283,24 +283,9 @@ impl Runtime {
         std::mem::take(&mut self.binds.sent)
     }
 
-    /// The latest `lastActionId` observation, fed from the bridge's state frame.
-    ///
-    /// A result the bridge reports as `queued`/`received`/`started` is an acknowledgement; any
-    /// other string is an error the tracker reports once. `None` for a frame with no
-    /// `lastActionId` field, which is every frame from a bridge that never saw an action.
-    pub fn observe_action_result(&mut self, last_action_id: u32, result: Option<&'static str>) {
-        let now = self.now_ms();
-        let _ = self.binds.tracker.observe(last_action_id, result, now);
-    }
-
     /// The pending action request id, `0` when nothing is in flight.
     pub fn pending_action(&self) -> u32 {
         self.binds.tracker.pending()
-    }
-
-    /// Forgets the pending request, e.g. on a reconnect.
-    pub fn clear_pending_action(&mut self) {
-        self.binds.tracker.clear();
     }
 }
 

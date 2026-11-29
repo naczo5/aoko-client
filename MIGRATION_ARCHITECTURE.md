@@ -163,10 +163,10 @@ The single rule: the GPUI UI thread never blocks, and automation never runs on i
 Cross-thread communication:
 
 - Telemetry in: transport decodes into a `GameStatePatch`, applies it to a double-buffered state, then publishes an `Arc<GameStateSnapshot>` through an `arc-swap` cell. The UI reads the current snapshot without locking. UI entities are notified only when a field they display actually changed - not on every patch.
-- Config out: slider drags coalesce through `CoalescedLatestValue` (25 ms, matching `ConfigChangeCoalesceMs`), so a drag emits one config push, not one per pixel.
-- Automation commands: `CoalescedCallback` where latest-wins is correct; a bounded channel where every event matters.
+- Config out: slider drags reach the host's `AutoSaver` (`aoko-tauri/src/host/profiles.rs`), a latest-wins writer thread, so a drag saves once, not once per pixel.
+- Automation commands: a bounded channel where every event matters.
 
-Preserved semantics, verified against the C# originals rather than re-derived: `CoalescedCallback` and `CoalescedLatestValue` keep their drop-oldest/keep-latest behaviour and their flush-on-stop guarantee.
+Preserved semantics, verified against the C# originals rather than re-derived: the managed coalescers' keep-latest behaviour lives on in the host's `AutoSaver`; the `aoko-core` ports of `CoalescedCallback`/`CoalescedLatestValue` were deleted once the host owned the timing.
 
 ## 5. Platform capability matrix
 

@@ -42,8 +42,8 @@ Rows not listed here were already `WIRED` in Phase 0 and are untouched.
 | §5 | `Runtime::gtb_answer` | **UNWIRED** | the getter has no caller: the frame now carries the same value from the controller (`AppController::gtb_frame`), which is the bridge's reader. The GUI label that would call it is Phase 3 |
 | §5 | `Runtime::gtb_solves` | **UNWIRED** | work evidence for tests only; no production reader in Phase 1 |
 | §5 | `aoko_core::auto_rod` | WIRED | `runtime/actions.rs` |
-| §5 | `aoko_core::auto_tool::AutoToolSettings` | **UNWIRED** | out of Phase 1's four binds; the AutoTool loop is not in the seven bodies |
-| §5 | `aoko_core::resources` | **UNWIRED** | `begin_hotbar_transaction` has no production caller; the exclusive-resource discipline is not yet taken by the AutoRod/Throwpot path |
+| §5 | `aoko_core::auto_tool::AutoToolSettings` | **DELETED** | the unused wrapper went with the rust-optimise dead-code pass; the AutoTool wire keys stay live through `config_map.rs` |
+| §5 | `aoko_core::resources` | **DELETED** | the exclusive-resource table had no production caller; the discipline lives in the bridge's arbiter |
 | §5 | `clicker::toggles::ModuleToggles` | **UNWIRED** | `AppController` applies `PANIC_ON`/`PANIC_OFF` itself; the managed-shaped wrapper stays test-only |
 | §5 | `TransportClient::send_account_command` / `send_server_command` | **UNWIRED (deviation)** | the shipped path cannot use them: the reader thread owns the only `TransportClient`, so `runtime/commands.rs` builds the same line and writes through `CommandChannel`. The `TransportClient` methods remain for the seam test |
 | §5 | `commands::MODULE_ACTION` | **UNWIRED (by design)** | the constant names the frame type; the builder is `aoko_core::auto_rod::action_message`, because the payload is the AutoRod settings struct, which `aoko-protocol` does not own |

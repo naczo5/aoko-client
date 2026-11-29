@@ -64,7 +64,7 @@ Chains referenced by short name in the tables:
 | 24 | `autorod` | `AutoRodEnabled` `:1679` (flag only, feature lives in the bridge) **and** `AutoRodActionKey` `:1751` whose press sends `moduleAction`/`autoRod` (`InputHooks.cs:371-386`) | Module switch: frame key `config_map.rs:417` (+ `:418-421`), Chain A. Action key: **`MISSING`** — see §2 | `PARTIAL`. The module toggle reaches the bridge; the action key that sends `autoRod` press/release does not, and `aoko_core::auto_rod` (`AutoRodAction`, `action_message`, `release_message`, `ActionTracker`, `AutoRodSettings::from_profile`) has no production caller (§5). |
 | 25 | `throwpot` | `ThrowpotEnabled` `:1762` **and** `ThrowpotActionKey` `:1774` → one-shot `moduleAction`/`throwPot` (`InputHooks.cs:389-402`) | Module switch: `config_map.rs:422`; action key: **`MISSING`** — see §2 | `PARTIAL`, same split as row 24. |
 | 26 | `autoheal` | `AutoHealEnabled` `:1785` + health/delay `:1798-1814` | Frame key `config_map.rs:423` (+ `:424-425`); Chain A | `WIRED` (bridge-side). |
-| 27 | `autotool` | `AutoToolEnabled` `:1830` + 8 settings `:1843-1936`; no managed loop | Frame key `config_map.rs:426` (+ `:427-434`); Chain A | `WIRED` (bridge-side) for the wire. `aoko_core::auto_tool::AutoToolSettings` itself has no production caller (§5). |
+| 27 | `autotool` | `AutoToolEnabled` `:1830` + 8 settings `:1843-1936`; no managed loop | Frame key `config_map.rs:426` (+ `:427-434`); Chain A | `WIRED` (bridge-side) for the wire. The `AutoToolSettings` wrapper itself was deleted (no production caller). |
 | 28 | `antidebuff` | `AntiDebuffEnabled` `:1949` | Frame key `config_map.rs:435`; Chain A | `WIRED` (bridge-side). |
 | 29 | `hitdelayfix` | `HitDelayFixEnabled` `:1961` | Frame key `config_map.rs:436`; Chain A | `WIRED` (bridge-side). |
 | 30 | `fireballwarning` | `FireballWarningEnabled` `:1973` + box/arrow/sound `:1986-2012` | Frame key `config_map.rs:437` (+ `:438-440`); Chain A | `WIRED` (bridge-side). |
@@ -130,8 +130,8 @@ Verified by workspace-wide `grep -w` with the test regions excluded. Each line i
 | `Runtime::gtb_answer` | `crates/aoko-app/src/runtime.rs:962` | only `runtime.rs` docs |
 | `Runtime::gtb_solves` | `runtime.rs:979` | only `runtime.rs` |
 | `aoko_core::auto_rod` (whole module) | `auto_rod.rs:37-326` | `action_message` `:106`, `release_message` `:124`, `AutoRodAction` `:181`, `ActionTracker` `:252`, `AutoRodSettings::from_profile` `:88` — callers are `auto_rod.rs` tests only |
-| `aoko_core::auto_tool::AutoToolSettings` | `auto_tool.rs:25-128` | `from_profile` `:99`, `apply_to` `:115` — tests only |
-| `aoko_core::resources` (exclusive-resource discipline) | `resources.rs:111-260` | `ResourceLocks::begin_hotbar_transaction` `:215` — the sole "caller" is `resources.rs` itself |
+| `aoko_core::auto_tool::AutoToolSettings` | `auto_tool.rs:25-128` | DELETED: `from_profile` `:99`, `apply_to` `:115` were tests-only |
+| `aoko_core::resources` (exclusive-resource discipline) | `resources.rs:111-260` | DELETED: `ResourceLocks::begin_hotbar_transaction` `:215` had no production caller; the discipline lives in the bridge arbiter |
 | `aoko_core::clicker::toggles::ModuleToggles` + `toggle` + `panic_reset` | `toggles.rs:77`, `:153`, `:296` | `aoko-app` constructs none (`runtime.rs:11-15`); `AppController::panic_reset` applies `PANIC_ON`/`PANIC_OFF` itself (`app.rs:305-329`) |
 | `TransportClient::send_account_command` / `send_server_command` | `crates/aoko-protocol/src/codec.rs:277`, `:287` | only `tests/game_state_client_seam.rs` |
 | `commands::MODULE_ACTION` | `crates/aoko-protocol/src/commands.rs:19` | no builder, no sender; `moduleAction` is never emitted |

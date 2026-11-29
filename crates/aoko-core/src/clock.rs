@@ -6,9 +6,10 @@
 //! `Instant::now()` or a thread-local RNG, so that a test can drive a controller
 //! through millions of simulated clicks in microseconds.
 //!
-//! Production wires [`SystemClock`], [`ThreadSleeper`] and [`EntropyRng`].
-//! Tests wire `crate::testing::VirtualClock` (a clock that only moves when the
-//! sleeper is asked to sleep) and [`SplitMix64`] with a fixed seed.
+//! Production wires [`SystemClock`] and [`ThreadSleeper`], and gives every loop
+//! body its own seeded [`SplitMix64`]. Tests wire `crate::testing::VirtualClock`
+//! (a clock that only moves when the sleeper is asked to sleep) and
+//! [`SplitMix64`] with a fixed seed of their own.
 //!
 //! The C# originals call `Stopwatch.GetTimestamp()` directly (for example
 //! `Aoko/Core/AdvancedClickTimingState.cs:95`) and `Random.Shared`
@@ -114,9 +115,10 @@ const INV_2_POW_53: f64 = 1.0 / 9_007_199_254_740_992.0;
 
 /// Seeded, deterministic, allocation-free RNG.
 ///
-/// The original derives from `Random.Shared` and is therefore unseeded. Tests and
-/// any reproducible replay need a seed, so production randomness lives in
-/// [`EntropyRng`] and this type is the deterministic counterpart.
+/// The original derives from `Random.Shared` and is therefore unseeded. A
+/// reproducible replay needs a seed, so the tree has no unseeded generator at
+/// all: production seeds this one per loop body
+/// (`runtime::supervision::start_loops`) and tests seed it themselves.
 #[derive(Debug, Clone)]
 pub struct SplitMix64 {
     state: u64,
@@ -149,24 +151,6 @@ impl Rng for SplitMix64 {
     fn next_range(&mut self, low: f64, high: f64) -> f64 {
         if high > low {
             low + (high - low) * self.next_f64()
-        } else {
-            low
-        }
-    }
-}
-
-/// Production randomness: `rand`'s thread-local generator.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct EntropyRng;
-
-impl Rng for EntropyRng {
-    fn next_f64(&mut self) -> f64 {
-        rand::random::<f64>()
-    }
-
-    fn next_range(&mut self, low: f64, high: f64) -> f64 {
-        if high > low {
-            low + (high - low) * rand::random::<f64>()
         } else {
             low
         }
@@ -226,11 +210,6 @@ impl Timing {
     /// Block until `deadline` through the wired sleeper.
     pub fn sleep_until(&self, deadline: Instant) {
         self.sleeper.sleep_until(deadline);
-    }
-
-    /// Block for `duration` through the wired sleeper.
-    pub fn sleep_for(&self, duration: Duration) {
-        self.sleeper.sleep_until(self.deadline_in(duration));
     }
 }
 

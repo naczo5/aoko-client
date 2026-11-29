@@ -7,9 +7,8 @@
 //! **No production [`ReleaseFetcher`] exists, and that is a decision rather than a gap left
 //! open.** Managed sent one request: `https://api.github.com/repos/naczo5/aoko-client/releases/latest`
 //! with `Accept: application/vnd.github+json`, a `User-Agent` and an 8 s timeout
-//! (`UpdateService.cs:72-78`). This tree has no client to send it with — `Cargo.lock` carries no
-//! `reqwest`, `ureq`, `hyper`, `rustls`, `native-tls` or `openssl`, and gpui is built with
-//! `default-features = false`, so its own `http_client` is not compiled either. The two ways to
+//! (`UpdateService.cs:72-78`). No crate of this workspace declares an HTTP client to send it
+//! with, and `aoko-core` stays socket-free by rule. The two ways to
 //! acquire one are a TLS stack (`ring`/`aws-lc`, which has to cross-compile to the Windows leg) or
 //! WinHTTP bindings written against the `windows` crate blind, and both are new, unverifiable
 //! defence surface added for a version banner. So the port stays whole: the tag rules, the
@@ -37,7 +36,7 @@
 //!   `CurrentVersion` uses (`:22-23`).
 //!
 //! `REQUEST_TIMEOUT_MS`, [`GITHUB_ACCEPT`] and [`user_agent`] are exported so the
-//! eventual HTTP implementation in `aoko-platform`/`aoko-app` sends exactly the
+//! eventual HTTP implementation in `aoko-platform` sends exactly the
 //! request the C# client did (`:72-78`).
 
 use std::fmt;

@@ -29,8 +29,6 @@ tracing = "0.1"
 arc-swap = "1"            # cheap snapshot publication for coalesced telemetry
 crossbeam-channel = "0.5" # bounded channels for coalesced callbacks
 parking_lot = "0.12"      # short critical sections without poisoning
-rand = "0.8"              # production RNG; tests inject their own
-rand_chacha = "0.3"       # deterministic, seedable RNG for tests
 tempfile = "3"            # scratch dirs for persistence tests (dev-dependency)
 
 # Windows platform implementation.

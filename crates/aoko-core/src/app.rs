@@ -101,11 +101,6 @@ impl StateStore {
         self.connected.store(connected, Ordering::Release);
     }
 
-    /// Whether the native bridge reports the process as injected.
-    pub fn set_injected(&self, injected: bool) {
-        self.injected.store(injected, Ordering::Release);
-    }
-
     /// Records the injected client version, as the bridge reports it.
     pub fn set_version(&self, version: Option<String>) {
         *self.version.write() = version;
@@ -178,10 +173,10 @@ impl UiSnapshot {
 /// The coordinator.
 #[derive(Debug)]
 pub struct AppController {
-    /// Held behind an `Arc` so [`AppController::store_handle`] can hand the ingest side
-    /// and the loops the same store. Every store method takes `&self` and its state is
-    /// atomics plus an `ArcSwapOption`, so sharing it changes no publish semantics: there
-    /// is still exactly one store and one writer at a time.
+    /// Held behind an `Arc` so the ingest pump and the loops read the one store
+    /// the controller writes. Every store method takes `&self` and its state is
+    /// atomics plus an `ArcSwapOption`, so sharing it changes no publish
+    /// semantics: there is still exactly one store and one writer at a time.
     store: Arc<StateStore>,
     profile: RwLock<Profile>,
     modules: RwLock<Vec<EnabledFlag>>,
@@ -382,27 +377,10 @@ impl AppController {
         &self.store
     }
 
-    /// The same store, shared.
-    ///
-    /// For the consumers that outlive a borrow of the controller: the ingest worker
-    /// thread and the automation loops hold their own handle, so they read the store
-    /// without keeping the controller alive and without a second store that would
-    /// publish to nobody. It is the same allocation [`Self::store`] points at, not a
-    /// clone of the state.
-    #[must_use]
-    pub fn store_handle(&self) -> Arc<StateStore> {
-        Arc::clone(&self.store)
-    }
-
     /// Capability report this controller was built with.
     #[must_use]
     pub fn capabilities(&self) -> &CapabilityReport {
         &self.capabilities
-    }
-
-    /// Replaces the capability report, e.g. after a display server change.
-    pub fn set_capabilities(&mut self, capabilities: CapabilityReport) {
-        self.capabilities = capabilities;
     }
 
     /// Clones the active profile, for a caller that has to own it.

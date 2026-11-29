@@ -15,15 +15,12 @@
 //! * the synthetic-Shift ownership rule: the flag is only cleared after the
 //!   release is *accepted*, so a failed release is retried (`:318-326`).
 //!
-//! # Nothing drives this module yet
+//! # Where this is driven from
 //!
-//! As with [`crate::chest_stealer`], the loop that would use these pieces does not exist:
-//! `loops/` has no refill body and `aoko-app::runtime::loop_for` has no
-//! `EnabledFlag::Refill` arm, so the bridge's `refillState` (published only while the
-//! module is on, `McInjector/src/main/cpp/bridge.cpp:10057`) is read by nobody and no
-//! shift-click is ever sent. The two missing platform inputs are the same ones: an
-//! absolute pointer placement for [`plan_click`]'s coordinates, and the foreground
-//! window's client rect, which [`crate::loops::LoopSense`] does not carry.
+//! [`crate::loops::refill`] owns the tick loop and `runtime::supervision::loop_for` arms it
+//! from `EnabledFlag::Refill`, so the bridge's `refillState` (published only while the module
+//! is on, `McInjector/src/main/cpp/bridge.cpp:10057`) is read every frame it is enabled. The
+//! constants, the click plan and the gate live here.
 
 use aoko_protocol::state::{ChestStealerSlot, GameState, RefillState};
 

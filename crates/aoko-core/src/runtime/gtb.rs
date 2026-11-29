@@ -21,7 +21,7 @@ const GTB_MAX_RESULTS: usize = 200;
 ///
 /// The text is a copy of `Aoko/Data/gtb_wordlist.js` — the file the managed host loaded from
 /// disk and `Aoko/Core/GtbWordSolver.cs` read — and it lives at
-/// `crates/aoko-app/assets/gtb_wordlist.js`, beside the fonts, for two reasons:
+/// `crates/aoko-core/assets/gtb_wordlist.js`, in this crate's own package, for two reasons:
 ///
 /// * `include_str!` may not reach outside the crate directory: `cargo package` rejects a path
 ///   that leaves the package, and the workspace is meant to be packageable;

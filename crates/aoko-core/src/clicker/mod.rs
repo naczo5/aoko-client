@@ -22,5 +22,5 @@ pub mod toggles;
 pub use deadline_scheduler::{ClickDeadlineScheduler, ClickSchedule};
 pub use randomization::ClickRandomizationMode;
 pub use stream::{ClickActivity, ClickStream};
-pub use timing_state::{delay_to_interval, AdvancedClickTimingState};
+pub use timing_state::AdvancedClickTimingState;
 pub use toggles::{panic_reset, toggle, ModuleToggles, ToggleOutcome};

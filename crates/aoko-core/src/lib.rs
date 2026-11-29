@@ -6,7 +6,7 @@
 //! | Module | Ported from |
 //! | --- | --- |
 //! | [`clock`] | the determinism seams from section 3 (no C# counterpart) |
-//! | [`concurrency`] | `CoalescedCallback.cs`, `CoalescedLatestValue.cs`, `OwnedAsyncLoop.cs` |
+//! | [`concurrency`] | the deferred-delivery and cancellation seams (no C# counterpart) |
 //! | [`clicker`] | `ClickDeadlineScheduler.cs`, `ClickRandomizationMode.cs`, `AdvancedClickTimingState.cs` |
 //! | [`aim_assist`] | `AimAssistMotionController.cs` |
 //! | [`services::update`] | `UpdateService.cs` |
@@ -14,11 +14,9 @@
 //! | [`refill`] | `RefillController.cs` |
 //! | [`search`] | `ModuleSearchIndex.cs` |
 //! | [`auto_rod`] | `AutoRod` settings, frames and ack tracking |
-//! | [`auto_tool`] | `AutoTool` settings and clamps |
 //! | [`loops`] | the four `Clicker.cs` loop executors |
 //! | [`app`] | `AppController` coordination, `GameStateClient` hand-off |
 //! | [`discord`] | `DiscordRichPresenceService.cs`, state half |
-//! | [`resources`] | the exclusive-resource discipline from `packet-and-call-hygiene` |
 //!
 //! Still to come: the AutoRod / AutoTool state machines.
 //!
@@ -33,7 +31,6 @@
 pub mod aim_assist;
 pub mod app;
 pub mod auto_rod;
-pub mod auto_tool;
 pub mod chest_stealer;
 pub mod clicker;
 pub mod clock;
@@ -44,7 +41,6 @@ pub mod loops;
 #[cfg(test)]
 mod perf;
 pub mod refill;
-pub mod resources;
 pub mod runtime;
 pub mod search;
 pub mod services;
@@ -56,4 +52,4 @@ pub mod services;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-pub use clock::{Clock, EntropyRng, Rng, Sleeper, SplitMix64, SystemClock, ThreadSleeper, Timing};
+pub use clock::{Clock, Rng, Sleeper, SplitMix64, SystemClock, ThreadSleeper, Timing};

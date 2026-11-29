@@ -47,20 +47,6 @@ const FATIGUE_RESET_SECONDS: f64 = 2.0;
 /// Floor applied to the very first click of a run.
 const MIN_DELAY_MS: f64 = 10.0;
 
-/// Converts a delay produced by [`AdvancedClickTimingState`] into a [`Duration`],
-/// clamped to at least one millisecond.
-///
-/// `Duration::from_secs_f64` panics on a negative or non-finite value, so the
-/// conversion goes through the checked constructor and falls back to 1 ms.
-#[must_use]
-pub fn delay_to_interval(delay_ms: f64) -> Duration {
-    let seconds = delay_ms / 1000.0;
-    Duration::try_from_secs_f64(seconds)
-        .ok()
-        .filter(|interval| !interval.is_zero())
-        .unwrap_or(Duration::from_millis(1))
-}
-
 /// Stateful delay generator for one mouse button.
 pub struct AdvancedClickTimingState {
     clock: Arc<dyn Clock>,
@@ -454,14 +440,5 @@ mod tests {
             );
             assert!(delay_ms >= MIN_DELAY_MS);
         }
-    }
-
-    #[test]
-    fn delay_to_interval_never_panics_or_returns_zero() {
-        assert_eq!(delay_to_interval(83.25), Duration::from_micros(83_250));
-        assert_eq!(delay_to_interval(0.0), Duration::from_millis(1));
-        assert_eq!(delay_to_interval(-5.0), Duration::from_millis(1));
-        assert_eq!(delay_to_interval(f64::NAN), Duration::from_millis(1));
-        assert_eq!(delay_to_interval(f64::INFINITY), Duration::from_millis(1));
     }
 }
