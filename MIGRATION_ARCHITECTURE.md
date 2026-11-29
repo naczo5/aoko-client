@@ -30,7 +30,7 @@ aoko-protocol pure data: wire types, profile, catalog, solver. no OS, socket, pr
 | --- | --- | --- |
 | `aoko-protocol` | Wire types, capability negotiation, bounded framing, game state, patch merging, profile + palette + HUD layout persistence, module catalog, stats, GTB solver, transport metrics, `netstat` line parsing | `GameState.cs`, `GameStatePatchMerger.cs`, `BoundedLineReader.cs`, `BridgeCapabilities.cs`, `ManagedTransportDiagnostics.cs`, `TcpPortHelper.cs` (parse half), `GameStateClient.cs` (transport seam), `HudLayout.cs`, `KillAuraSettings.cs`, `NickHiderConfig.cs`, `BlockEsp.cs`, `ModuleCatalog.cs`, `Profile.cs`, `CustomPalette.cs`, `GtbWordSolver.cs`, `BridgeCommandProtocol.cs`, `BridgeCommandResult.cs`, `Accounts/*` pure parsers, `Servers/ServerAddress.cs` (parse half), `StatsTracker.cs` (aggregation half) |
 | `aoko-platform` | `ProcessInspector`, `WindowInspector`, `InputBackend`, `NativeBridgeInjector`, `DiscordRpcTransport`, `PlatformCapabilities`, `TcpPortProbe` | `ProcessCommandLine.cs`, `InjectionTargetDiscovery.cs`, `WindowDetection.cs`, `InputHooks.cs`, `NativeInjector.cs`, `DiscordRichPresenceService.cs` (transport half), `Servers/ServerPing.cs`, `Servers/ServerAddress.cs` (SRV lookup half), `TcpPortHelper.cs` (process spawn half) |
-| `aoko-core` | `clicker/`, `aim_assist`, `chest_stealer`, `refill`, `auto_rod`, `auto_tool`, `concurrency/`, `services/` | `Clicker.cs`, `AdvancedClickTimingState.cs`, `ClickDeadlineScheduler.cs`, `ClickRandomizationMode.cs`, `AimAssistMotionController.cs`, `ChestStealerController.cs`, `ChestStealerCoordinateMapper.cs`, `RefillController.cs`, `CoalescedCallback.cs`, `CoalescedLatestValue.cs`, `OwnedAsyncLoop.cs`, `UpdateService.cs`, `DiscordRichPresenceService.cs` (state half), `Accounts/*` services, `Servers/*Store/Join*`, `ModuleSearchIndex.cs` |
+| `aoko-core` | `clicker/`, `aim_assist`, `chest_stealer`, `refill`, `auto_rod`, `concurrency/`, `services/` | `Clicker.cs`, `AdvancedClickTimingState.cs`, `ClickDeadlineScheduler.cs`, `ClickRandomizationMode.cs`, `AimAssistMotionController.cs`, `ChestStealerController.cs`, `ChestStealerCoordinateMapper.cs`, `RefillController.cs`, `CoalescedCallback.cs`, `CoalescedLatestValue.cs`, `OwnedAsyncLoop.cs`, `UpdateService.cs`, `DiscordRichPresenceService.cs` (state half), `Accounts/*` services, `Servers/*Store/Join*`, `ModuleSearchIndex.cs` |
 | `aoko-app` | `theme/`, `assets/`, `components/`, `views/`, `dialogs/`, `capture/`, `main.rs` | `App.xaml`, `MainWindow.xaml(.cs)`, `ColorPickerDialog.*`, `WindowPickerDialog.*`, `ThemeManager.cs`, `StatsTracker.cs` (change-notification half), `Views/*` |
 
 ### Placement rule
@@ -295,9 +295,9 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 cargo bench --workspace
 ```
 
-The capture run needs `--features capture`: without it the binary exits 1 and prints the correct form
-itself, because `Window::render_to_image` and the headless renderer both sit behind gpui's
-`test-support` at the pin. A documented command that cannot run is worse than an undocumented one,
+The capture run went with `crates/aoko-app` and its `--features capture` gate; the current
+capture path is `npm --prefix ui run shots` (`ui/scripts/shots.mjs`), the mocked screenshot
+gate AGENTS.md describes. A documented command that cannot run is worse than an undocumented one,
 because it reads as verified.
 
 The Windows leg needs the runner variable, or the suite cross-compiles and never executes:
@@ -313,9 +313,11 @@ Prefer the `wine` package over `wine64` on Ubuntu noble. `wine64` installs only 
 
 The doc gate needs `RUSTDOCFLAGS` set on the command line rather than in a manifest: plain `cargo doc` treats a broken intra-doc link as a warning, and on a crate with this many cross-references an unchecked link rots silently.
 
-A checkout also needs the native libraries `gpui_linux` links, which the workspace probes through `pkg-config`: `pkg-config libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev libfreetype6-dev libegl1-mesa-dev libvulkan-dev libssl-dev`. The capture run adds `mesa-vulkan-drivers`, because it renders through the headless path and needs a software Vulkan driver rather than a display.
+The `gpui_linux` pkg-config probe list is recorded for provenance; the workspace links no
+gpui crate anymore. A Linux checkout still wants the WebKitGTK stack AGENTS.md lists to run
+the Tauri window.
 
-CI runs the Linux, Windows and capture matrices; `McInjector` DLL pipelines are untouched. Two things it deliberately does not do: assert timings, since a shared runner is too noisy and a flaky budget teaches people to ignore the gate (the benchmarks are compiled, never run — the numbers live in `docs/performance/rust-baseline.md`, measured out of band on named hardware), and build incrementally, since `CARGO_INCREMENTAL=0` is what makes a green run mean a clean build rather than a cache hit.
+CI runs the Linux and Windows matrices; `McInjector` DLL pipelines are untouched. Two things it deliberately does not do: assert timings, since a shared runner is too noisy and a flaky budget teaches people to ignore the gate (the benchmarks are compiled, never run — the numbers live in `docs/performance/rust-baseline.md`, measured out of band on named hardware), and build incrementally, since `CARGO_INCREMENTAL=0` is what makes a green run mean a clean build rather than a cache hit.
 
 ### Source checks a reviewer also runs
 

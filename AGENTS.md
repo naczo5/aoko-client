@@ -23,7 +23,7 @@ Operating guide for coding agents working in `aoko-client` (`legoclickerC`). Bui
 - `crates/aoko-protocol/`: pure data — wire codecs, `ModuleCatalog`, `Profile`, palettes, HUD
   layout, the GTB solver, stats aggregation. No OS, socket or UI dependency.
 - `crates/aoko-platform/`: OS traits and the Windows/Linux implementations (`InputBackend`,
-  `WindowInspector`, `ProcessInspector`, bridge injection, TCP transport, MC ping, Discord IPC, the
+  `WindowInspector`, `ProcessInspector`, bridge injection, TCP transport, Discord IPC, the
   low-level hook thread).
 - `crates/aoko-core/`: every module controller, loop body, keybind/action dispatch, the link and
   the headless `AokoRuntime` — the whole automation surface, testable without a window.

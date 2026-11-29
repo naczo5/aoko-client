@@ -6,7 +6,7 @@ This document serves as the canonical technical reference for the dual-architect
 
 ## 1. Project Architecture
 
-* **Aoko (C# / .NET 8 WPF):**
+* **Aoko (C# / .NET 8 WPF) — deleted at 42d4072, history only (`git show dev:Aoko/...`):**
   * External GUI, profile manager (`%AppData%\Aoko\profiles\`), and process injector.
   * Cheat engines (`Clicker.cs`), input simulation via Win32 `SendInput`.
   * TCP Client communicating with the native bridge on `127.0.0.1:25590` via `GameStateClient.cs`.
@@ -14,7 +14,7 @@ This document serves as the canonical technical reference for the dual-architect
   * `bridge.dll`: Injected into Minecraft 1.8.9 (Lunar / Forge / Vanilla).
   * `bridge_261.dll`: Injected into Minecraft 1.21.x / Lunar 26.1 / Lunar 26.2 / 26.3.
   * Uses JNI to inspect game state directly from the hosting HotSpot JVM.
-  * Native / JNI-backed engines (not a complete product list): **KillAura** (premotion, silent rotations, auto-block), **AutoRod** (exclusive hotbar transaction + vanilla right-click), **AutoTool** (slot write, yields to AutoRod via `pauseExclusive`), **AutoTotem**, **Reach**, **Velocity**, **AntiDebuff**, **Nick Hider** (JVMTI), **Hit Delay Fix** (cooldown field write, not a packet sequencer), plus overlay modules (ESP, nametags, BedPlates). See `ModuleCatalog.cs` for the full registry.
+  * Native / JNI-backed engines (not a complete product list): **KillAura** (premotion, silent rotations, auto-block), **AutoRod** (exclusive hotbar transaction + vanilla right-click), **AutoTool** (slot write, yields to AutoRod via `pauseExclusive`), **AutoTotem**, **Reach**, **Velocity**, **AntiDebuff**, **Nick Hider** (JVMTI), **Hit Delay Fix** (cooldown field write, not a packet sequencer), plus overlay modules (ESP, nametags, BedPlates). See `crates/aoko-protocol/src/module_catalog.rs` for the full registry.
   * Hosts TCP server on port `25590`.
   * Hooks OpenGL (`wglSwapBuffers`) and Vulkan (`vkQueuePresentKHR`) with ImGui overlay rendering.
 
