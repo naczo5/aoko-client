@@ -304,6 +304,14 @@ static bool HasPendingThrowPotLegacyTransaction() {
     return g_throwPotTransaction18.phase != ThrowPotLegacyIdle;
 }
 
+// Selected/Used/Aborting all still have the potion slot written into the
+// player's inventory: Restoring is the only phase that has put it back.
+static bool ThrowPotLegacyOwnsHotbarSlot() {
+    return g_throwPotTransaction18.phase == ThrowPotLegacySelected ||
+        g_throwPotTransaction18.phase == ThrowPotLegacyUsed ||
+        g_throwPotTransaction18.phase == ThrowPotLegacyAborting;
+}
+
 static void ResetThrowPotLegacyTransaction() {
     g_throwPotTransaction18 = ThrowPotLegacyTransaction();
     g_exclusiveArbiter.Release(lc::ExclusiveResource::Hotbar, lc::ExclusiveOwner::ThrowPot);
@@ -340,6 +348,13 @@ static DWORD g_autoHealLastHealMs = 0;
 
 static bool HasPendingAutoHealLegacyTransaction() {
     return g_autoHealTransaction18.phase != AutoHealLegacyIdle;
+}
+
+// Same hotbar ownership rule as the Throwpot transaction above.
+static bool AutoHealLegacyOwnsHotbarSlot() {
+    return g_autoHealTransaction18.phase == AutoHealLegacySelected ||
+        g_autoHealTransaction18.phase == AutoHealLegacyUsed ||
+        g_autoHealTransaction18.phase == AutoHealLegacyAborting;
 }
 
 static void ResetAutoHealLegacyTransaction() {
@@ -14908,10 +14923,47 @@ static bool WorldTransitionRequiresWorld() {
     return g_worldTransitionRequiresWorld;
 }
 
+// A live transaction owns the hotbar: it has already written the potion slot into
+// the player's inventory. Clearing it without this restore strands the player on
+// the potion slot, because the abort/restore phases that would put the original
+// slot back never run again. Only possible while the player object is still
+// reachable; when the client has already left the world the slots are gone anyway.
+static bool RestoreLegacyHotbarSlot(JNIEnv* env, int originalSlot, const char* owner) {
+    if (originalSlot < 0 || originalSlot >= autorod::kHotbarSlots) {
+        Log(std::string("Hotbar restore skipped (") + owner + "): no original slot recorded");
+        return false;
+    }
+    if (!env || !g_mcInstance || !g_thePlayerField || !g_autoRodInventoryField18) {
+        Log(std::string("Hotbar restore skipped (") + owner + "): player mappings unavailable");
+        return false;
+    }
+    if (env->PushLocalFrame(8) < 0) return false;
+
+    jobject player = env->GetObjectField(g_mcInstance, g_thePlayerField);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); player = nullptr; }
+    jobject inventory = player ? env->GetObjectField(player, g_autoRodInventoryField18) : nullptr;
+    if (env->ExceptionCheck()) { env->ExceptionClear(); inventory = nullptr; }
+    if (!inventory) {
+        env->PopLocalFrame(nullptr);
+        Log(std::string("Hotbar restore skipped (") + owner + "): player left the world");
+        return false;
+    }
+
+    const bool restored = SetAutoRodLegacySlot(env, inventory, originalSlot);
+    env->PopLocalFrame(nullptr);
+    if (!restored)
+        Log(std::string("Hotbar restore failed (") + owner + "): slot write rejected");
+    return restored;
+}
+
 static void ResetLegacyRuntimeState(JNIEnv* env, const char* reason) {
     CancelAutoRodRequests();
     AbortAutoRodLegacyTransaction(env, true);
     InterlockedExchange(&g_throwPotRequested, 0);
+    if (ThrowPotLegacyOwnsHotbarSlot())
+        RestoreLegacyHotbarSlot(env, g_throwPotTransaction18.originalSlot, "ThrowPot");
+    if (AutoHealLegacyOwnsHotbarSlot())
+        RestoreLegacyHotbarSlot(env, g_autoHealTransaction18.originalSlot, "AutoHeal");
     ResetThrowPotLegacyTransaction();
     ResetAutoHealLegacyTransaction();
     g_autoToolState18.Reset();

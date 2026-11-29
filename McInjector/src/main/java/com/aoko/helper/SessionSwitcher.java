@@ -12,6 +12,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Version-adaptive Minecraft session/user swap and server join for the Aoko bridges.
@@ -295,8 +296,14 @@ public final class SessionSwitcher {
             return true;
         }
 
+        // The queued callback can outlive the timeout below: a stalled game thread
+        // accepts the Runnable and only runs it once it wakes up. Whoever flips the
+        // claim first performs the mutation and the other side no-ops, so one call
+        // in (connectNow, for example) can never run twice for the same request.
+        final AtomicBoolean claimed = new AtomicBoolean(false);
         final CountDownLatch done = new CountDownLatch(1);
         Runnable wrapped = () -> {
+            if (!claimed.compareAndSet(false, true)) return;
             try { action.run(); }
             finally { done.countDown(); }
         };
@@ -307,8 +314,9 @@ public final class SessionSwitcher {
 
         // Fallback: if scheduling timed out or failed while outside of a world
         // (for example the game is at the main menu, paused or the scheduler is
-        // quiescent), perform the mutation directly.
-        if (!isInWorld()) {
+        // quiescent), perform the mutation directly. The claim leaves a queued
+        // callback that resumes later with nothing to do.
+        if (!isInWorld() && claimed.compareAndSet(false, true)) {
             action.run();
             return true;
         }

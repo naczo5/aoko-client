@@ -249,6 +249,20 @@ public final class SessionSwitcherStructuralTest {
         LegacySession ae;
     }
 
+    /** Minecraft owner whose scheduler parks the Runnable instead of running it. */
+    public static final class MockStallMinecraft {
+        Runnable parked;
+
+        public void schedule(Runnable task) { this.parked = task; }
+    }
+
+    /** Minecraft owner that runs the Runnable on the calling thread and keeps it. */
+    public static final class MockInlineMinecraft {
+        Runnable last;
+
+        public void schedule(Runnable task) { this.last = task; task.run(); }
+    }
+
     private static int checks;
 
     private SessionSwitcherStructuralTest() {}
@@ -264,6 +278,7 @@ public final class SessionSwitcherStructuralTest {
         failClosedMutations();
         invalidAddresses();
         directWriteFallback();
+        gameThreadCallbackRunsOnce();
         restoreLaunchSession();
         legacyConnectPublishesOnlyOnSuccess();
         helpersAndHints();
@@ -544,6 +559,50 @@ public final class SessionSwitcherStructuralTest {
         require(info.startsWith("ok|Switched|"), "getSessionInfo reports the swapped session, got " + info);
         require(info.endsWith("|false|true"), "getSessionInfo reports not-in-world and ready, got " + info);
         require((Boolean) invoke("isReady", new Class<?>[0], new Object[0]), "isReady after a swap");
+    }
+
+    // One Join press must reach connectNow once. A stalled game thread can accept the
+    // queued callback, miss the 4s wait and run it only after the timeout fallback
+    // already mutated on the socket thread; the shared claim keeps it single-shot.
+    private static void gameThreadCallbackRunsOnce() throws Exception {
+        Class<?>[] signature = {Runnable.class};
+
+        MockStallMinecraft stalled = new MockStallMinecraft();
+        setStatic("minecraftInstance", stalled);
+        setStatic("scheduleMethod", MockStallMinecraft.class.getDeclaredMethod("schedule", Runnable.class));
+        setStatic("playerField", null);
+        setStatic("worldField", null);
+
+        int[] stalledRuns = {0};
+        boolean ran = (Boolean) invoke("runOnGameThread", signature,
+                new Object[]{(Runnable) () -> stalledRuns[0]++});
+        require(ran, "the timeout fallback reports the mutation as performed");
+        require(stalledRuns[0] == 1, "the fallback mutates once, got " + stalledRuns[0]);
+        require(stalled.parked != null, "the scheduler received the callback");
+
+        // The game thread resumes and delivers the callback it accepted earlier.
+        stalled.parked.run();
+        require(stalledRuns[0] == 1,
+                "a callback resuming after the fallback must not repeat the mutation, got "
+                        + stalledRuns[0]);
+
+        // Order reversed: the game thread wins the claim, and a scheduler that
+        // delivers the same callback twice must still mutate once.
+        MockInlineMinecraft inline = new MockInlineMinecraft();
+        setStatic("minecraftInstance", inline);
+        setStatic("scheduleMethod", MockInlineMinecraft.class.getDeclaredMethod("schedule", Runnable.class));
+
+        int[] inlineRuns = {0};
+        boolean inlineRan = (Boolean) invoke("runOnGameThread", signature,
+                new Object[]{(Runnable) () -> inlineRuns[0]++});
+        require(inlineRan, "game-thread execution reports success");
+        require(inlineRuns[0] == 1, "the game thread mutates once, got " + inlineRuns[0]);
+        inline.last.run();
+        require(inlineRuns[0] == 1,
+                "a callback re-delivered by the scheduler must not repeat the mutation, got "
+                        + inlineRuns[0]);
+
+        setStatic("scheduleMethod", null);
     }
 
     private static void restoreLaunchSession() throws Exception {
