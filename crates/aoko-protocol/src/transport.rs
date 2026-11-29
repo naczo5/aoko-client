@@ -6,6 +6,7 @@
 //! `GameStateClientSeamTests` and `GameStateClientInjectionTests` fakes do in
 //! the C# suite.
 
+use std::borrow::Cow;
 use std::fmt;
 
 /// Hard inbound cap from `Aoko/Core/GameStateClient.cs`
@@ -55,10 +56,21 @@ impl LineBuf {
         &self.bytes
     }
 
+    /// The line as text, with every byte sequence that is not valid UTF-8 replaced.
+    ///
+    /// **Replacement decoding, not rejection.** The peer is a JVM, and `GetStringUTFChars` — the
+    /// only way a JNI bridge can read a chat or action-bar component — hands back *modified*
+    /// UTF-8: a character outside the BMP, i.e. every emoji in a 1.8.9 GTB action bar, is written
+    /// as its two surrogates, each encoded in three bytes (`\xED\xA0\xBD\xED\xB8\x80`). Those
+    /// bytes are not UTF-8 and no strict decoder will ever accept them, so a strict one turned
+    /// the *whole line* into the empty string and dropped every telemetry frame for as long as
+    /// that text was published. The managed `BoundedLineReader.cs:41-46` decoded with
+    /// `Encoding.UTF8`, whose invalid-byte fallback substitutes `U+FFFD`, and the frame survived;
+    /// this is that decode. The JSON around the offending text is ASCII, so its keys, numbers and
+    /// structure arrive intact, and `U+FFFD` is an ordinary character to `serde_json`.
     #[must_use]
-    pub fn as_str(&self) -> &str {
-        // Frames are UTF-8 JSON; the codec validates before holding them here.
-        std::str::from_utf8(&self.bytes).unwrap_or_default()
+    pub fn as_str_lossy(&self) -> Cow<'_, str> {
+        String::from_utf8_lossy(&self.bytes)
     }
 
     #[must_use]
@@ -167,7 +179,55 @@ mod tests {
         buf.extend_from_slice(b"abc");
         assert_eq!(buf.len(), 3);
         assert_eq!(buf.as_slice(), b"abc");
-        assert_eq!(buf.as_str(), "abc");
+        assert_eq!(buf.as_str_lossy(), "abc");
+    }
+
+    /// The action bar of a 1.8.9 GTB round, as the JNI bridge actually sends it.
+    ///
+    /// `GetStringUTFChars` is modified UTF-8, so the emoji goes on the wire as two surrogate
+    /// halves of three bytes each — `\xED\xA0\xBD\xED\xB8\x80` — which no strict UTF-8 decoder
+    /// accepts. `LineBuf` used to `unwrap_or_default()` that: the *entire line* came back empty,
+    /// the codec saw `NotJson`, and every state frame published while the text was on screen was
+    /// dropped. The managed `BoundedLineReader.cs:41-46` decoded with `Encoding.UTF8`'s
+    /// replacement fallback instead, so this asserts the same thing against the reader that
+    /// feeds the codec: the frame survives, byte for byte, with the surrogates replaced.
+    #[test]
+    fn a_modified_utf8_action_bar_keeps_the_frame_instead_of_emptying_it() {
+        let line = b"{\"type\":\"state\",\"actionBar\":\"\xED\xA0\xBD\xED\xB8\x80 GTB\"}";
+        let (mut transport, peer) = memory::duplex();
+        let mut fed = line.to_vec();
+        fed.push(b'\n');
+        peer.feed(&fed);
+
+        let mut buf = LineBuf::new();
+        assert!(
+            matches!(transport.recv_line(&mut buf), Ok(RecvOutcome::Line)),
+            "the frame is still a line"
+        );
+        assert_eq!(
+            buf.as_slice(),
+            line,
+            "framing is byte-oriented and untouched"
+        );
+
+        let text = buf.as_str_lossy();
+        assert!(!text.is_empty(), "the frame used to decode to nothing");
+        assert_eq!(
+            text.matches('\u{FFFD}').count(),
+            6,
+            "one per surrogate byte"
+        );
+        assert!(text.starts_with("{\"type\":\"state\",\"actionBar\":\""));
+        assert!(text.ends_with(" GTB\"}"));
+
+        // And the JSON is still JSON: the keys, the quote and the text around the replacement
+        // characters are all intact, which is what makes the state frame decodable at all.
+        let parsed: serde_json::Value = serde_json::from_str(&text).expect("a JSON object");
+        assert_eq!(parsed["type"], "state");
+        assert_eq!(
+            parsed["actionBar"],
+            "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD} GTB"
+        );
     }
 
     #[test]

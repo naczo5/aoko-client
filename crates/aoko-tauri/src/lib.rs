@@ -186,14 +186,19 @@ fn adopt_auto_save(controller: &AppController, configs: &Configs) {
     }
 }
 
-/// Emits one state event, unless the window cannot show it.
+/// Emits one state event, unless the window cannot show it; answers whether it landed.
 ///
 /// Suppression is the playbook's rule 3: a minimised or hidden window gets no snapshot, and the
 /// runtime keeps ticking underneath because keybinds must work while the app is out of the way.
 /// The reading is published on `shown` — written here, outside the host lock, because the
 /// capture drain reads it from under the lock and a live window query there could deadlock
 /// against a sync command waiting on the same mutex.
-fn emit_state(handle: &tauri::AppHandle, event: StateEventDto, shown: &AtomicBool) {
+///
+/// **One sample decides both.** `shown` and the `!can_show` return come from the same
+/// `is_minimized`/`is_visible` reading, and that same `can_show` is what the answer reports, so
+/// a press the event carried is either delivered or handed back — never read against a newer
+/// visibility sample than the one that suppressed the repaint.
+fn emit_state(handle: &tauri::AppHandle, event: StateEventDto, shown: &AtomicBool) -> bool {
     let can_show = match handle.get_webview_window(MAIN_WINDOW) {
         Some(window) => {
             let minimized = window.is_minimized().unwrap_or(false);
@@ -205,10 +210,14 @@ fn emit_state(handle: &tauri::AppHandle, event: StateEventDto, shown: &AtomicBoo
     };
     shown.store(can_show, Ordering::Release);
     if !can_show {
-        return;
+        return false;
     }
-    if let Err(error) = handle.emit(ipc::STATE_EVENT, event) {
-        tracing::debug!(%error, "the state event was not delivered");
+    match handle.emit(ipc::STATE_EVENT, event) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::debug!(%error, "the state event was not delivered");
+            false
+        }
     }
 }
 

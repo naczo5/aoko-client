@@ -74,6 +74,17 @@ pub struct Core {
     pending_capture: Option<KeyCapture>,
     /// The recorded press, delivered exactly once.
     captured: Option<(KeyCapture, i32)>,
+    /// The press [`crate::host::snapshot`] handed to the event being emitted, held until the
+    /// sink says whether that event reached the window.
+    ///
+    /// The drain cannot know, because the emitter samples visibility itself, outside this lock
+    /// and after the event is built: the gate it consults here is the reading the *previous*
+    /// emit published. A window minimised in the gap between the two readings — a `Win+D`
+    /// between two frames — made them disagree, and the press was already out of `captured` when
+    /// the repaint was suppressed, so the keybind the user had just pressed was never applied.
+    /// [`Core::confirm_state_delivery`] decides: delivered, and the press is gone; suppressed or
+    /// refused, and it goes back in `captured` to ride the next event the window can show.
+    unsettled_capture: Option<(KeyCapture, i32)>,
     /// The window hooks, `None` for a headless core.
     shell: Option<ShellHooks>,
 }
@@ -90,6 +101,7 @@ impl Core {
             seq: 0,
             pending_capture: None,
             captured: None,
+            unsettled_capture: None,
             shell,
         }
     }
@@ -211,20 +223,42 @@ impl Core {
         self.seq
     }
 
-    /// Takes the recorded capture, leaving nothing behind.
+    /// Takes the recorded capture, leaving nothing behind but the unsettled copy.
     ///
     /// A capture recorded while the window cannot receive a state event parks here: draining
     /// it into an event would hand it to an emitter that suppresses the event and loses the
     /// press. It rides the first event the gate opens for instead.
+    ///
+    /// The gate can only be as fresh as the last emit, though, so a press that passes it is not
+    /// delivered yet — nothing has tried to emit it. It is kept in `unsettled_capture` until
+    /// [`Core::confirm_state_delivery`] reports whether the event carrying it reached the window.
     pub(super) fn take_captured(&mut self) -> Option<(KeyCapture, i32)> {
         if self.captured.is_some() && !self.window_can_receive_state() {
             return None;
         }
         let taken = self.captured.take();
-        if taken.is_some() {
+        if let Some(press) = taken.as_ref() {
             self.pending_capture = None;
+            self.unsettled_capture = Some((press.0.clone(), press.1));
         }
         taken
+    }
+
+    /// Records what became of the event the last state snapshot was built into.
+    ///
+    /// `delivered` is the sink's answer: `true` means the event reached the window, so the press
+    /// it carried has been delivered and is dropped; `false` means the window was minimised or
+    /// hidden when the sink sampled it, or the runtime refused the event, and the press goes back
+    /// in the buffer. The next event that can be shown carries it — exactly once, because the
+    /// restore puts back what the take removed.
+    pub(super) fn confirm_state_delivery(&mut self, delivered: bool) {
+        let Some((target, code)) = self.unsettled_capture.take() else {
+            return;
+        };
+        if !delivered {
+            self.pending_capture = Some(target.clone());
+            self.captured = Some((target, code));
+        }
     }
 
     /// The capture target still owed to the UI.
@@ -295,6 +329,77 @@ mod tests {
         assert_eq!(
             core.take_captured().expect("no gate to park behind").0,
             KeyCapture::Action("autoRod".to_owned())
+        );
+    }
+
+    /// The press an event carries survives the window going away in between.
+    ///
+    /// The drain reads the gate the *previous* emit published; the sink samples visibility again
+    /// when it actually emits. A window minimised in that gap — `Win+D` between two frames — made
+    /// the two disagree, and the press was already out of `captured` when the repaint was
+    /// suppressed: the keybind the user had just pressed was never applied, and nothing was left
+    /// in the core to retry with. The sink's answer settles it now, so a suppressed event hands
+    /// the press back and the next event that can be shown carries it.
+    #[test]
+    fn a_capture_a_suppressed_event_carried_rides_the_next_one() {
+        let (mut core, shown) = shelled(true);
+        let press = KeyCapture::Module("triggerbot".to_owned());
+        core.captured = Some((press.clone(), 0x70));
+        core.pending_capture = Some(press.clone());
+
+        let built = core.state(Instant::now());
+        assert!(
+            built.capture.is_some(),
+            "the gate was open when the event was built, so it carried the press"
+        );
+        assert!(
+            core.captured.is_none(),
+            "and the press left the buffer with it"
+        );
+
+        // The window went away between that reading and the emit, so the sink suppressed the
+        // event. The press must come back rather than die with the repaint.
+        shown.store(false, Ordering::Release);
+        core.confirm_state_delivery(false);
+        assert_eq!(
+            core.captured.as_ref().map(|(target, code)| (target, *code)),
+            Some((&press, 0x70)),
+            "the press is back in the buffer"
+        );
+        assert_eq!(
+            core.pending_capture_target(),
+            Some(press.target()),
+            "and the UI is owed its target again"
+        );
+
+        // The gate opens: the parked press rides the next event, and the delivery settles it.
+        shown.store(true, Ordering::Release);
+        let carried = core.state(Instant::now());
+        let capture = carried.capture.expect("the parked press rides this one");
+        assert_eq!(capture.vk, 0x70);
+        core.confirm_state_delivery(true);
+        assert!(core.captured.is_none(), "delivered, so it is gone");
+        assert!(core.pending_capture.is_none(), "and nothing is owed");
+        assert!(
+            core.state(Instant::now()).capture.is_none(),
+            "a delivered press is never delivered twice"
+        );
+    }
+
+    /// A refused emit gives the press back exactly like a suppressed one.
+    #[test]
+    fn an_undelivered_emit_hands_the_capture_back() {
+        let (mut core, _gate) = shelled(true);
+        core.captured = Some((KeyCapture::Action("throwpot".to_owned()), 0x54));
+
+        let built = core.state(Instant::now());
+        assert!(built.capture.is_some());
+        core.confirm_state_delivery(false);
+
+        assert_eq!(
+            core.take_captured().expect("still buffered").1,
+            0x54,
+            "the queued press, not a placeholder"
         );
     }
 

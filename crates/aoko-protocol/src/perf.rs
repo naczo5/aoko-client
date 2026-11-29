@@ -201,7 +201,7 @@ mod tests {
             .read_line(out)
             .expect("an in-memory read cannot fail");
         assert_eq!(outcome, RecvOutcome::Line);
-        out.as_str().to_owned()
+        out.as_str_lossy().into_owned()
     }
 
     /// A state with every allocating field populated, so a merge that rebuilt the
@@ -245,7 +245,7 @@ mod tests {
         let (measured, allocations) = measure(|| reader.read_line(&mut out));
 
         assert_eq!(measured.expect("in-memory read"), RecvOutcome::Line);
-        assert_eq!(out.as_str(), line);
+        assert_eq!(out.as_str_lossy(), line);
         assert_eq!(
             allocations,
             Allocations::NONE,

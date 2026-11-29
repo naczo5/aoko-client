@@ -15,7 +15,7 @@
 //   node scripts/package-windows.mjs [--out <dir>] [--exe <path>] [--triple <target-triple>]
 //                                    [--zip <path>] [--allow-missing-bridges]
 //
-// Exit codes: 0 staged, 1 usage, unsafe --out, or missing input, 2 bridges missing, 3 zip failed.
+// Exit codes: 0 staged, 1 usage, unsafe --out or --zip, or missing input, 2 bridges missing, 3 zip failed.
 //
 // `--out` is replaced, never merged: everything is written to a sibling staging directory first and
 // only renamed into place once complete, so a failed run leaves whatever was there untouched. A
@@ -210,6 +210,31 @@ function resolveInputs(options) {
 }
 
 /**
+ * Refuses a `--zip` that lands on or inside `--out`.
+ *
+ * The bundle folder is *replaced* on every run: the previous copy is renamed aside and deleted
+ * once the new one is in place. An archive written under it would therefore be carried into the
+ * replacement — `<out>/aoko.zip` is not in `BUNDLE_FILES`, so the next run refuses the folder it
+ * wrote — while `<out>/Aoko.exe` overwrites the staged executable the archive had just read. Both
+ * failures are silent and both leave the folder in a state the script will not accept again, so
+ * the pair is refused before a single directory is created. Case is folded on Windows, where the
+ * two paths are the same file.
+ */
+function assertZipOutsideOutput(options) {
+  if (options.zip === null) {
+    return;
+  }
+  const fold = (path) => (process.platform === 'win32' ? path.toLowerCase() : path);
+  const out = fold(options.out);
+  const zip = fold(options.zip);
+  const outPrefix = out.endsWith(sep) ? out : `${out}${sep}`;
+  if (zip === out || zip.startsWith(outPrefix)) {
+    console.error(`refusing --zip ${options.zip}: it is inside --out ${options.out}, which is replaced on every run`);
+    process.exit(1);
+  }
+}
+
+/**
  * Refuses an `--out` whose replacement could destroy something that is not a bundle: a filesystem
  * root, the repository, a directory containing it, the home or working directory, a symbolic link,
  * and any directory holding a file this script does not stage. Nothing here writes or removes.
@@ -380,6 +405,7 @@ function writeZip(entries, destination) {
 
 function main() {
   const options = parseArgs(process.argv.slice(2));
+  assertZipOutsideOutput(options);
   assertReplaceableOutput(options);
   const { executable, inputs, missing } = resolveInputs(options);
 

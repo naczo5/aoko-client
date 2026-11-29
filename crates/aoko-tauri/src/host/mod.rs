@@ -24,7 +24,11 @@ use crate::ipc::errors::CommandError;
 use crate::ipc::{StateEventDto, STATE_EVENT_PERIOD_MS, TICK_PERIOD_MS};
 
 /// Delivers one state event to the window. Suppression lives in the implementation.
-pub type StateSink = Arc<dyn Fn(StateEventDto) + Send + Sync + 'static>;
+///
+/// The answer is whether the event actually reached the window. It is not cosmetic: the event
+/// may carry a captured keybind, and a suppressed or refused emit has to hand that press back
+/// to the core (`Core::confirm_state_delivery`) instead of losing it with the repaint.
+pub type StateSink = Arc<dyn Fn(StateEventDto) -> bool + Send + Sync + 'static>;
 
 /// The managed host state.
 pub struct Host {
@@ -60,7 +64,12 @@ impl Host {
                     };
                     // Emitted outside the lock: a slow receiver must not hold the tick up.
                     if let Some(event) = event {
-                        sink(event);
+                        let delivered = sink(event);
+                        // ...then settled under it, because the event may have carried a captured
+                        // key: an emit the window suppressed or refused has to give that press
+                        // back, or the keybind the user just pressed is gone for good.
+                        let mut core = lock(&ticker);
+                        core.confirm_state_delivery(delivered);
                     }
                     std::thread::sleep(Duration::from_millis(TICK_PERIOD_MS));
                 }
@@ -142,6 +151,7 @@ mod tests {
             Core::headless(),
             Arc::new(move |event: StateEventDto| {
                 let _ = sender.send(event);
+                true
             }),
         );
 
@@ -160,7 +170,7 @@ mod tests {
 
     #[test]
     fn a_command_runs_under_the_lock_and_reports_what_it_changed() {
-        let host = Host::start(Core::headless(), Arc::new(|_event: StateEventDto| {}));
+        let host = Host::start(Core::headless(), Arc::new(|_event: StateEventDto| true));
         let state = host
             .update(|core| core.set_module_enabled("autoclicker", true))
             .expect("the command runs");
@@ -171,7 +181,7 @@ mod tests {
 
     #[test]
     fn a_refused_command_leaves_the_core_usable() {
-        let host = Host::start(Core::headless(), Arc::new(|_event| {}));
+        let host = Host::start(Core::headless(), Arc::new(|_event| true));
         assert!(host
             .update(|core| core.set_module_enabled("nope", true))
             .is_err());

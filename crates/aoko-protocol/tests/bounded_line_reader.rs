@@ -17,7 +17,7 @@ fn read_all(bytes: &[u8], maximum: usize) -> Vec<(RecvOutcome, String)> {
         let outcome = reader
             .read_line(&mut out)
             .expect("in-memory read cannot fail");
-        results.push((outcome, out.as_str().to_owned()));
+        results.push((outcome, out.as_str_lossy().into_owned()));
         if outcome == RecvOutcome::EndOfStream {
             return results;
         }
@@ -115,9 +115,9 @@ fn line_buffer_is_reused_across_calls() {
 
     let first = reader.read_line(&mut out).expect("read");
     assert_eq!(first, RecvOutcome::Line);
-    assert_eq!(out.as_str(), "one");
+    assert_eq!(out.as_str_lossy(), "one");
 
     let second = reader.read_line(&mut out).expect("read");
     assert_eq!(second, RecvOutcome::Line);
-    assert_eq!(out.as_str(), "two");
+    assert_eq!(out.as_str_lossy(), "two");
 }

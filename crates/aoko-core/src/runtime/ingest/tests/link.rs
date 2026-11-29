@@ -294,7 +294,11 @@ fn the_counted_transport_reports_the_bytes_it_read() {
         RecvOutcome::Line
     );
 
-    assert_eq!(line.as_str(), "{\"a\":1}", "the frame itself is unchanged");
+    assert_eq!(
+        line.as_str_lossy(),
+        "{\"a\":1}",
+        "the frame itself is unchanged"
+    );
     assert_eq!(count.take(), 7, "seven bytes, the terminator stripped");
     assert_eq!(count.take(), 0, "a take leaves the counter at zero");
 }

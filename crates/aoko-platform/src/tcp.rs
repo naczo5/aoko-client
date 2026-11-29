@@ -394,7 +394,7 @@ mod tests {
         let mut line = LineBuf::new();
         let result = outcome.recv_line(&mut line).expect("recv");
         assert_eq!(result, RecvOutcome::Line, "expected a complete line");
-        line.as_str().to_string()
+        line.as_str_lossy().into_owned()
     }
 
     #[test]
@@ -543,7 +543,7 @@ mod tests {
             transport.recv_line(&mut line).expect("recv next"),
             RecvOutcome::Line
         );
-        assert_eq!(line.as_str(), "{\"type\":\"state\"}");
+        assert_eq!(line.as_str_lossy(), "{\"type\":\"state\"}");
         server.join().expect("server thread");
     }
 

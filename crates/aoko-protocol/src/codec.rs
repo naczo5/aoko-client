@@ -241,10 +241,11 @@ impl<T: Transport> TransportClient<T> {
             RecvOutcome::EndOfStream => Ok(Pump::Closed),
             RecvOutcome::TooLong => Ok(Pump::TooLong),
             RecvOutcome::Line => {
-                // Frames are UTF-8 JSON; a line that is not valid UTF-8 cannot be
-                // one, and is ignored rather than fatal.
-                let line = self.line.as_str();
-                let frame = self.decoder.ingest(line);
+                // Replacement decoding: the bridge's modified UTF-8 (an emoji in the action bar
+                // arrives as six surrogate bytes) is not UTF-8, and a strict decode dropped the
+                // whole frame instead of the six bytes. See `LineBuf::as_str_lossy`.
+                let line = self.line.as_str_lossy();
+                let frame = self.decoder.ingest(&line);
                 Ok(Pump::Frame(frame))
             }
         }

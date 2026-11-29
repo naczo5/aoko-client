@@ -92,29 +92,26 @@ pub fn resolve_bridge_dll_name(resolved_version: &str) -> &'static str {
 /// launcher: an explicit `--version` argument, a client jar path, a Fabric
 /// intermediary jar, the official `versions/<v>/` layout or OneLauncher's
 /// suffixed `versions/<v>-<loader>/` one, or a Lunar natives marker (`v26_2`).
+///
+/// **A probe that finds a marker it cannot name does not end the search.** Any
+/// launcher may put its own label in `--version` (`--version custom`), and a line
+/// that carries one still names a version in its classpath. Each probe is
+/// therefore `find a marker, then normalize it`, and a marker that normalizes to
+/// `None` falls through to the next probe; only a probe that *does* name a
+/// version ends the search. Returning at the first probe, as this did, reported
+/// no version for a line whose classpath named the client jar the whole time.
 #[must_use]
 pub fn try_parse_version(command_line: &str) -> Option<KnownVersion> {
     if command_line.trim().is_empty() {
         return None;
     }
 
-    if let Some(from_arg) = version_argument(command_line) {
-        return normalize_detected_version(from_arg);
-    }
-    if let Some(from_client_jar) = client_jar_version(command_line) {
-        return normalize_detected_version(from_client_jar);
-    }
-    if let Some(from_intermediary) = intermediary_version(command_line) {
-        return normalize_detected_version(from_intermediary);
-    }
-    if let Some(from_versions_dir) = versions_dir_version(command_line) {
-        return normalize_detected_version(from_versions_dir);
-    }
-    if let Some(marker) = natives_marker(command_line) {
-        return normalize_natives_marker(marker);
-    }
-
-    None
+    version_argument(command_line)
+        .and_then(normalize_detected_version)
+        .or_else(|| client_jar_version(command_line).and_then(normalize_detected_version))
+        .or_else(|| intermediary_version(command_line).and_then(normalize_detected_version))
+        .or_else(|| versions_dir_version(command_line).and_then(normalize_detected_version))
+        .or_else(|| natives_marker(command_line).and_then(normalize_natives_marker))
 }
 
 /// `--version(?:=|\s+)([A-Za-z0-9_.-]+)`, case-insensitive.
@@ -767,6 +764,37 @@ mod tests {
         // `--version` is probed first, so a conflicting jar path loses.
         assert_eq!(
             try_parse_version("java -cp minecraft-1.8.9-client.jar --version 26.2"),
+            Some("26.2")
+        );
+    }
+
+    /// A `--version` label this host cannot name does not end the search.
+    ///
+    /// `--version` is the first probe, and it used to *return* whatever it found — so a
+    /// launcher label in that slot (`--version custom`) short-circuited every later probe and
+    /// the line reported no version even though its classpath named the client jar. It falls
+    /// through now: the jar probe answers, with the canonical label the table gives `1.21.4`.
+    #[test]
+    fn an_unrecognized_version_label_falls_through_to_the_next_probe() {
+        assert_eq!(
+            try_parse_version("javaw.exe --version custom -cp C:/libs/minecraft-1.21.4-client.jar net.minecraft.client.main.Main"),
+            Some("1.21")
+        );
+        // The equals form, and a label that is a number the table does not know (`2.26.0` is
+        // log4j): both fall through to the versions directory.
+        assert_eq!(
+            try_parse_version("javaw.exe --version=custom -cp C:/x/versions/26.3/26.3.jar Main"),
+            Some("26.3")
+        );
+        assert_eq!(
+            try_parse_version("javaw.exe --version 2.26.0 -cp C:/x/versions/1.8.9/1.8.9.jar Main"),
+            Some("1.8.9")
+        );
+        // Nothing later to find: an unnamed label on its own is still no version.
+        assert_eq!(try_parse_version("javaw.exe --version custom"), None);
+        // And a label that does normalize still wins over the jar, unchanged.
+        assert_eq!(
+            try_parse_version("javaw.exe --version 26.2 -cp minecraft-1.8.9-client.jar Main"),
             Some("26.2")
         );
     }
