@@ -4,6 +4,14 @@
 //! module chooses the implementation for the OS and converts the report, nothing more — plus the
 //! bridge-port guard, which is the one decision the managed host made between discovery and
 //! injection (`GameStateClient.InjectAsync`, `Aoko/Core/GameStateClient.cs:276-306`).
+//!
+//! Discovery and injection are free functions rather than `Core` methods because none of their
+//! work touches the core: a scan walks every process and its PEB, the port guard shells out to
+//! `netstat`, and an injection waits on a load that can take seconds. Holding the host's mutex
+//! across that is what stalled the tick thread — and with it every hotkey and the panic key —
+//! and froze the window behind the next synchronous command. `crate::commands::targets` runs
+//! both on the blocking pool with the lock untouched, and takes it afterwards for the two calls
+//! that do need a `Core`, [`Core::dial_injected_bridge`] alone.
 
 use aoko_platform::{
     bridge_library_path, host_executable_dir, inject_bridge, sort_targets, DiscoveryTarget,
@@ -52,119 +60,135 @@ pub struct InjectionDto {
     pub report: String,
 }
 
-impl Core {
-    /// The processes the picker can offer, best first.
-    ///
-    /// # Errors
-    /// [`CommandError::UNAVAILABLE`] when this session cannot enumerate processes; a session
-    /// without `CAP_SYS_PTRACE` or a protected target reports it rather than an empty list.
-    pub fn list_targets(&self) -> Result<Vec<TargetDto>, CommandError> {
-        let inspector = inspector();
-        let mut targets = inspector.discover_targets().map_err(|error| {
-            CommandError::unavailable(format!("could not list game processes: {error}"))
-        })?;
-        sort_targets(&mut targets);
-        Ok(targets.iter().map(target_dto).collect())
-    }
+/// The processes the picker can offer, best first.
+///
+/// # Errors
+/// [`CommandError::UNAVAILABLE`] when this session cannot enumerate processes; a session
+/// without `CAP_SYS_PTRACE` or a protected target reports it rather than an empty list.
+pub fn list_targets() -> Result<Vec<TargetDto>, CommandError> {
+    let inspector = inspector();
+    let mut targets = inspector.discover_targets().map_err(|error| {
+        CommandError::unavailable(format!("could not list game processes: {error}"))
+    })?;
+    sort_targets(&mut targets);
+    Ok(targets.iter().map(target_dto).collect())
+}
 
-    /// Injects the bridge into `pid` and dials the link.
+/// Injects the bridge into `pid`, or answers for a bridge that is already listening.
+///
+/// The version comes from the target the UI picked, because
+/// `resolve_bridge_library` chooses `bridge.dll` against `bridge_261.dll` from it — the
+/// same choice the managed host made from `InjectionTarget.DetectedVersion`.
+///
+/// Before anything is loaded, the bridge port is asked who owns it, which is
+/// `GameStateClient.InjectAsync`'s guard (`Aoko/Core/GameStateClient.cs:276-306`) over
+/// `TcpPortHelper.TryGetListeningProcessId`: a port the *selected* pid already holds means its
+/// bridge is loaded, so the press dials instead of loading a second copy; a port another pid
+/// holds means injecting would leave two bridges fighting for one listener, so the press is
+/// refused with the managed sentence.
+///
+/// Free-standing rather than a `Core` method because none of it needs the core: the executable's
+/// folder, `netstat`, `LoadLibrary` and the wait for the load are all the OS's, and up to five
+/// seconds of `WaitForSingleObject` is not a wait the host's mutex can be held across — the tick
+/// thread blocks on that mutex, and with it every hotkey and the panic key. The one thing the
+/// press still owes the session is [`Core::dial_injected_bridge`], which the caller runs once
+/// this returns, with the lock held for those two calls alone.
+///
+/// # Errors
+/// [`CommandError::UNAVAILABLE`] when injection cannot work in this build or session, the
+/// library is not beside the executable, or another process holds the bridge port.
+pub fn inject_target(pid: u32, version: Option<&str>) -> Result<InjectionDto, CommandError> {
+    let exe_dir = host_executable_dir().map_err(|error| {
+        CommandError::unavailable(format!("cannot locate the bridge library: {error}"))
+    })?;
+
+    // `TcpPortProbe::probe` answers `Ok(None)` when `netstat` is missing, and the managed
+    // helper swallowed every other failure too: the guard is a shortcut that avoids a wrong
+    // injection, never a gate that blocks a right one.
+    let listener = TcpPortProbe::new()
+        .probe(aoko_protocol::BRIDGE_PORT)
+        .unwrap_or_else(|error| {
+            tracing::debug!(
+                %error,
+                "the bridge port probe failed; injecting without the port-owner guard"
+            );
+            None
+        });
+
+    match port_ownership(listener, pid) {
+        // Refused with the core untouched: nothing was loaded, so nothing about the session
+        // changed — not even the version a later press would seed. The guard sits above
+        // `InjectedVersion` in the managed order too (`GameStateClient.cs:294`).
+        PortOwnership::Other(owner) => {
+            let message = port_conflict_message(aoko_protocol::BRIDGE_PORT, owner);
+            tracing::warn!(%message, "refusing an injection the bridge port rules out");
+            Err(CommandError::unavailable(message))
+        }
+        // The target's own bridge is listening, so the library is already in it. A second
+        // `LoadLibrary` would only bump the reference count and start a second listener (see
+        // `open_target`'s duplicate check), and the press wants a link, not a load.
+        PortOwnership::AlreadyLoaded => {
+            tracing::info!(
+                pid,
+                "the bridge is already listening; reconnecting instead of injecting"
+            );
+            Ok(InjectionDto {
+                pid,
+                library: bridge_library_path(version, &exe_dir).display().to_string(),
+                remote_base: None,
+                report: format!(
+                    "the bridge for pid {pid} is already listening on port {}; reconnected \
+                     without injecting",
+                    aoko_protocol::BRIDGE_PORT
+                ),
+            })
+        }
+        PortOwnership::Free => {
+            let injector = injector();
+            let report =
+                inject_bridge(injector.as_ref(), pid, version, &exe_dir).map_err(|error| {
+                    CommandError::unavailable(format!("injection into pid {pid} failed: {error}"))
+                })?;
+            Ok(InjectionDto {
+                pid: report.pid,
+                library: report.library.clone(),
+                remote_base: report.remote_base.map(|base| base as u64),
+                report: report.to_string(),
+            })
+        }
+    }
+}
+
+impl Core {
+    /// Seeds the version the press carried and dials the bridge it reached.
     ///
-    /// The version comes from the target the UI picked, because
-    /// `resolve_bridge_library` chooses `bridge.dll` against `bridge_261.dll` from it — the
-    /// same choice the managed host made from `InjectionTarget.DetectedVersion`.
+    /// The whole of an injection that needs the core, which is why the rest of it is not a
+    /// method: `set_client_version` seeds two shared cells and `reconnect_bridge` hands the dial
+    /// to a reader thread and returns, while the port guard and the load wait on the OS for up to
+    /// seconds. Both run with the host's mutex held, so neither may grow a wait.
     ///
-    /// Before anything is loaded, the bridge port is asked who owns it, which is
-    /// `GameStateClient.InjectAsync`'s guard (`Aoko/Core/GameStateClient.cs:276-306`) over
-    /// `TcpPortHelper.TryGetListeningProcessId`: a port the *selected* pid already holds means its
-    /// bridge is loaded, so the press dials instead of loading a second copy; a port another pid
-    /// holds means injecting would leave two bridges fighting for one listener, so the press is
-    /// refused with the managed sentence.
+    /// `GameStateClient.InjectAsync`'s two tail lines: `Capabilities =
+    /// BridgeCapabilities.ForVersionFallback(resolvedVersion)` before anything is loaded
+    /// (`GameStateClient.cs:275`) and `InjectedVersion = resolvedVersion` once it is (`:294`).
+    /// **This port had neither**, so every gate between launch and the bridge's own
+    /// `capabilities` frame read the codec's hardcoded `1.8.9` table, and `bootstrap` — refetched
+    /// on a user action, not on that frame — cached the grayed-out answer for the session. On a
+    /// 26.x client that table is missing exactly `triggerbot` and `autototem`, the two ids the
+    /// modern bridge adds (`aoko_protocol::capabilities::{MODERN_MODULES, LEGACY_MODULES}`).
+    ///
+    /// Both arms of [`inject_target`] call this, and the seed precedes the dial either way: the
+    /// already-listening branch reconnects to a bridge that is *already* in the game and never
+    /// reaches the injector, so a seed that sat under the load left a 26.x window reconnected to
+    /// still advertising the legacy surface.
     ///
     /// The dial is `Runtime::reconnect_bridge` rather than `connect_bridge`: the reader started
     /// at launch may still be inside its retry window, and the guarded call would leave the bridge
-    /// that has just bound waiting on it.
-    ///
-    /// # Errors
-    /// [`CommandError::UNAVAILABLE`] when injection cannot work in this build or session, the
-    /// library is not beside the executable, or another process holds the bridge port.
-    pub fn inject_target(
-        &mut self,
-        pid: u32,
-        version: Option<&str>,
-    ) -> Result<InjectionDto, CommandError> {
-        let exe_dir = host_executable_dir().map_err(|error| {
-            CommandError::unavailable(format!("cannot locate the bridge library: {error}"))
-        })?;
-
-        // `TcpPortProbe::probe` answers `Ok(None)` when `netstat` is missing, and the managed
-        // helper swallowed every other failure too: the guard is a shortcut that avoids a wrong
-        // injection, never a gate that blocks a right one.
-        let listener = TcpPortProbe::new()
-            .probe(aoko_protocol::BRIDGE_PORT)
-            .unwrap_or_else(|error| {
-                tracing::debug!(
-                    %error,
-                    "the bridge port probe failed; injecting without the port-owner guard"
-                );
-                None
-            });
-
-        // The version that chose the library also chooses the capability table, and
-        // `bridge_261.dll`'s is the only one carrying `triggerbot` and `autototem`. Seeding it
-        // here, before the branch that decides whether anything is loaded, is
-        // `GameStateClient.InjectAsync`'s `Capabilities = ForVersionFallback(resolvedVersion)`
-        // (`:275`) and `InjectedVersion = resolvedVersion` (`:294`): without it every gate between
-        // launch and the bridge's own `capabilities` frame reads the codec's hardcoded 1.8.9 table,
-        // and `bootstrap` — refetched on a user action, not on that frame — caches the grayed-out
-        // answer for the session. Above the `match` rather than after the load, because the
-        // `AlreadyLoaded` arm below reconnects to a bridge that is *already* in the game and never
-        // reaches the injector: that press seeds nothing if this line sits under it, so a 26.x
-        // window reconnected to kept advertising the legacy surface.
+    /// that has just bound waiting on it. It belongs to the press rather than to the next tick
+    /// because the bridge binds its socket as it loads: without it a successful injection leaves
+    /// the panel saying "not connected" until something else happens.
+    pub fn dial_injected_bridge(&mut self, version: Option<&str>) {
         self.runtime().set_client_version(version);
-
-        match port_ownership(listener, pid) {
-            PortOwnership::Other(owner) => {
-                let message = port_conflict_message(aoko_protocol::BRIDGE_PORT, owner);
-                tracing::warn!(%message, "refusing an injection the bridge port rules out");
-                return Err(CommandError::unavailable(message));
-            }
-            PortOwnership::AlreadyLoaded => {
-                // The target's own bridge is listening, so the library is already in it. A second
-                // `LoadLibrary` would only bump the reference count and start a second listener
-                // (see `open_target`'s duplicate check), and the press wants a link, not a load.
-                tracing::info!(
-                    pid,
-                    "the bridge is already listening; reconnecting instead of injecting"
-                );
-                self.runtime_mut().reconnect_bridge();
-                return Ok(InjectionDto {
-                    pid,
-                    library: bridge_library_path(version, &exe_dir).display().to_string(),
-                    remote_base: None,
-                    report: format!(
-                        "the bridge for pid {pid} is already listening on port {}; reconnected \
-                         without injecting",
-                        aoko_protocol::BRIDGE_PORT
-                    ),
-                });
-            }
-            PortOwnership::Free => {}
-        }
-
-        let injector = injector();
-        let report = inject_bridge(injector.as_ref(), pid, version, &exe_dir).map_err(|error| {
-            CommandError::unavailable(format!("injection into pid {pid} failed: {error}"))
-        })?;
-        // The bridge binds its socket as it loads, so the dial belongs here rather than to the
-        // next tick: the reader retries on its own, and a press that injected must not leave
-        // the panel saying "not connected" until something else happens.
         self.runtime_mut().reconnect_bridge();
-        Ok(InjectionDto {
-            pid: report.pid,
-            library: report.library.clone(),
-            remote_base: report.remote_base.map(|base| base as u64),
-            report: report.to_string(),
-        })
     }
 
     /// Bumps `reloadMappingsNonce`, which is how the bridge is told to re-read its mappings.
