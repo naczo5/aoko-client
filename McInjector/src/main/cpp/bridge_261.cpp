@@ -73,6 +73,7 @@
 #include "jni_core/text.h"
 #include "render_backend.h"
 #include "kill_aura_core.h"
+#include "bridge_config.h"
 #include "kill_aura_premotion.h"
 #include "silent_aura_aim.h" // temporary for non-engine JNI geometry helpers
 
@@ -112,167 +113,15 @@ static bool TraceDecision261(const char* fn, const char* branch, bool decision) 
 #define TRACE261_IF(branch, expr) TraceDecision261(__FUNCTION__, (branch), (expr))
 
 // ===================== CONFIG (mirrors C# Clicker state) =====================
-struct Config {
-    bool  armed          = false;
-    bool  clicking       = false;
-    float minCPS         = 10.0f;
-    float maxCPS         = 14.0f;
+struct Config : lc::SharedConfig {
+    // 26.1-only fields, plus jitter / reachMax whose defaults differ from 1.8.9.
+    // closestPlayer / nametagHealth / nametagArmor are the 26.1 spellings of keys the 1.8.9 bridge names closestPlayerInfo / nametagShowHealth / nametagShowArmor.
     bool  jitter         = false;
-    bool  clickInChests  = false;
-    bool  aimAssist      = false;
-    bool  triggerbot     = false;
-    // KillAura mirrors OpenMyau-Plus fc7c95d. Runtime adapters consume this
-    // version-neutral configuration; no unsupported mode is silently remapped.
-    bool  killAura = false;
-    bool  killAuraRecordCps = false;
-    int   killAuraMode = killaura::TARGET_SWITCH;
-    int   killAuraSort = killaura::SORT_HEALTH;
-    int   killAuraAutoBlock = killaura::BLOCK_HYPIXEL;
-    int   killAuraAttackTick = 0;
-    bool  killAuraAutoBlockRequirePress = false;
-    float killAuraAutoBlockCps = 8.0f;
-    float killAuraAutoBlockRange = 6.0f;
-    float killAuraSwingRange = 3.5f;
-    float killAuraAttackRange = 3.0f;
-    int   killAuraFov = 360;
-    int   killAuraMinCps = 14;
-    int   killAuraMaxCps = 14;
-    int   killAuraSwitchDelayMs = 150;
-    int   killAuraRotMode = killaura::ROT_SILENT;
-    float killAuraDeadZone = 0.5f;
-    float killAuraMaxTurnSpeed = 25.0f;
-    float killAuraMinTurnSpeed = 5.0f;
-    float killAuraAcceleration = 2.5f;
-    float killAuraDeceleration = 1.5f;
-    bool  killAuraUseOvershoot = true;
-    float killAuraOvershootStrength = 5.0f;
-    float killAuraOvershootRecovery = 0.2f;
-    float killAuraNoiseStrength = 0.2f;
-    bool  killAuraVisualizeAim = true;
-    bool  killAuraSmoothBack = true;
-    int   killAuraMoveFix = killaura::MOVE_FIX_SILENT;
-    int   killAuraSmoothing = 0;
-    int   killAuraRavenSmoothing = 0;
-    int   killAuraRavenPredictTicks = 0;
-    int   killAuraRavenYawRandom = 0;
-    float killAuraGrokMaxSkew = 12.0f;
-    int   killAuraAngleStep = 90;
-    bool  killAuraThroughWalls = true;
-    bool  killAuraRequirePress = false;
-    bool  killAuraAllowMining = true;
-    bool  killAuraWeaponsOnly = true;
-    bool  killAuraAllowTools = false;
-    bool  killAuraInventoryCheck = true;
-    bool  killAuraBotCheck = true;
-    bool  killAuraPlayers = true;
-    bool  killAuraBosses = false;
-    bool  killAuraMobs = false;
-    bool  killAuraAnimals = false;
-    bool  killAuraGolems = false;
-    bool  killAuraSilverfish = false;
-    bool  killAuraTeams = true;
-    bool  killAuraShowTarget = false;
-    bool  killAuraDebugHealth = false;
-    bool  killAuraRandomize = true;
-    float killAuraRandomizeRange = 0.4f;
-    float killAuraYRandomize = 0.3f;
-    float killAuraLbHorizontalSpeed = 180.0f;
-    float killAuraLbVerticalSpeed = 180.0f;
-    float killAuraLbSmooth = 0.5f;
-    bool  killAuraLbPredict = true;
-    float killAuraLbPredictSize = 1.0f;
-    bool  killAuraLbRandomize = true;
-    float killAuraLbRandomRange = 0.5f;
-    float killAuraLbHorizontalSearch = 0.5f;
-    float killAuraLbBodyMin = 0.1f;
-    float killAuraLbBodyMax = 0.9f;
-    bool  nametags       = false;
-    bool  nickHiderEnabled = false;
-    std::string nickHiderAlias;
-    bool  chestEsp       = false;
-    bool  chestStealer   = false;
-    int   chestStealerDelayMs = 120;
-    bool  chestStealerMenuCheck = true;
-    bool  chestStealerTitleCheck = true;
-    bool  chestStealerCustomItemsCheck = true;
-    bool  chestStealerPhysicalCheck = true;
-    bool  refill         = false;
-    int   refillDelayMs  = 120;
-    bool  blockEsp       = false;
-    bool  blockEspBoxes  = true;
-    bool  blockEspTracers = false;
-    bool  blockEspHud    = true;
-    int   blockEspMaxCount = 64;
-    int   blockEspRange  = 4;
-    bool  bedPlates = false;
-    bool  bedPlatesShowDistance = true;
-    int   bedPlatesRange = 4; // chunks, clamp 1..8
-    bool  fireballWarning = false;
-    bool  fireballWarningBox = true;
-    bool  fireballWarningArrow = true;
-    bool  fireballWarningSound = true;
-    int   keybindFireballWarning = 0;
-    bool  fastPlace = false;
-    int   keybindFastPlace = 0;
-    bool  noHurtCam = false;
-    int   keybindNoHurtCam = 0;
-    bool  sprint = false;
-    int   keybindSprint = 0;
-    bool  tntTimer = false;
-    int   keybindTntTimer = 0;
-    bool  wTap = false;
-    int   keybindWTap = 0;
-    bool  jumpReset = false;
-    int   jumpResetChance = 80;
-    int   keybindJumpReset = 0;
-    bool  hitSelect = false;
-    int   keybindHitSelect = 0;
-    bool  trajectories = false;
-    int   keybindTrajectories = 0;
-    bool  murderMystery = false;
-    int   keybindMurderMystery = 0;
-    bool  breakProgress = false;
-    int   keybindBreakProgress = 0;
-    bool  showModuleList = true;
     bool  closestPlayer  = false;
-    bool  fightStatus    = false;
-    int   keybindFightStatus = 0;
     bool  nametagHealth  = true;
     bool  nametagArmor   = true;
-    bool  nametagShowHeldItem = true;
     bool  supportsStatePatches = false;
-    bool  nametagHideVanilla = false;
-    int   nametagRange = 4; // chunks, clamp 1..8
-    int   chestEspRange = 4; // chunks, clamp 1..8
-    bool  rightClick     = false;
-    int   moduleListStyle = 0;
-    bool  showLogo       = true;
-    std::string guiTheme = "Default";
-    float rightMinCPS    = 10.0f;
-    float rightMaxCPS    = 14.0f;
-    bool  rightBlockOnly = false;
-    bool  breakBlocks    = false;
-    bool  speedBridge    = false;
-    bool  speedBridgeBlockOnly = true;
-    int   speedBridgeDelayMs = 85;
-    bool  speedBridgeHoldingShiftOnly = true;
-    bool  speedBridgeLookingDownOnly = true;
-    bool  gtbHelper      = false;
-    int   gtbCount       = 0;
-    std::string gtbHint;
-    std::string gtbPreview;
-    bool  reachEnabled   = false;
-    float reachMin       = 3.0f;
     float reachMax       = 6.0f;
-    int   reachChance    = 100;
-    int   reachChanceMode = 0;
-    bool  reachOnlyWhileSprinting = false;
-    bool  reachDisableInWater = false;
-    bool  reachVerticalCheck = false;
-    bool  velocityEnabled = false;
-    int   velocityHorizontal = 100;
-    int   velocityVertical = 100;
-    int   velocityChance = 100;
     int   reloadMappingsNonce = 0;
     bool  autoTotemEnabled = false;
     int   autoTotemMode = 0; // 0=Smart, 1=Strict
@@ -280,34 +129,6 @@ struct Config {
     bool  autoTotemElytra = true;
     int   autoTotemDelay = 0;
     int   autoTotemBehaviorMode = 0; // 0=Ghost (inventory only), 1=Anarchy
-    bool  antiDebuffEnabled = false;
-    bool  hitDelayFixEnabled = false;
-    bool  throwpotEnabled = false;
-    bool  autoHealEnabled = false;
-    int   autoHealHealth = 17;
-    int   autoHealDelayMs = 500;
-    bool  autoRodEnabled = false;
-    int   autoRodSlotMode = 0;
-    bool  autoRodVerifyForcedSlot = true;
-    int   autoRodExtensionTicks = autorod::kUseToRestoreTicks;
-    bool  autoRodHoldToExtend = false;
-    int   keybindAutoRod = 0;
-    int   keybindThrowpot = 0;
-    bool  autoToolEnabled = false;
-    bool  autoToolSwapWeapon = true;
-    bool  autoToolInstantSwap = true;
-    int   autoToolSwapToDelay = 50;
-    bool  autoToolSwapBack = false;
-    int   autoToolSwapBackDelay = 350;
-    bool  autoToolRequireMouseDown = true;
-    bool  autoToolOnlySneaking = false;
-    bool  autoToolBedwarsMode = true;
-    int   keybindAutoTool = 0;
-    bool  pixelPartyAssist = false;
-    int   pixelPartyScanRadius = 28;
-    bool  pixelPartyAutoLook = false;
-    bool  pixelPartyAutoWalk = false;
-    bool  hudEditor = false;
 };
 static Config g_config;
 static Mutex  g_configMutex;
