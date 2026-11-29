@@ -12306,6 +12306,7 @@ extern "C" __declspec(dllexport) void Detach() {
         // helper is not unloaded on a remap because its cached jmethodIDs stay valid
         // for the life of the class and a re-load would only cost a defineClass.
         SessionHelperBridge::Unload(env);
+        ClassHints::Reset();
         {
             LockGuard lk(g_helperHintsMtx);
             DeleteGlobalRefSafe(env, g_helperCommandLoader);
@@ -12711,9 +12712,10 @@ static void WarmLoadSessionHelper(JNIEnv* env, jobject gcl, const std::string& m
     // by luck. The reference implementation scans the loaded classes for the same
     // reason (lunar-cookies Bridge/bridge.cpp, DiscoverClassHints).
     //
-    // hint()/hintConnect() are static synchronized in the helper, so Install() only
-    // calls into Java when a resolved name changed; the compare stays out of the JNI
-    // call, which keeps the helper monitor from being waited on under g_jniRemapMtx.
+    // hint()/hintConnect() are static synchronized in the helper, so Install() pushes the
+    // names once and skips the loaded-class scan and the call on every later pass, which
+    // keeps the helper monitor from being waited on under g_jniRemapMtx; Reset() re-arms
+    // the scan after the teardown that unloaded the helper.
     if (jvmti) ClassHints::Install(env, jvmti);
 }
 

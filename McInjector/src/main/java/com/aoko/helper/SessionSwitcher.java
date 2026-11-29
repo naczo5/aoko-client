@@ -800,12 +800,14 @@ public final class SessionSwitcher {
                 }
             }
             if (!built) continue;
-            // The ServerData constructor does this itself; publishing first keeps the
-            // narrower (host, port) shape equivalent to vanilla when it is the one used.
-            publishServerData(serverData);
             try {
                 ctor.setAccessible(true);
-                return ctor.newInstance(args);
+                Object screen = ctor.newInstance(args);
+                // The ServerData constructor does this itself; publishing after it returns
+                // keeps the narrower (host, port) shape equivalent to vanilla without
+                // leaving a half-published entry behind when the constructor throws.
+                publishServerData(serverData);
+                return screen;
             } catch (Throwable ignored) {
                 // Try the next structurally matching constructor.
             }

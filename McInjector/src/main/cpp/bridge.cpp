@@ -1265,9 +1265,10 @@ static void WarmLoadSessionHelper(JNIEnv* env, jobject gcl, const std::string& m
     // (lunar-cookies Bridge/bridge.cpp, DiscoverClassHints) scans the loaded classes
     // instead and hands the helper the exact runtime names - the notch ones included.
     //
-    // hint()/hintConnect() are static synchronized, so ClassHints::Install() only calls
-    // into Java when a resolved name changed; the compare stays out of the JNI call, so
-    // the helper monitor is never waited on under g_mcClassNameMutex.
+    // hint()/hintConnect() are static synchronized, so ClassHints::Install() pushes the
+    // names once and skips both the loaded-class scan and the call on every later pass:
+    // a remap never waits on the helper monitor, and ClassHints::Reset() re-arms it after
+    // the teardown that unloaded the helper.
     if (jvmti) ClassHints::Install(env, jvmti);
 }
 
@@ -17095,8 +17096,10 @@ void ServerLoop() {
         HelperBridge::Unload(env);
         // The helper's global class ref and cached jmethodIDs are released only
         // here: this is the same thread that calls into it, so no other thread can
-        // hold the ids when they go.
+        // hold the ids when they go. Re-arm the class hints with it, so a reload scans
+        // the loaded classes again instead of trusting the dropped helper's names.
         SessionHelperBridge::Unload(env);
+        ClassHints::Reset();
         const bool antiDebuffSafeToUnload = anti_debuff_jvmti::Shutdown(env);
         if (antiDebuffSafeToUnload) {
             lc::ShutdownNickHiderJvmti(env);

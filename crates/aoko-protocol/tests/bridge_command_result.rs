@@ -177,6 +177,11 @@ fn message_maps_known_error_codes() {
             "no_launch_session",
             "The client has no launch session to restore.",
         ),
+        (
+            "no_session",
+            "The game has no active session to connect with. \
+             Sign in to an account, then retry the join.",
+        ),
         ("invalid_address", "That server address is not valid."),
         (
             "invalid_session_data",

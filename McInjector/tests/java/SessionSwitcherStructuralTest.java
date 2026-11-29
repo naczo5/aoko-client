@@ -215,6 +215,34 @@ public final class SessionSwitcherStructuralTest {
         public String getName() { return "FakeScreen"; }
     }
 
+    /** Server entry shape the legacy GuiConnecting constructors take. */
+    public static final class FakeServerData {
+        final String address;
+
+        public FakeServerData(String name, String address) { this.address = address; }
+    }
+
+    /** Minecraft owner that records the entry a legacy connect screen publishes. */
+    public static final class MockPublishMinecraft {
+        static final MockPublishMinecraft INSTANCE = new MockPublishMinecraft();
+
+        FakeServerData published;
+
+        public void setServerData(FakeServerData data) { this.published = data; }
+    }
+
+    /** GuiConnecting stand-in whose ServerData shape throws before it can return. */
+    public static final class ThrowingConnecting {
+        public ThrowingConnecting(FakeScreen parent, MockPublishMinecraft mc, FakeServerData data) {
+            throw new IllegalStateException("constructor failed");
+        }
+    }
+
+    /** GuiConnecting stand-in whose ServerData shape returns its screen. */
+    public static final class WorkingConnecting {
+        public WorkingConnecting(FakeScreen parent, MockPublishMinecraft mc, FakeServerData data) {}
+    }
+
     /** Unrelated instance used for the "wrong field owner" fail-closed check. */
     private static final class ForeignOwner {
         @SuppressWarnings("unused")
@@ -237,6 +265,7 @@ public final class SessionSwitcherStructuralTest {
         invalidAddresses();
         directWriteFallback();
         restoreLaunchSession();
+        legacyConnectPublishesOnlyOnSuccess();
         helpersAndHints();
 
         System.out.println("SessionSwitcher structural tests passed ("
@@ -539,6 +568,34 @@ public final class SessionSwitcherStructuralTest {
         String restored = SessionSwitcher.restoreSession();
         require("ok:LaunchUser".equals(restored), "restore reports the launch username, got " + restored);
         require(world.session == launch, "restore reinstates the captured launch session");
+    }
+
+    // The ServerData shape builds the entry the client reads back through
+    // getCurrentServerData(); publishing it before the constructor returns would leave
+    // the game holding an entry for a screen that was never created.
+    private static void legacyConnectPublishesOnlyOnSuccess() throws Exception {
+        MockPublishMinecraft mc = MockPublishMinecraft.INSTANCE;
+        mc.published = null;
+        setStatic("minecraftInstance", mc);
+        setStatic("minecraftClass", MockPublishMinecraft.class);
+        setStatic("screenField", null);
+
+        Class<?>[] signature = {Class.class, Object.class, String.class, int.class, String.class};
+        String[] address = {"example.org", "25565", "example.org:25565"};
+
+        Object failed = invoke("createLegacyConnectingScreen", signature,
+                new Object[]{ThrowingConnecting.class, new FakeScreen(),
+                        address[0], Integer.valueOf(address[1]), address[2]});
+        require(failed == null, "a throwing constructor yields no screen, got " + failed);
+        require(mc.published == null, "a failed constructor must not publish a server entry");
+
+        Object screen = invoke("createLegacyConnectingScreen", signature,
+                new Object[]{WorkingConnecting.class, new FakeScreen(),
+                        address[0], Integer.valueOf(address[1]), address[2]});
+        require(screen instanceof WorkingConnecting, "the working constructor returns its screen");
+        require(mc.published != null, "the working constructor publishes the server entry");
+        require(address[2].equals(mc.published.address),
+                "published address is host:port, got " + mc.published.address);
     }
 
     private static void helpersAndHints() throws Exception {

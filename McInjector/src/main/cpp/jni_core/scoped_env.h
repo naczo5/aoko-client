@@ -25,7 +25,8 @@
 namespace JniEnv {
 
 namespace detail {
-    // Env of the calling thread, for DetachThisThread() and diagnostics only.
+    // Env recorded when this thread attaches, for diagnostics only: Get() never reads it
+    // back, it asks the VM again on every call.
     inline DWORD& TlsSlot() {
         static DWORD s_slot = []{ DWORD d = TlsAlloc(); return d; }();
         return s_slot;
@@ -70,10 +71,10 @@ inline JNIEnv* Get(JavaVM* jvm) {
 
     JNIEnv* env = nullptr;
     const jint rc = jvm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_8);
-    if (rc == JNI_OK && env) {
-        detail::Remember(env);
-        return env;
-    }
+    // Already attached: hand the env straight back. Nothing is recorded here - Get() is
+    // on the per-command path and the VM is asked again next time, so a TLS write would
+    // only cost a cache line per call and never be read.
+    if (rc == JNI_OK && env) return env;
     if (rc != JNI_EDETACHED) {
         // JNI_EVERSION and friends: the VM cannot serve this thread.
         detail::Forget();

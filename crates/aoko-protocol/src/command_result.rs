@@ -184,6 +184,12 @@ pub fn failure_message(error: &str) -> String {
             Some("The game did not apply the new session. Stay on the main menu and retry.")
         }
         "no_launch_session" => Some("The client has no launch session to restore."),
+        // The helper refuses a join while Minecraft's session field is null: the client's
+        // own connector reads the profile off it and would NPE on its login thread.
+        "no_session" => Some(
+            "The game has no active session to connect with. \
+             Sign in to an account, then retry the join.",
+        ),
         error::INVALID_ADDRESS => Some("That server address is not valid."),
         error::NOT_CONNECTED => Some(
             "The GUI is not connected to the game yet. Inject first, then wait for the main menu.",
