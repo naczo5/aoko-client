@@ -271,6 +271,15 @@ pub(crate) fn payload(
     let nick_hider_alias = nick_hider::normalize_alias(Some(&profile.nick_hider_alias));
     let nick_hider_enabled = enabled(EnabledFlag::NickHider) && !nick_hider_alias.is_empty();
     let block_esp_blocks = block_esp::serialize_targets(&block_esp_targets(profile));
+    // `Clicker.cs:1412-1452` clamped both reach setters to `3.0..=6.0`, and each setter pulled the
+    // other bound along when the two crossed (`ReachMin` raised `_reachMax`, `ReachMax` lowered
+    // `_reachMin`), so the pair could never leave the window the game itself uses. This port has no
+    // setter to hang that on: a profile arrives whole, from a file or from the UI, so the clamp is
+    // one step here and `reach_max.max(reach_min)` is the same crossing rule. `bridge.cpp` copies
+    // the two straight into the reach hook's `minRange` / `maxRange` (`:6577`, `:7178`), where a
+    // hand-edited 9 would otherwise set the hit range past anything a server accepts.
+    let reach_min = profile.reach_min.clamp(3.0, 6.0);
+    let reach_max = profile.reach_max.clamp(3.0, 6.0).max(reach_min);
 
     ConfigPayload {
         perf_diagnostics: false,
@@ -406,8 +415,8 @@ pub(crate) fn payload(
         bed_plates_show_distance: profile.bed_plates_show_distance,
         bed_plates_range: profile.bed_plates_range,
         reach_enabled: enabled(EnabledFlag::Reach),
-        reach_min: profile.reach_min,
-        reach_max: profile.reach_max,
+        reach_min,
+        reach_max,
         reach_chance: profile.reach_chance,
         reach_chance_mode: profile.reach_chance_mode,
         reach_only_while_sprinting: profile.reach_only_while_sprinting,
@@ -552,9 +561,10 @@ mod tests {
     /// Rather than list a hundred assignments, this walks the serialised default profile and
     /// moves every scalar in place — booleans to `true`, numbers to `1`, strings to `"guard"` —
     /// so a setting added to `Profile` is covered without touching this test. The overrides are
-    /// the two values whose payload key is *composed*, and cannot be driven by one scalar:
-    /// `moduleListStyle` feeds an index where every unknown name is `0`, and the block list is
-    /// derived from the targets.
+    /// the values one scalar cannot drive: `moduleListStyle` feeds an index where every unknown
+    /// name is `0`, the block list is derived from the targets, and the reach pair is clamped to
+    /// `3.0..=6.0` around a default that already sits on the floor, so the blanket `1` would clamp
+    /// back onto it and read as "no source".
     fn fixture_profile() -> Profile {
         let mut json =
             serde_json::to_value(Profile::default()).expect("the default profile serialises");
@@ -573,6 +583,10 @@ mod tests {
                 "enabled": true,
             }]),
         );
+
+        // Inside the reach clamp's window, so the pair still moves off the default `3.0`.
+        object.insert("reachMin".to_owned(), Value::from(4.0));
+        object.insert("reachMax".to_owned(), Value::from(5.0));
 
         load_profile_from_json(&json.to_string()).expect("the fixture profile loads")
     }
@@ -704,6 +718,44 @@ mod tests {
         assert_eq!(
             repeated, "emerald_block=00FF88",
             "a repeated id is serialised once"
+        );
+    }
+
+    /// Reach is clamped to vanilla's window, the way `Clicker.cs:1412-1452` clamped its setters.
+    ///
+    /// The managed property clamped on assignment and pulled the other bound along when the two
+    /// crossed; this port has no setter, so it clamps on the way out and `max` is the crossing
+    /// rule. The pair is what `bridge.cpp` copies into the reach hook's `minRange` / `maxRange`,
+    /// so a hand-edited profile or an older UI build must not be able to raise the hit range past
+    /// the six blocks the game itself uses.
+    #[test]
+    fn reach_is_clamped_to_the_managed_window() {
+        let frame = |min: f32, max: f32| {
+            let mut profile = Profile::default();
+            profile.reach_min = min;
+            profile.reach_max = max;
+            payload(&profile, &[], false, 0)
+        };
+
+        let outside = frame(1.0, 9.0);
+        assert_eq!(
+            (outside.reach_min, outside.reach_max),
+            (3.0, 6.0),
+            "both bounds clamp into 3.0..=6.0"
+        );
+
+        let crossed = frame(5.5, 3.0);
+        assert_eq!(
+            (crossed.reach_min, crossed.reach_max),
+            (5.5, 5.5),
+            "a max under the min follows it up, which is what ReachMin's setter did"
+        );
+
+        let inside = frame(3.4, 4.1);
+        assert_eq!(
+            (inside.reach_min, inside.reach_max),
+            (3.4, 4.1),
+            "a pair already inside the window passes through untouched"
         );
     }
 

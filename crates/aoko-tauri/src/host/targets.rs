@@ -142,6 +142,14 @@ impl Core {
         let report = inject_bridge(injector.as_ref(), pid, version, &exe_dir).map_err(|error| {
             CommandError::unavailable(format!("injection into pid {pid} failed: {error}"))
         })?;
+        // The version that chose the library also chooses the capability table, and
+        // `bridge_261.dll`'s is the only one carrying `triggerbot` and `autototem`. Seeding it
+        // here, before the dial, is `GameStateClient.InjectAsync`'s `Capabilities =
+        // ForVersionFallback(resolvedVersion)` (`:275`) and `InjectedVersion = resolvedVersion`
+        // (`:294`): without it every gate between launch and the bridge's own `capabilities`
+        // frame reads the codec's hardcoded 1.8.9 table, and `bootstrap` — refetched on a user
+        // action, not on that frame — caches the grayed-out answer for the session.
+        self.runtime().set_client_version(version);
         // The bridge binds its socket as it loads, so the dial belongs here rather than to the
         // next tick: the reader retries on its own, and a press that injected must not leave
         // the panel saying "not connected" until something else happens.
@@ -309,5 +317,34 @@ mod tests {
             port_conflict_message(aoko_protocol::BRIDGE_PORT, 1).contains("25590"),
             "the guard names the port the bridge actually listens on"
         );
+    }
+
+    /// The one `version` a press carries picks both the library and the capability table, so the
+    /// two predicates have to agree.
+    ///
+    /// `inject_target` resolves the library through `bridge_library_path` and then seeds the
+    /// runtime through `set_client_version`, both from its own `version` argument. Reading them
+    /// apart is what grayed `triggerbot` and `autototem` out on 26.3, because `bridge_261.dll` is
+    /// the bridge that advertises them — so any spelling that selects it has to select the modern
+    /// table too, and any spelling that selects `bridge.dll` the legacy one. The padded entries are
+    /// here because both predicates trim; that agreement is the point, not an accident.
+    #[test]
+    fn the_version_that_selects_the_bridge_also_selects_its_capability_table() {
+        for version in [
+            "26.3", "26.2", "26.1", "1.21", "1.21.4", " 26.3 ", "1.8.9", "", "  ",
+        ] {
+            let library = bridge_library_path(Some(version), std::path::Path::new("/opt/aoko"));
+            let modern =
+                library.file_name().and_then(|name| name.to_str()) == Some("bridge_261.dll");
+
+            let core = Core::headless();
+            core.runtime().set_client_version(Some(version));
+            assert_eq!(
+                core.runtime().module_supported("triggerbot"),
+                modern,
+                "{version:?} selects {}, so its capability table has to match",
+                library.display()
+            );
+        }
     }
 }
