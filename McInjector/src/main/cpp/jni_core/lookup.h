@@ -61,6 +61,47 @@ inline jfieldID EnsureStaticFieldID(JNIEnv* env, jclass cls, jfieldID* cache,
     return *cache;
 }
 
+// The name x signature cross product for fields: for each name in order, try
+// every signature in order. Both lists keep the caller's order. Used where the
+// same field is looked up under a deobfuscated descriptor and an obfuscated one,
+// e.g. Minecraft.level typed as class_638, ClientLevel or Level.
+inline jfieldID EnsureFieldIDAnySig(JNIEnv* env, jclass cls, jfieldID* cache,
+                                    std::initializer_list<const char*> names,
+                                    std::initializer_list<const char*> sigs) {
+    if (!cache) return nullptr;
+    if (*cache) return *cache;
+    if (!env || !cls) return nullptr;
+    for (const char* name : names) {
+        if (!name) break;
+        for (const char* sig : sigs) {
+            if (!sig) break;
+            jfieldID id = env->GetFieldID(cls, name, sig);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); id = nullptr; }
+            if (id) { *cache = id; return *cache; }
+        }
+    }
+    return *cache;
+}
+
+// The same cross product for a static field on a class.
+inline jfieldID EnsureStaticFieldIDAnySig(JNIEnv* env, jclass cls, jfieldID* cache,
+                                          std::initializer_list<const char*> names,
+                                          std::initializer_list<const char*> sigs) {
+    if (!cache) return nullptr;
+    if (*cache) return *cache;
+    if (!env || !cls) return nullptr;
+    for (const char* name : names) {
+        if (!name) break;
+        for (const char* sig : sigs) {
+            if (!sig) break;
+            jfieldID id = env->GetStaticFieldID(cls, name, sig);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); id = nullptr; }
+            if (id) { *cache = id; return *cache; }
+        }
+    }
+    return *cache;
+}
+
 // Method on an instance class. names stay in the caller's order.
 inline jmethodID EnsureMethodID(JNIEnv* env, jclass cls, jmethodID* cache,
                                 std::initializer_list<const char*> names, const char* sig) {

@@ -1908,33 +1908,14 @@ static void EnsureFireballSoundMappings121(JNIEnv* env) {
     }
     if (!g_fireballSoundEventsClass_121) return;
 
-    const char* plingNames[] = { "BLOCK_NOTE_BLOCK_PLING", "NOTE_BLOCK_PLING", nullptr };
-    const char* plingSigs[] = {
-        "Lnet/minecraft/sound/SoundEvent;",
-        "Lnet/minecraft/sounds/SoundEvent;",
-        nullptr
-    };
-    for (int ni = 0; plingNames[ni] && !g_fireballPlingField_121; ni++) {
-        for (int si = 0; plingSigs[si] && !g_fireballPlingField_121; si++) {
-            jfieldID f = env->GetStaticFieldID(g_fireballSoundEventsClass_121, plingNames[ni], plingSigs[si]);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); f = nullptr; }
-            if (f) g_fireballPlingField_121 = f;
-        }
-    }
+    lc::EnsureStaticFieldIDAnySig(env, g_fireballSoundEventsClass_121, &g_fireballPlingField_121,
+        {"BLOCK_NOTE_BLOCK_PLING", "NOTE_BLOCK_PLING"},
+        {"Lnet/minecraft/sound/SoundEvent;", "Lnet/minecraft/sounds/SoundEvent;"});
     if (!g_fireballPlingField_121) {
         // Newer Yarn: note-block sounds are RegistryEntry.Reference holders.
-        const char* refSigs[] = {
-            "Lnet/minecraft/registry/entry/RegistryEntry$Reference;",
-            "Lnet/minecraft/core/Holder$Reference;",
-            nullptr
-        };
-        for (int ni = 0; plingNames[ni] && !g_fireballPlingField_121; ni++) {
-            for (int si = 0; refSigs[si] && !g_fireballPlingField_121; si++) {
-                jfieldID f = env->GetStaticFieldID(g_fireballSoundEventsClass_121, plingNames[ni], refSigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); f = nullptr; }
-                if (f) g_fireballPlingField_121 = f;
-            }
-        }
+        lc::EnsureStaticFieldIDAnySig(env, g_fireballSoundEventsClass_121, &g_fireballPlingField_121,
+            {"BLOCK_NOTE_BLOCK_PLING", "NOTE_BLOCK_PLING"},
+            {"Lnet/minecraft/registry/entry/RegistryEntry$Reference;", "Lnet/minecraft/core/Holder$Reference;"});
     }
     if (!g_fireballPlingField_121) return;
 
@@ -4135,19 +4116,9 @@ static jobject GetSpeedBridgeSneakKeyBinding(JNIEnv* env) {
     if (!g_speedBridgeSneakKeyField_121) {
         jclass optsCls = env->GetObjectClass(opts);
         if (optsCls) {
-            const char* names[] = { "sneakKey", "keyShift", "field_1832", nullptr };
-            const char* sigs[] = {
-                "Lnet/minecraft/client/KeyMapping;",
-                "Lnet/minecraft/client/option/KeyBinding;",
-                "Lnet/minecraft/class_304;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_speedBridgeSneakKeyField_121; ni++) {
-                for (int si = 0; sigs[si] && !g_speedBridgeSneakKeyField_121; si++) {
-                    g_speedBridgeSneakKeyField_121 = env->GetFieldID(optsCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_speedBridgeSneakKeyField_121 = nullptr; }
-                }
-            }
+            lc::EnsureFieldIDAnySig(env, optsCls, &g_speedBridgeSneakKeyField_121,
+                {"sneakKey", "keyShift", "field_1832"},
+                {"Lnet/minecraft/client/KeyMapping;", "Lnet/minecraft/client/option/KeyBinding;", "Lnet/minecraft/class_304;"});
             env->DeleteLocalRef(optsCls);
         } else if (env->ExceptionCheck()) {
             env->ExceptionClear();
@@ -4300,19 +4271,9 @@ static jobject GetSprintKeyBinding121(JNIEnv* env) {
     if (!g_sprintKeyField_121) {
         jclass optsCls = env->GetObjectClass(opts);
         if (optsCls) {
-            const char* names[] = { "sprintKey", "keySprint", "field_1867", "f_92083_", nullptr };
-            const char* sigs[] = {
-                "Lnet/minecraft/client/KeyMapping;",
-                "Lnet/minecraft/client/option/KeyBinding;",
-                "Lnet/minecraft/class_304;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_sprintKeyField_121; ni++) {
-                for (int si = 0; sigs[si] && !g_sprintKeyField_121; si++) {
-                    g_sprintKeyField_121 = env->GetFieldID(optsCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_sprintKeyField_121 = nullptr; }
-                }
-            }
+            lc::EnsureFieldIDAnySig(env, optsCls, &g_sprintKeyField_121,
+                {"sprintKey", "keySprint", "field_1867", "f_92083_"},
+                {"Lnet/minecraft/client/KeyMapping;", "Lnet/minecraft/client/option/KeyBinding;", "Lnet/minecraft/class_304;"});
             env->DeleteLocalRef(optsCls);
         } else if (env->ExceptionCheck()) {
             env->ExceptionClear();
@@ -5119,18 +5080,8 @@ static void EnsureAutoTotemJni(JNIEnv* env) {
             }
         }
         if (g_itemsClass_121) {
-            const char* fieldNames[] = { "TOTEM_OF_UNDYING", "f_42577_", nullptr };
-            const char* sigs[] = {
-                "Lnet/minecraft/class_1792;",
-                "Lnet/minecraft/world/item/Item;",
-                nullptr
-            };
-            for (int ni = 0; fieldNames[ni] && !g_totemOfUndyingField_121; ni++) {
-                for (int si = 0; sigs[si] && !g_totemOfUndyingField_121; si++) {
-                    g_totemOfUndyingField_121 = env->GetStaticFieldID(g_itemsClass_121, fieldNames[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_totemOfUndyingField_121 = nullptr; }
-                }
-            }
+            lc::EnsureStaticFieldIDAnySig(env, g_itemsClass_121, &g_totemOfUndyingField_121,
+                {"TOTEM_OF_UNDYING", "f_42577_"}, {"Lnet/minecraft/class_1792;", "Lnet/minecraft/world/item/Item;"});
         }
     }
 
@@ -7015,14 +6966,9 @@ static void EnsureBlockPosCache(JNIEnv* env, jobject beObj) {
     if (!g_beBlockPosField_121 && g_blockPosClass_121 && beObj) {
         jclass beCls2 = env->GetObjectClass(beObj);
         if (beCls2) {
-            const char* posNames[] = { "worldPosition", "pos", "field_11177", "f_58851_", nullptr };
-            const char* posSigs[] = { "Lnet/minecraft/core/BlockPos;", "Lnet/minecraft/class_2338;", nullptr };
-            for (int ni = 0; posNames[ni] && !g_beBlockPosField_121; ni++) {
-                for (int si = 0; posSigs[si] && !g_beBlockPosField_121; si++) {
-                    g_beBlockPosField_121 = env->GetFieldID(beCls2, posNames[ni], posSigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_beBlockPosField_121 = nullptr; }
-                }
-            }
+            lc::EnsureFieldIDAnySig(env, beCls2, &g_beBlockPosField_121,
+                {"worldPosition", "pos", "field_11177", "f_58851_"},
+                {"Lnet/minecraft/core/BlockPos;", "Lnet/minecraft/class_2338;"});
             env->DeleteLocalRef(beCls2);
         }
     }
@@ -7710,20 +7656,9 @@ static bool EnsureRefillItemMappings121(JNIEnv* env) {
         }
     }
     if (g_dataComponentsClass_121 && !g_dataComponentsPotionContentsField_121) {
-        const char* names[] = { "POTION_CONTENTS", "field_49386", "f_314188_", nullptr };
-        const char* sigs[] = {
-            "Lnet/minecraft/class_9331;",
-            "Lnet/minecraft/core/component/DataComponentType;",
-            "Lnet/minecraft/component/ComponentType;",
-            "Lnet/minecraft/component/type/PotionContentsComponent;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_dataComponentsPotionContentsField_121; ni++) {
-            for (int si = 0; sigs[si] && !g_dataComponentsPotionContentsField_121; si++) {
-                g_dataComponentsPotionContentsField_121 = env->GetStaticFieldID(g_dataComponentsClass_121, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_dataComponentsPotionContentsField_121 = nullptr; }
-            }
-        }
+        lc::EnsureStaticFieldIDAnySig(env, g_dataComponentsClass_121, &g_dataComponentsPotionContentsField_121,
+            {"POTION_CONTENTS", "field_49386", "f_314188_"},
+            {"Lnet/minecraft/class_9331;", "Lnet/minecraft/core/component/DataComponentType;", "Lnet/minecraft/component/ComponentType;", "Lnet/minecraft/component/type/PotionContentsComponent;"});
     }
     if (!g_itemStackGetComponent_121) {
         jclass stackCls = nullptr;
@@ -9133,37 +9068,14 @@ static void EnsureClosestPlayerCaches(JNIEnv* env) {
     if (!mcCls) return;
 
     if (!g_worldField_121) {
-        const char* worldNames[] = { "level", "world", "field_1687", "f_91073_", nullptr };
-        const char* worldSigs[] = {
-            "Lnet/minecraft/class_638;",
-            "Lnet/minecraft/client/multiplayer/ClientLevel;",
-            "Lnet/minecraft/client/world/ClientWorld;",
-            "Lnet/minecraft/world/level/Level;",
-            nullptr
-        };
-        for (int ni = 0; worldNames[ni] && !g_worldField_121; ni++) {
-            for (int si = 0; worldSigs[si] && !g_worldField_121; si++) {
-                g_worldField_121 = env->GetFieldID(mcCls, worldNames[ni], worldSigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_worldField_121 = nullptr; }
-                else if (g_worldField_121) break;
-            }
-        }
+        lc::EnsureFieldIDAnySig(env, mcCls, &g_worldField_121,
+            {"level", "world", "field_1687", "f_91073_"},
+            {"Lnet/minecraft/class_638;", "Lnet/minecraft/client/multiplayer/ClientLevel;", "Lnet/minecraft/client/world/ClientWorld;", "Lnet/minecraft/world/level/Level;"});
     }
     if (!g_playerField_121) {
-        const char* playerNames[] = { "player", "localPlayer", "field_1724", "f_91074_", nullptr };
-        const char* playerSigs[] = {
-            "Lnet/minecraft/class_746;",
-            "Lnet/minecraft/client/player/LocalPlayer;",
-            "Lnet/minecraft/world/entity/player/Player;",
-            nullptr
-        };
-        for (int ni = 0; playerNames[ni] && !g_playerField_121; ni++) {
-            for (int si = 0; playerSigs[si] && !g_playerField_121; si++) {
-                g_playerField_121 = env->GetFieldID(mcCls, playerNames[ni], playerSigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_playerField_121 = nullptr; }
-                else if (g_playerField_121) break;
-            }
-        }
+        lc::EnsureFieldIDAnySig(env, mcCls, &g_playerField_121,
+            {"player", "localPlayer", "field_1724", "f_91074_"},
+            {"Lnet/minecraft/class_746;", "Lnet/minecraft/client/player/LocalPlayer;", "Lnet/minecraft/world/entity/player/Player;"});
     }
 
     env->DeleteLocalRef(mcCls);
@@ -9193,21 +9105,9 @@ static void EnsureSilentAuraJni(JNIEnv* env) {
     }
 
     if (!g_gameModeFieldCached_121) {
-        const char* fieldNames[] = { "gameMode", "field_1761", "f_91078_", nullptr };
-        const char* fieldSigs[] = {
-            "Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;",
-            "Lnet/minecraft/class_636;",
-            nullptr
-        };
-        for (int ni = 0; fieldNames[ni] && !g_gameModeFieldCached_121; ni++) {
-            for (int si = 0; fieldSigs[si] && !g_gameModeFieldCached_121; si++) {
-                g_gameModeFieldCached_121 = env->GetFieldID(mcCls, fieldNames[ni], fieldSigs[si]);
-                if (env->ExceptionCheck()) {
-                    env->ExceptionClear();
-                    g_gameModeFieldCached_121 = nullptr;
-                }
-            }
-        }
+        lc::EnsureFieldIDAnySig(env, mcCls, &g_gameModeFieldCached_121,
+            {"gameMode", "field_1761", "f_91078_"},
+            {"Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;", "Lnet/minecraft/class_636;"});
     }
     env->DeleteLocalRef(mcCls);
 
@@ -9358,23 +9258,9 @@ static void RefreshSilentAuraMouseSensitivity(JNIEnv* env) {
         jclass optsCls = env->GetObjectClass(opts);
         if (optsCls) {
             // Yarn / Mojmap / obfuscated sensitivity field variants.
-            const char* sensNames[] = { "sensitivity", "mouseSensitivity", "field_1825", "f_92075_", nullptr };
-            const char* sensSigs[] = {
-                "Lnet/minecraft/client/OptionInstance;",
-                "Lnet/minecraft/client/option/SimpleOption;",
-                "Lnet/minecraft/class_7172;",
-                "D", "F",
-                nullptr
-            };
-            for (int ni = 0; sensNames[ni] && !g_silentAuraSensField_121; ni++) {
-                for (int si = 0; sensSigs[si] && !g_silentAuraSensField_121; si++) {
-                    g_silentAuraSensField_121 = env->GetFieldID(optsCls, sensNames[ni], sensSigs[si]);
-                    if (env->ExceptionCheck()) {
-                        env->ExceptionClear();
-                        g_silentAuraSensField_121 = nullptr;
-                    }
-                }
-            }
+            lc::EnsureFieldIDAnySig(env, optsCls, &g_silentAuraSensField_121,
+                {"sensitivity", "mouseSensitivity", "field_1825", "f_92075_"},
+                {"Lnet/minecraft/client/OptionInstance;", "Lnet/minecraft/client/option/SimpleOption;", "Lnet/minecraft/class_7172;", "D", "F"});
             env->DeleteLocalRef(optsCls);
         }
         env->DeleteLocalRef(opts);
@@ -9747,24 +9633,9 @@ static bool KillAuraReadKey121(JNIEnv* env, bool useKey, bool* mapped) {
     jclass optionsCls = env->GetObjectClass(options);
     jfieldID& cached = useKey ? g_killAuraUseKeyField_121 : g_killAuraAttackKeyField_121;
     if (optionsCls && !cached) {
-        const char* names[] = {
-            useKey ? "keyUse" : "keyAttack",
-            useKey ? "useKey" : "attackKey",
-            useKey ? "field_1904" : "field_1886",
-            nullptr
-        };
-        const char* sigs[] = {
-            "Lnet/minecraft/client/KeyMapping;",
-            "Lnet/minecraft/client/option/KeyBinding;",
-            "Lnet/minecraft/class_304;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !cached; ++ni) {
-            for (int si = 0; sigs[si] && !cached; ++si) {
-                cached = env->GetFieldID(optionsCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); cached = nullptr; }
-            }
-        }
+        lc::EnsureFieldIDAnySig(env, optionsCls, &cached,
+            {useKey ? "keyUse" : "keyAttack", useKey ? "useKey" : "attackKey", useKey ? "field_1904" : "field_1886"},
+            {"Lnet/minecraft/client/KeyMapping;", "Lnet/minecraft/client/option/KeyBinding;", "Lnet/minecraft/class_304;"});
     }
     jobject key = cached ? env->GetObjectField(options, cached) : nullptr;
     if (env->ExceptionCheck()) { env->ExceptionClear(); key = nullptr; }
@@ -11238,14 +11109,9 @@ static void EnsureEntityMethods(JNIEnv* env, jobject entObj) {
         lc::EnsureMethodID(env, entCls, &g_getArmor_121, {"getArmorValue", "getArmor", "method_6096"}, "()I");
         if (!g_entityPosField_121) {
             // Mojmap: pos, Yarn: field_5979
-            const char* posNames[] = { "pos", "position", "field_5979", "f_19854_", nullptr };
-            const char* posSigs[] = { "Lnet/minecraft/world/phys/Vec3;", "Lnet/minecraft/class_243;", "Lnet/minecraft/util/math/Vec3d;", nullptr };
-            for (int ni = 0; posNames[ni] && !g_entityPosField_121; ni++) {
-                for (int si = 0; posSigs[si] && !g_entityPosField_121; si++) {
-                    g_entityPosField_121 = env->GetFieldID(entCls, posNames[ni], posSigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_entityPosField_121 = nullptr; }
-                }
-            }
+            lc::EnsureFieldIDAnySig(env, entCls, &g_entityPosField_121,
+                {"pos", "position", "field_5979", "f_19854_"},
+                {"Lnet/minecraft/world/phys/Vec3;", "Lnet/minecraft/class_243;", "Lnet/minecraft/util/math/Vec3d;"});
         }
         lc::EnsureMethodIDAnySig(env, entCls, &g_getMainHandStack_121,
             {"getMainHandItem", "getMainHandStack", "method_6047"}, {"()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;"});
@@ -12731,17 +12597,7 @@ static std::string ScreenTypeFromReturnSig(const char* sig) {
 static bool ResolveGuiScreenPath(JNIEnv* env, jobject mcInst, jclass mcClass, jobject gcl, std::string& screenType) {
     if (!env || !mcInst || !mcClass || g_screenField || g_guiGetScreenMethod) return false;
 
-    const char* guiFieldNames[] = { "gui", nullptr };
-    const char* guiFieldSigs[] = {
-        "Lnet/minecraft/client/gui/Gui;",
-        nullptr
-    };
-    for (int ni = 0; guiFieldNames[ni] && !g_guiField; ni++) {
-        for (int si = 0; guiFieldSigs[si] && !g_guiField; si++) {
-            g_guiField = env->GetFieldID(mcClass, guiFieldNames[ni], guiFieldSigs[si]);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_guiField = nullptr; }
-        }
-    }
+    lc::EnsureFieldIDAnySig(env, mcClass, &g_guiField, {"gui"}, {"Lnet/minecraft/client/gui/Gui;"});
     if (!g_guiField) return false;
 
     jobject guiObj = env->GetObjectField(mcInst, g_guiField);
@@ -13965,21 +13821,11 @@ static void UpdateJniState() {
         // Use cached descriptors instead of repeated GetFieldID on every call.
         bool breakingBlock = false;
         {
-            static const char* s_gameModeNames[] = { "field_1761", "gameMode", "f_91072_", nullptr };
-            static const char* s_gameModeSigs[]  = {
-                "Lnet/minecraft/class_636;",
-                "Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;",
-                "Lnet/minecraft/client/network/ClientPlayerInteractionManager;",
-                nullptr
-            };
             static jfieldID s_gameModeField = nullptr;
             if (!s_gameModeField) {
-                for (int ni = 0; s_gameModeNames[ni] && !s_gameModeField; ni++) {
-                    for (int si = 0; s_gameModeSigs[si] && !s_gameModeField; si++) {
-                        s_gameModeField = env->GetFieldID(mcCls, s_gameModeNames[ni], s_gameModeSigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); s_gameModeField = nullptr; }
-                    }
-                }
+                lc::EnsureFieldIDAnySig(env, mcCls, &s_gameModeField,
+                    {"field_1761", "gameMode", "f_91072_"},
+                    {"Lnet/minecraft/class_636;", "Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;", "Lnet/minecraft/client/network/ClientPlayerInteractionManager;"});
             }
             if (s_gameModeField) {
                 jobject imObj = env->GetObjectField(g_mcInstance, s_gameModeField);
@@ -14755,19 +14601,9 @@ static bool EnsureAutoRodModernMappings(JNIEnv* env, jobject player, bool needRo
     }
 
     if (!g_autoRodGameModeField121) {
-        const char* names[] = { "field_1761", "gameMode", "f_91072_", nullptr };
-        const char* sigs[] = {
-            "Lnet/minecraft/class_636;",
-            "Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;",
-            "Lnet/minecraft/client/network/ClientPlayerInteractionManager;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_autoRodGameModeField121; ++ni) {
-            for (int si = 0; sigs[si] && !g_autoRodGameModeField121; ++si) {
-                g_autoRodGameModeField121 = env->GetFieldID(mcCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodGameModeField121 = nullptr; }
-            }
-        }
+        lc::EnsureFieldIDAnySig(env, mcCls, &g_autoRodGameModeField121,
+            {"field_1761", "gameMode", "f_91072_"},
+            {"Lnet/minecraft/class_636;", "Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;", "Lnet/minecraft/client/network/ClientPlayerInteractionManager;"});
     }
 
     jobject gameMode = g_autoRodGameModeField121 ? env->GetObjectField(g_mcInstance, g_autoRodGameModeField121) : nullptr;
@@ -14791,20 +14627,10 @@ static bool EnsureAutoRodModernMappings(JNIEnv* env, jobject player, bool needRo
         };
         jclass handCls = LoadAutoRodClass121(env, handClasses);
         if (handCls) {
-            const char* handSigs[] = {
-                "Lnet/minecraft/class_1268;",
-                "Lnet/minecraft/world/InteractionHand;",
-                "Lnet/minecraft/util/Hand;",
-                nullptr
-            };
-            const char* handFieldNames[] = { "field_5808", "MAIN_HAND", nullptr };
             jfieldID mainHandField = nullptr;
-            for (int ni = 0; handFieldNames[ni] && !mainHandField; ++ni) {
-                for (int si = 0; handSigs[si] && !mainHandField; ++si) {
-                    mainHandField = env->GetStaticFieldID(handCls, handFieldNames[ni], handSigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); mainHandField = nullptr; }
-                }
-            }
+            lc::EnsureStaticFieldIDAnySig(env, handCls, &mainHandField,
+                {"field_5808", "MAIN_HAND"},
+                {"Lnet/minecraft/class_1268;", "Lnet/minecraft/world/InteractionHand;", "Lnet/minecraft/util/Hand;"});
             if (mainHandField) {
                 jobject hand = env->GetStaticObjectField(handCls, mainHandField);
                 if (env->ExceptionCheck()) { env->ExceptionClear(); hand = nullptr; }
@@ -15623,19 +15449,9 @@ static bool EnsureAutoToolModernMappings(JNIEnv* env, jobject player) {
     if (!inventory) {
         static jfieldID s_playerInvFld = nullptr;
         if (!s_playerInvFld) {
-            const char* fNames[] = { "field_7514", "inventory", "f_36095_", nullptr };
-            const char* fSigs[] = {
-                "Lnet/minecraft/class_1661;",
-                "Lnet/minecraft/world/entity/player/Inventory;",
-                "Lnet/minecraft/entity/player/PlayerInventory;",
-                nullptr
-            };
-            for (int ni = 0; fNames[ni] && !s_playerInvFld; ++ni) {
-                for (int si = 0; fSigs[si] && !s_playerInvFld; ++si) {
-                    s_playerInvFld = env->GetFieldID(playerCls, fNames[ni], fSigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); s_playerInvFld = nullptr; }
-                }
-            }
+            lc::EnsureFieldIDAnySig(env, playerCls, &s_playerInvFld,
+                {"field_7514", "inventory", "f_36095_"},
+                {"Lnet/minecraft/class_1661;", "Lnet/minecraft/world/entity/player/Inventory;", "Lnet/minecraft/entity/player/PlayerInventory;"});
         }
         if (s_playerInvFld) {
             inventory = env->GetObjectField(player, s_playerInvFld);
@@ -15659,19 +15475,9 @@ static bool EnsureAutoToolModernMappings(JNIEnv* env, jobject player) {
     }
 
     if (!g_autoRodGameModeField121) {
-        const char* names[] = { "field_1761", "gameMode", "f_91072_", nullptr };
-        const char* sigs[] = {
-            "Lnet/minecraft/class_636;",
-            "Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;",
-            "Lnet/minecraft/client/network/ClientPlayerInteractionManager;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_autoRodGameModeField121; ++ni) {
-            for (int si = 0; sigs[si] && !g_autoRodGameModeField121; ++si) {
-                g_autoRodGameModeField121 = env->GetFieldID(mcCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodGameModeField121 = nullptr; }
-            }
-        }
+        lc::EnsureFieldIDAnySig(env, mcCls, &g_autoRodGameModeField121,
+            {"field_1761", "gameMode", "f_91072_"},
+            {"Lnet/minecraft/class_636;", "Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;", "Lnet/minecraft/client/network/ClientPlayerInteractionManager;"});
     }
 
     if (!g_autoToolWorldGetBlockState121 && g_worldField_121) {
@@ -16025,19 +15831,9 @@ static void UpdateAutoToolModern(JNIEnv* env, const Config& cfg) {
                         lc::EnsureMethodIDAnySig(env, hitCls, &g_autoToolBlockHitGetPosMethod121,
                             {"getBlockPos", "method_17777", "m_82425_"}, {"()Lnet/minecraft/core/BlockPos;", "()Lnet/minecraft/class_2338;", "()Lnet/minecraft/util/math/BlockPos;"});
                         if (!g_autoToolBlockHitGetPosMethod121) {
-                            const char* fNames[] = { "blockPos", "field_17588", "f_82414_", nullptr };
-                            const char* fSigs[] = {
-                                "Lnet/minecraft/core/BlockPos;",
-                                "Lnet/minecraft/class_2338;",
-                                "Lnet/minecraft/util/math/BlockPos;",
-                                nullptr
-                            };
-                            for (int ni = 0; fNames[ni] && !g_autoToolBlockHitPosField121; ++ni) {
-                                for (int si = 0; fSigs[si] && !g_autoToolBlockHitPosField121; ++si) {
-                                    g_autoToolBlockHitPosField121 = env->GetFieldID(hitCls, fNames[ni], fSigs[si]);
-                                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoToolBlockHitPosField121 = nullptr; }
-                                }
-                            }
+                            lc::EnsureFieldIDAnySig(env, hitCls, &g_autoToolBlockHitPosField121,
+                                {"blockPos", "field_17588", "f_82414_"},
+                                {"Lnet/minecraft/core/BlockPos;", "Lnet/minecraft/class_2338;", "Lnet/minecraft/util/math/BlockPos;"});
                         }
                         env->DeleteLocalRef(hitCls);
                     }
