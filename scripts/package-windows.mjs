@@ -7,9 +7,9 @@
 // `custom-protocol` feature — so nothing else has to sit beside it.
 //
 // One implementation for the Windows runner and for a Linux cross-build, because the two
-// paths must produce the same folder. No dependency: the zip writer below is the smallest
-// store-only encoder that `unzip -t` accepts, so the script does not shell out to an
-// archiver that may be missing.
+// paths must produce the same folder. No dependency: the zip writer below deflates through
+// `node:zlib`, so the script neither shells out to an archiver that may be missing nor ships
+// an uncompressed archive more than twice the size of what it carries.
 //
 // Usage:
 //   node scripts/package-windows.mjs [--out <dir>] [--exe <path>] [--triple <target-triple>]
@@ -22,7 +22,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, copyFileSync, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { crc32 } from 'node:zlib';
+import { crc32, deflateRawSync } from 'node:zlib';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -157,10 +157,14 @@ function dosStamp(date) {
 }
 
 /**
- * Writes a store-only zip.
+ * Writes a deflated zip: every entry carries standard DEFLATE (method 8), and only an entry
+ * that deflating would not shrink — a tiny already-compact file — falls back to stored
+ * (method 0), which is always the smaller of the two.
  *
- * The bundle is a handful of already-compressed binaries, so deflating them would cost more
- * than it saves; store-only is also the one method every unzip implementation accepts.
+ * The payload is mostly the host executable and the two bridges, so this is what keeps the
+ * download well under half the folder instead of a mirror image of it. The CRC-32 and the
+ * uncompressed size describe the raw bytes, the compressed size the deflated ones; that is
+ * the contract `unzip -t` checks an entry against.
  */
 function writeZip(entries, destination) {
   const locals = [];
@@ -168,39 +172,44 @@ function writeZip(entries, destination) {
   let offset = 0;
   for (const entry of entries) {
     const data = readFileSync(entry.path);
+    const deflated = deflateRawSync(data);
+    const stored = deflated.length >= data.length;
+    const method = stored ? 0 : 8;
+    const payload = stored ? data : deflated;
     const name = Buffer.from(entry.name, 'utf8');
     const stamp = dosStamp(statSync(entry.path).mtime);
+    const crc = crc32(data);
 
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4); // version needed
     local.writeUInt16LE(0x0800, 6); // utf-8 names
-    local.writeUInt16LE(0, 8); // stored
+    local.writeUInt16LE(method, 8);
     local.writeUInt16LE(stamp.time, 10);
     local.writeUInt16LE(stamp.day, 12);
-    local.writeUInt32LE(crc32(data), 14);
-    local.writeUInt32LE(data.length, 18);
-    local.writeUInt32LE(data.length, 22);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(payload.length, 18); // compressed size
+    local.writeUInt32LE(data.length, 22); // uncompressed size
     local.writeUInt16LE(name.length, 26);
     local.writeUInt16LE(0, 28);
-    locals.push(local, name, data);
+    locals.push(local, name, payload);
 
     const header = Buffer.alloc(46);
     header.writeUInt32LE(0x02014b50, 0);
     header.writeUInt16LE(20, 4); // version made by
     header.writeUInt16LE(20, 6); // version needed
     header.writeUInt16LE(0x0800, 8);
-    header.writeUInt16LE(0, 10);
+    header.writeUInt16LE(method, 10);
     header.writeUInt16LE(stamp.time, 12);
     header.writeUInt16LE(stamp.day, 14);
-    header.writeUInt32LE(crc32(data), 16);
-    header.writeUInt32LE(data.length, 20);
-    header.writeUInt32LE(data.length, 24);
+    header.writeUInt32LE(crc, 16);
+    header.writeUInt32LE(payload.length, 20); // compressed size
+    header.writeUInt32LE(data.length, 24); // uncompressed size
     header.writeUInt16LE(name.length, 28);
     header.writeUInt32LE(offset, 42);
     central.push(header, name);
 
-    offset += local.length + name.length + data.length;
+    offset += local.length + name.length + payload.length;
   }
 
   const centralSize = central.reduce((total, buffer) => total + buffer.length, 0);

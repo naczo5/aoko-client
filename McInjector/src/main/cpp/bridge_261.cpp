@@ -17348,9 +17348,17 @@ static void UpdateHudEditor(int winW, int winH) {
     if (!g_hudEditor.active) return;
     if (winW <= 0 || winH <= 0) return;
 
-    // Dragging only works when the OS/GLFW cursor is available (any GUI or chat open).
+    // Dragging only works while the game has let go of the cursor, which is exactly what an
+    // open screen (chat included) means to the game. The JNI screen chain is the one probe
+    // that answers it on every renderer: 26.3 runs the SDL3 input backend, which grabs the
+    // cursor through SDL relative-mouse mode, so glfwGetInputMode has no window to read and
+    // the Win32 cursor stays hidden for the whole session — both probes below read
+    // "captured" with a screen up, and dragging never started. UpdateRealGuiState asks the
+    // same state the same way. The two probes stay for a session whose JNI state the poller
+    // has not published yet.
     bool cursorAvailable = false;
-    if (glfwGetCurrentContext_fn && glfwGetInputMode_fn) {
+    { LockGuard lk(g_jniStateMtx); cursorAvailable = g_jniGuiOpen; }
+    if (!cursorAvailable && glfwGetCurrentContext_fn && glfwGetInputMode_fn) {
         void* win = glfwGetCurrentContext_fn();
         if (win) cursorAvailable = (glfwGetInputMode_fn(win, GLFW_CURSOR) == GLFW_CURSOR_NORMAL);
     }
