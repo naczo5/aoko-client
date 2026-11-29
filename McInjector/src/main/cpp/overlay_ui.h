@@ -361,17 +361,12 @@ inline const ThemePalette& ResolveThemePalette(const std::string& key) {
     return palettes[count - 1];
 }
 
+// A glass card: fill, top gradient, one crisp 1px border and the sheen line under the top
+// edge. Deliberately no outer bloom - a stack of translucent accent rects outside the
+// border reads as a fuzzy halo on a HUD that already sits on top of the game.
 // ── Geometry primitives ─────────────────────────────────────────────────────
 inline void Panel(ImDrawList* dl, const Theme& th, ImVec2 a, ImVec2 b,
-                  float rounding, float glow = 0.0f, bool sheen = true) {
-    if (glow > 0.01f) {
-        for (int i = 3; i >= 1; --i) {
-            const float e = (float)i * 1.7f;
-            const int alpha = (int)(glow * (8.0f + (float)(3 - i) * 5.0f));
-            dl->AddRectFilled(ImVec2(a.x - e, a.y - e), ImVec2(b.x + e, b.y + e),
-                              WithAlpha(th.accent, alpha), rounding + e);
-        }
-    }
+                  float rounding, bool sheen = true) {
     dl->AddRectFilled(a, b, th.panel, rounding);
     const float topH = (b.y - a.y) * 0.52f;
     if (topH > 1.0f && AlphaOf(th.panelTop) > 0) {

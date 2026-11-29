@@ -12607,7 +12607,7 @@ void RenderHUD(
         const float y0 = (std::max)(10.0f, y1 - panelH);
 
         aoko::ui::Theme gtbUi = BuildOverlayUiTheme(theme);
-        aoko::ui::Panel(fg, gtbUi, ImVec2(x0, y0), ImVec2(x1, y1), 6.0f, 8.0f);
+        aoko::ui::Panel(fg, gtbUi, ImVec2(x0, y0), ImVec2(x1, y1), 6.0f);
         const float gtbHeadH = 25.0f;
         fg->AddRectFilledMultiColor(
             ImVec2(x0 + 1.0f, y0 + 1.0f), ImVec2(x1 - 1.0f, y0 + gtbHeadH),
@@ -13718,8 +13718,7 @@ void RenderPixelPartyAssist(
     const float pulse = ppSnap.targetFound
         ? 0.60f + 0.40f * (0.5f + 0.5f * std::sin((float)ImGui::GetTime() * 4.4f))
         : 0.0f;
-    aoko::ui::Panel(fg, ppUi, ImVec2(rx, ry), ImVec2(rxe, rye), 7.0f,
-                    2.0f + pulse * 8.0f, true);
+    aoko::ui::Panel(fg, ppUi, ImVec2(rx, ry), ImVec2(rxe, rye), 7.0f);
     fg->AddRectFilled(ImVec2(rx + 1.0f, ry + 6.0f), ImVec2(rx + 3.2f, rye - 6.0f),
                       aoko::ui::WithAlpha(partyCol, (int)(160 + pulse * 70.0f)), 1.0f);
 
@@ -13850,8 +13849,7 @@ void RenderClosestPlayerInfo(
     const float lowPulse = health <= 6.0f
         ? 0.55f + 0.45f * (0.5f + 0.5f * std::sin((float)ImGui::GetTime() * 6.2f))
         : 0.0f;
-    aoko::ui::Panel(fg, cpUi, ImVec2(rx, ry), ImVec2(rxe, rye), 7.0f * cpScale,
-                    2.0f + lowPulse * 7.0f, true);
+    aoko::ui::Panel(fg, cpUi, ImVec2(rx, ry), ImVec2(rxe, rye), 7.0f * cpScale);
     fg->AddRectFilled(ImVec2(rx + 1.0f, ry + 6.0f * cpScale),
                       ImVec2(rx + 3.2f * cpScale, rye - 6.0f * cpScale),
                       aoko::ui::WithAlpha(cpUi.accent, (int)(170 + lowPulse * 60.0f)),
@@ -15282,7 +15280,7 @@ void RenderBlockESP(
         ImVec2 beTL = lc::HudElementPixelPos(beLayout, contentW, contentH, w, h);
         ImVec2 pMin(beTL.x, beTL.y), pMax(beTL.x + contentW, beTL.y + contentH);
         const aoko::ui::Theme beUi = BuildOverlayUiTheme(blockTheme);
-        aoko::ui::Panel(fg, beUi, pMin, pMax, 6.0f, 5.0f, true);
+        aoko::ui::Panel(fg, beUi, pMin, pMax, 6.0f);
         fg->AddRectFilled(ImVec2(beTL.x + 1.0f, beTL.y + 6.0f),
                           ImVec2(beTL.x + 3.2f, pMax.y - 6.0f),
                           aoko::ui::WithAlpha(beUi.accent, 175), 1.0f);

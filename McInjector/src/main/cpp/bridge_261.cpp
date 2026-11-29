@@ -971,6 +971,7 @@ static bool        g_loggedCooldownProgressMissing = false;
 static bool        g_loggedCooldownPerTickMissing = false;
 static bool        g_loggedCooldownPlayerFieldMissing = false;
 static bool        g_loggedCooldownPlayerObjectMissing = false;
+static bool        g_loggedHoldingBlockDiag_121 = false;
 static unsigned long long g_lastCooldownProgressFallbackLogMs = 0;
 static unsigned long long g_lastCooldownPerTickFallbackLogMs = 0;
 static unsigned long long g_lastCooldownSampleLogMs = 0;
@@ -7340,6 +7341,19 @@ static bool ScreenChainContainsClass121(const std::string& screenName, const cha
     return false;
 }
 
+// True while a real Minecraft screen covers the game: the pause menu, an inventory, a
+// container, the OneClient pause screen. The chat screen is our own cursor-unlock surface
+// rather than a menu, so it does not count. bridge.cpp's ShouldHideWorldRenderModules asks
+// the same question of the 1.8.9 GameState; the answer comes from the JNI screen chain
+// because 26.3 runs the SDL3 input backend, where neither GLFW's cursor mode nor the Win32
+// cursor flag tracks the game's own cursor grab.
+static bool ShouldHideWorldRenderModules121() {
+    std::string sn;
+    bool guiOpen = false;
+    { LockGuard lk(g_jniStateMtx); sn = g_jniScreenName; guiOpen = g_jniGuiOpen; }
+    return guiOpen && !ScreenChainContainsClass121(sn, "ChatScreen");
+}
+
 static bool IsModernTransitionScreenName(const std::string& screenName) {
     return screenName.find("LevelLoadingScreen") != std::string::npos
         || screenName.find("ProgressScreen") != std::string::npos
@@ -12043,6 +12057,7 @@ static void ResetModernJniRuntimeCaches121(JNIEnv* env, const char* reason) {
     g_loggedCooldownPerTickMissing = false;
     g_loggedCooldownPlayerFieldMissing = false;
     g_loggedCooldownPlayerObjectMissing = false;
+    g_loggedHoldingBlockDiag_121 = false;
     g_lastCooldownProgressFallbackLogMs = 0;
     g_lastCooldownPerTickFallbackLogMs = 0;
     g_lastCooldownSampleLogMs = 0;
@@ -13961,41 +13976,34 @@ static void UpdateJniState() {
                                 }
 
                                 if (itemObj) {
-                                    if (s_blockItemCls && env->IsInstanceOf(itemObj, s_blockItemCls) == JNI_TRUE) {
-                                        holdingBlock = true;
+                                    // BlockItem is the answer whenever the class loads. The
+                                    // translation-key test that used to run on a "no" here only
+                                    // ever produced false positives: a plain item on a
+                                    // custom-item server carries any key, so a held bow read as
+                                    // a block and the right clicker's "only when holding blocks"
+                                    // gate let it through. The class name is the substitute when
+                                    // BlockItem itself cannot be loaded, as on 1.8.9.
+                                    if (s_blockItemCls) {
+                                        holdingBlock = (env->IsInstanceOf(itemObj, s_blockItemCls) == JNI_TRUE);
                                     } else {
-                                        // Fallback: check item descriptionId / translationKey
                                         jclass itCls = env->GetObjectClass(itemObj);
                                         if (itCls) {
-                                            const char* descNames[] = { "getDescriptionId", "getTranslationKey", "method_7876", "m_5671_", nullptr };
-                                            for (int di = 0; descNames[di] && !holdingBlock; di++) {
-                                                jmethodID dMid = env->GetMethodID(itCls, descNames[di], "(Lnet/minecraft/class_1799;)Ljava/lang/String;");
-                                                if (env->ExceptionCheck()) { env->ExceptionClear(); dMid = nullptr; }
-                                                if (!dMid) {
-                                                    dMid = env->GetMethodID(itCls, descNames[di], "(Lnet/minecraft/world/item/ItemStack;)Ljava/lang/String;");
-                                                    if (env->ExceptionCheck()) { env->ExceptionClear(); dMid = nullptr; }
-                                                }
-                                                if (!dMid) {
-                                                    dMid = env->GetMethodID(itCls, descNames[di], "()Ljava/lang/String;");
-                                                    if (env->ExceptionCheck()) { env->ExceptionClear(); dMid = nullptr; }
-                                                }
-                                                if (dMid) {
-                                                    jstring sObj = (jstring)env->CallObjectMethod(itemObj, dMid, stackObj);
-                                                    if (env->ExceptionCheck()) { env->ExceptionClear(); sObj = nullptr; }
-                                                    if (sObj) {
-                                                        const char* c = env->GetStringUTFChars(sObj, nullptr);
-                                                        std::string s = c ? c : "";
-                                                        if (c) env->ReleaseStringUTFChars(sObj, c);
-                                                        env->DeleteLocalRef(sObj);
-                                                        for (char& ch : s) ch = (char)std::tolower((unsigned char)ch);
-                                                        if (s.find("block.") == 0 || s.find("block.minecraft.") != std::string::npos) {
-                                                            holdingBlock = true;
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                            holdingBlock = GetClassNameFromClass(env, itCls).find("BlockItem") != std::string::npos;
                                             env->DeleteLocalRef(itCls);
                                         }
+                                    }
+                                    if (!g_loggedHoldingBlockDiag_121) {
+                                        g_loggedHoldingBlockDiag_121 = true;
+                                        jclass diagItemCls = env->GetObjectClass(itemObj);
+                                        Log(std::string("HoldingBlock diag: blockItemClass=") +
+                                            (s_blockItemCls ? "1" : "0") +
+                                            " getMainHand=" + (s_getMainHand ? "1" : "0") +
+                                            " getItem=" + (s_getItem ? "1" : "0") +
+                                            " stackClass=" + GetClassNameFromClass(env, stCls) +
+                                            " itemClass=" +
+                                            (diagItemCls ? GetClassNameFromClass(env, diagItemCls) : std::string("?")) +
+                                            " holdingBlock=" + (holdingBlock ? "1" : "0"));
+                                        if (diagItemCls) env->DeleteLocalRef(diagItemCls);
                                     }
                                     env->DeleteLocalRef(itemObj);
                                 }
@@ -14180,45 +14188,18 @@ static void UpdateJniState() {
 }
 
 // ===================== SCREEN DETECTION =====================
-// Combine cursor visibility (fast) with the JNI screen name (accurate) to decide whether a
-// real Minecraft GUI (inventory/chest/menu) is open, so world-space overlays (nametags/ESP)
-// hide behind it — matching the OpenGL behavior.
+// Whether a real Minecraft GUI (inventory/chest/menu/pause) is open, so world-space overlays
+// (nametags/ESP) and the HUD cards hide behind it — matching the OpenGL behavior.
+//
+// The screen chain the JNI worker reads from Minecraft.gui.screen() is the whole answer. It
+// used to be gated on the cursor being visible, which the 26.3 SDL3 backend never reports:
+// the game grabs the cursor through SDL relative-mouse mode, so GLFW is absent (no window to
+// ask) and the Win32 cursor stays hidden, leaving g_realGuiOpen false for the entire session
+// and every suppression below it dead.
 static void UpdateRealGuiState() {
     TRACE261_PATH("enter");
-    // JNI state (screen name) is already updated in UpdateJniState() each frame.
-
-    // Determine whether the OS/GLFW cursor is currently visible (a GUI/chat freed the cursor).
-    // OpenGL sessions can query GLFW's cursor mode. Under Vulkan there is no current GL context
-    // (glfwGetCurrentContext() == NULL), so fall back to the Win32 cursor visibility, which
-    // tracks the same thing on either renderer.
-    bool cursorVisible = false;
-    bool haveGlfwAnswer = false;
-    if (glfwGetCurrentContext_fn && glfwGetInputMode_fn) {
-        void* win = glfwGetCurrentContext_fn();
-        TRACE261_BRANCH("glfwWindowAvailable", win != nullptr);
-        if (win) {
-            int mode = glfwGetInputMode_fn(win, GLFW_CURSOR);
-            TRACE261_VALUE("cursorMode", std::to_string(mode));
-            cursorVisible = (mode == GLFW_CURSOR_NORMAL);
-            haveGlfwAnswer = true;
-        }
-    }
-    if (!haveGlfwAnswer) {
-        TRACE261_PATH("cursor-visibility-win32-fallback");
-        cursorVisible = IsOsCursorVisible();
-    }
-
-    // Only report realGuiOpen when the cursor is visible and JNI reports a non-chat screen.
-    if (cursorVisible) {
-        TRACE261_PATH("cursor-normal-path");
-        std::string sn;
-        { LockGuard lk(g_jniStateMtx); sn = g_jniScreenName; }
-        // "ChatScreen" is our own cursor-unlock screen, not a real Minecraft GUI.
-        g_realGuiOpen = !sn.empty() && !ScreenChainContainsClass121(sn, "ChatScreen");
-    } else {
-        TRACE261_PATH("cursor-nonnormal-or-menu-path");
-        g_realGuiOpen = false;
-    }
+    g_realGuiOpen = ShouldHideWorldRenderModules121();
+    TRACE261_BRANCH("realGuiOpen", g_realGuiOpen);
 }
 
 // ===================== CHEST SCAN BACKGROUND THREAD =====================
@@ -17538,8 +17519,15 @@ static void RenderOverlayPanels(
             static thread_local std::vector<PlayerData121> playerSnap;
             { LockGuard lk(g_playerListMutex); playerSnap = g_playerList; }
 
+            // A menu owns the screen: the module list, the HUD cards and the ESP all belong to
+            // the world layer, so they step aside with nametags instead of drawing over the
+            // pause screen. g_realGuiOpen carries the same answer for the elements below that
+            // already test it.
+            const bool screenCoversWorld = ShouldHideWorldRenderModules121();
+
             // ── Closest Player: styled HUD box above hotbar ───
-            bool renderClosestPlayer = TRACE261_IF("renderClosestPlayer", (cfg.closestPlayer && !playerSnap.empty()));
+            bool renderClosestPlayer = TRACE261_IF("renderClosestPlayer",
+                (!screenCoversWorld && cfg.closestPlayer && !playerSnap.empty()));
             if (renderClosestPlayer) {
                 const auto& cp = playerSnap[0];
                 const float fontSz   = ImGui::GetFontSize();
@@ -17643,8 +17631,7 @@ static void RenderOverlayPanels(
                 const float lowPulse = cpHealth <= 6.0f
                     ? 0.55f + 0.45f * (0.5f + 0.5f * std::sin((float)ImGui::GetTime() * 6.2f))
                     : 0.0f;
-                aoko::ui::Panel(fg, cpUi, ImVec2(rx, ry), ImVec2(rxe, rye), 7.0f * cpScale,
-                                2.0f + lowPulse * 7.0f, true);
+                aoko::ui::Panel(fg, cpUi, ImVec2(rx, ry), ImVec2(rxe, rye), 7.0f * cpScale);
                 fg->AddRectFilled(ImVec2(rx + 1.0f, ry + 6.0f * cpScale),
                                   ImVec2(rx + 3.2f * cpScale, rye - 6.0f * cpScale),
                                   aoko::ui::WithAlpha(cpUi.accent, (int)(170 + lowPulse * 60.0f)),
@@ -17724,7 +17711,8 @@ static void RenderOverlayPanels(
             }
 
             // ── Pixel Party Assist HUD ─────────────────────────────
-            bool renderPixelParty = TRACE261_IF("renderPixelParty", cfg.pixelPartyAssist);
+            bool renderPixelParty = TRACE261_IF("renderPixelParty",
+                (!screenCoversWorld && cfg.pixelPartyAssist));
             if (renderPixelParty) {
                 PixelPartySnap121 ppSnap;
                 { LockGuard lk(g_pixelPartyMutex); ppSnap = g_pixelPartySnap; }
@@ -17813,8 +17801,7 @@ static void RenderOverlayPanels(
                     ? 0.60f + 0.40f * (0.5f + 0.5f * std::sin((float)ImGui::GetTime() * 4.4f))
                     : 0.0f;
                 const aoko::ui::Theme ppUi = BuildOverlayUiTheme(overlayTheme);
-                aoko::ui::Panel(fg, ppUi, ImVec2(rx, ry), ImVec2(rxe, rye), 7.0f * ppScale,
-                                2.0f + pulse * 8.0f, true);
+                aoko::ui::Panel(fg, ppUi, ImVec2(rx, ry), ImVec2(rxe, rye), 7.0f * ppScale);
                 fg->AddRectFilled(ImVec2(rx + 1.0f, ry + 6.0f * ppScale),
                                   ImVec2(rx + 3.2f * ppScale, rye - 6.0f * ppScale),
                                   aoko::ui::WithAlpha(partyCol, (int)(160 + pulse * 70.0f)),
@@ -18452,7 +18439,7 @@ static void RenderOverlayPanels(
                     ImVec2 pMin(beTL.x, beTL.y);
                     ImVec2 pMax(beTL.x + contentW, beTL.y + contentH);
                     const aoko::ui::Theme beUi = BuildOverlayUiTheme(overlayTheme);
-                    aoko::ui::Panel(fg, beUi, pMin, pMax, 6.0f, 5.0f, true);
+                    aoko::ui::Panel(fg, beUi, pMin, pMax, 6.0f);
                     fg->AddRectFilled(ImVec2(beTL.x + 1.0f, beTL.y + 6.0f),
                                       ImVec2(beTL.x + 3.2f, pMax.y - 6.0f),
                                       aoko::ui::WithAlpha(beUi.accent, 175), 1.0f);
@@ -18678,7 +18665,8 @@ static void RenderOverlayPanels(
                 }
             }
 
-            bool renderGtbHelper = TRACE261_IF("renderGtbHelper", cfg.gtbHelper);
+            bool renderGtbHelper = TRACE261_IF("renderGtbHelper",
+                (!screenCoversWorld && cfg.gtbHelper));
             if (renderGtbHelper) {
                 std::string hint = cfg.gtbHint;
                 std::string preview = cfg.gtbPreview;
@@ -18737,7 +18725,7 @@ static void RenderOverlayPanels(
                 const float y0 = (std::max)(10.0f, y1 - panelH);
 
                 aoko::ui::Theme gtbUi = BuildOverlayUiTheme(overlayTheme);
-                aoko::ui::Panel(fg, gtbUi, ImVec2(x0, y0), ImVec2(x1, y1), 6.0f, 8.0f);
+                aoko::ui::Panel(fg, gtbUi, ImVec2(x0, y0), ImVec2(x1, y1), 6.0f);
                 const float gtbHeadH = 25.0f;
                 fg->AddRectFilledMultiColor(
                     ImVec2(x0 + 1.0f, y0 + 1.0f), ImVec2(x1 - 1.0f, y0 + gtbHeadH),
@@ -18800,7 +18788,8 @@ static void RenderOverlayPanels(
                 }
             }
 
-            bool renderModuleList = TRACE261_IF("renderModuleList", cfg.showModuleList);
+            bool renderModuleList = TRACE261_IF("renderModuleList",
+                (!screenCoversWorld && cfg.showModuleList));
             if (renderModuleList) {
                 static thread_local std::vector<aoko::ui::ModuleEntry> modEntries;
                 std::string cpsTag;
