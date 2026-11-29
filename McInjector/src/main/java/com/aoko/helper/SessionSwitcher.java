@@ -111,11 +111,11 @@ public final class SessionSwitcher {
             }
 
             getUsername = findValueMethod(sessionClass,
-                    new String[]{"getUsername", "getName", "func_111285_a", "method_1676", "c"},
+                    new String[]{"getUsername", "getName", "func_111285_a", "m_46001946", "method_1676", "c"},
                     new String[]{"user", "name"});
             getPlayerId = findValueMethod(sessionClass,
                     new String[]{"getPlayerID", "getUuid", "getUuidOrNull", "getProfileId",
-                            "func_148255_b", "method_44717", "b", "a"},
+                            "func_148255_b", "m_27174212", "method_44717", "b", "a"},
                     new String[]{"uuid", "profile", "player", "id"});
 
             playerField = findWorldStateField(mcClass, true);
@@ -438,6 +438,7 @@ public final class SessionSwitcher {
                 "net.minecraft.client.session.Session",
                 "net.minecraft.util.Session",
                 "net.minecraft.class_320",
+                "net.minecraft.unmapped.C_87604186",
                 "avm",
                 "bhl",
                 "bhm"
@@ -462,7 +463,7 @@ public final class SessionSwitcher {
     }
 
     private static Field findNamedSessionField(Class<?> owner) {
-        for (String name : new String[]{"user", "session", "field_71449_j", "ae", "field_1726", "field_1690"}) {
+        for (String name : new String[]{"user", "session", "field_71449_j", "f_69329575", "ae", "field_1726", "field_1690"}) {
             Field field = findField(owner, name);
             if (field != null && !Modifier.isStatic(field.getModifiers())
                     && looksLikeSessionClass(field.getType())) {
@@ -507,10 +508,10 @@ public final class SessionSwitcher {
         if (!constructor) return false;
 
         Method name = findValueMethod(type,
-                new String[]{"getUsername", "getName", "func_111285_a", "method_1676", "c"},
+                new String[]{"getUsername", "getName", "func_111285_a", "m_46001946", "method_1676", "c"},
                 new String[]{"user", "name"});
         Method token = findValueMethod(type,
-                new String[]{"getToken", "getAccessToken", "func_148254_d", "method_1674", "d"},
+                new String[]{"getToken", "getAccessToken", "func_148254_d", "m_50076801", "method_1674", "d"},
                 new String[]{"token"});
         return name != null && token != null;
     }
@@ -669,6 +670,7 @@ public final class SessionSwitcher {
                 "net.minecraft.class_412",
                 "net.minecraft.client.multiplayer.GuiConnecting",
                 "net.minecraft.client.gui.GuiConnecting",
+                "net.minecraft.unmapped.C_43496149",
                 "awz"
         };
         for (int i = 0; i < names.length; i++) {
@@ -844,7 +846,7 @@ public final class SessionSwitcher {
     // expose no setter: the entry is then simply not stored, as before.
     private static void publishServerData(Object data) {
         if (data == null || minecraftInstance == null || minecraftClass == null) return;
-        String[] names = {"setServerData", "func_147114_a", "method_1574", "a"};
+        String[] names = {"setServerData", "func_147114_a", "m_23936764", "method_1574", "a"};
         for (int i = 0; i < names.length; i++) {
             Method method = findOneArgMethod(minecraftClass, names[i], data.getClass());
             if (method == null) continue;
@@ -962,7 +964,7 @@ public final class SessionSwitcher {
     }
 
     private static Field findScreenField(Class<?> owner) {
-        String[] names = {"currentScreen", "screen", "field_71462_r", "m", "field_1752"};
+        String[] names = {"currentScreen", "screen", "field_71462_r", "f_70816363", "m", "field_1752"};
         for (int i = 0; i < names.length; i++) {
             Field field = findField(owner, names[i]);
             if (field != null && !Modifier.isStatic(field.getModifiers())
@@ -993,12 +995,13 @@ public final class SessionSwitcher {
                 || type.getName().startsWith("java.")) return false;
         String name = type.getName();
         return name.endsWith("Screen") || name.endsWith("GuiScreen")
-                || name.endsWith("class_437") || name.equals("axu");
+                || name.endsWith("class_437") || name.equals("axu")
+                || name.equals("net.minecraft.unmapped.C_85740840");
     }
 
     private static Method findSetScreenMethod(Class<?> mcClass, Field screen) {
         Class<?> screenType = screen == null ? null : screen.getType();
-        String[] names = {"setScreen", "displayGuiScreen", "func_147108_a", "openScreen", "method_1507", "a"};
+        String[] names = {"setScreen", "displayGuiScreen", "func_147108_a", "m_52715402", "openScreen", "method_1507", "a"};
         for (int i = 0; i < names.length; i++) {
             Method method = findOneArgMethod(mcClass, names[i], screenType);
             if (method != null) return method;

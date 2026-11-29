@@ -20,6 +20,7 @@
 #include <cstring>
 #include <string>
 
+#include "calamus_189.h"
 #include "session_helper_bridge.h"
 
 namespace ClassHints {
@@ -47,20 +48,38 @@ inline void PreferName(std::string* slot, const std::string& candidate) {
     }
 }
 
+// A Calamus gen2 1.8.9 client renames every class in these lists to
+// net/minecraft/unmapped/C_<hash>, so neither the MCP (Lnet/minecraft/client/...;)
+// nor the Notch (Lave;) spelling it carries ever shows up in its signatures. Each
+// candidate therefore also matches in its Calamus spelling, which is why the lists
+// can keep naming the classes the way the rest of the bridge does.
 inline bool Matches(const char* signature, const char* const* candidates) {
     if (!signature || !candidates) return false;
     for (int i = 0; candidates[i]; ++i) {
         if (std::strcmp(signature, candidates[i]) == 0) return true;
+        if (!calamus189::Active()) continue;
+        const std::string translated = calamus189::TranslateDescriptor(candidates[i]);
+        if (translated != candidates[i] && translated == signature) return true;
     }
     return false;
 }
 
+// Substring match, for the concepts whose package moved between 1.8.9, 1.21 and
+// 26.x while the simple name did not. A Calamus gen2 signature has a hash in place
+// of the simple name, so a fragment can never match it; the full-spelling entries
+// in those same lists are what cover gen2, through Matches() above.
 inline bool Contains(const char* signature, const char* const* fragments) {
     if (!signature || !fragments) return false;
     for (int i = 0; fragments[i]; ++i) {
         if (std::strstr(signature, fragments[i])) return true;
     }
     return false;
+}
+
+// Exact signature, translated spelling, or simple-name fragment: one predicate for
+// all the lists below, so an entry may be written whichever way is most precise.
+inline bool Recognises(const char* signature, const char* const* candidates) {
+    return Matches(signature, candidates) || Contains(signature, candidates);
 }
 
 struct Resolved {
@@ -116,6 +135,7 @@ inline const char* const* ConnectFragments() {
     static const char* const names[] = {
         "ConnectScreen;",
         "GuiConnecting;",
+        "Lnet/minecraft/client/multiplayer/GuiConnecting;",
         "Lnet/minecraft/class_412;",
         "Lawz;",
         nullptr
@@ -138,6 +158,7 @@ inline const char* const* AddressNames() {
 inline const char* const* DataFragments() {
     static const char* const names[] = {
         "ServerData;",
+        "Lnet/minecraft/client/multiplayer/ServerData;",
         "ServerInfo;",
         "Lnet/minecraft/class_642;",
         "Lbde;",
@@ -185,13 +206,13 @@ inline bool Install(JNIEnv* env, jvmtiEnv* jvmti) {
             if (detail::Matches(signature, detail::SessionNames())) {
                 detail::PreferName(&found.session, detail::SignatureToDotName(signature));
             }
-            if (detail::Contains(signature, detail::ConnectFragments())) {
+            if (detail::Recognises(signature, detail::ConnectFragments())) {
                 detail::PreferName(&found.connect, detail::SignatureToDotName(signature));
             }
             if (detail::Matches(signature, detail::AddressNames())) {
                 detail::PreferName(&found.address, detail::SignatureToDotName(signature));
             }
-            if (detail::Contains(signature, detail::DataFragments())) {
+            if (detail::Recognises(signature, detail::DataFragments())) {
                 detail::PreferName(&found.data, detail::SignatureToDotName(signature));
             }
             jvmti->Deallocate(reinterpret_cast<unsigned char*>(signature));

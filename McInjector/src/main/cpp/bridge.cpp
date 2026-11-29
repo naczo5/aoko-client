@@ -64,6 +64,7 @@
 #include "jni_core/class_hints.h"
 #include "jni_core/text.h"
 #include "jni_core/lookup.h"
+#include "jni_core/calamus_189.h"
 #include "reach_core.h"
 #include "reach_bytecode_injector.h"
 
@@ -1223,7 +1224,10 @@ std::string GetClassNameFromClass(JNIEnv* env, jclass cls) {
 jclass LoadClassWithLoader(JNIEnv* env, jobject cl, const char* name) {
     jclass cCL = env->FindClass("java/lang/ClassLoader");
     jmethodID m = env->GetMethodID(cCL, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
-    std::string dn = name; std::replace(dn.begin(), dn.end(), '/', '.');
+    // name may arrive as the MCP spelling, as the notch one, or already as the
+    // name discovery read back; TranslateClass leaves the last two alone.
+    std::string dn = calamus189::TranslateClass(name);
+    std::replace(dn.begin(), dn.end(), '/', '.');
     jstring jdn = env->NewStringUTF(dn.c_str());
     jclass cls = (jclass)env->CallObjectMethod(cl, m, jdn);
     env->DeleteLocalRef(jdn);
@@ -1273,6 +1277,73 @@ static void WarmLoadSessionHelper(JNIEnv* env, jobject gcl, const std::string& m
 }
 
 // ===================== CLASS DISCOVERY =====================
+
+// ===================== MAPPING GENERATION =====================
+// A 1.8.9 client ships in one of three mapping generations, and the candidate
+// lists throughout this file name members in the first two:
+//   * Notch        ave/ave-h            (vanilla obfuscation)
+//   * MCP / SRG    Minecraft, field_71439_g, thePlayer   (Forge, MCP, Lunar, Badlion)
+//   * Calamus gen2 net/minecraft/unmapped/C_<hash>, f_<hash>, m_<hash>  (Ornithe)
+// Nothing in a Calamus gen2 client matches an MCP or Notch candidate, so every
+// lookup in this file would miss. Deciding the generation once, before the first
+// member lookup, is what lets jni_core/lookup.h rewrite each candidate in place:
+// the rest of the file keeps its MCP spellings unchanged.
+//
+// Gen1 (net/minecraft/C_<hash>) is a different hash space that this build has no
+// table for; it is recognised only so the failure is reported once instead of
+// being retried forever.
+static bool g_calamusGen1Unsupported = false;
+
+// Minecraft keeps its real name under gen2, so the class name cannot separate the
+// generations. Its singleton field can: gen2 gives the singleton the hash
+// f_33079084, and no Notch, MCP or SRG client spells a field that way.
+static bool HasCalamusGen2Member(JNIEnv* env, jclass mcClass) {
+    jfieldID probe = lc::StaticFieldID(env, mcClass, "f_33079084",
+                                           "Lnet/minecraft/client/Minecraft;");
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    return probe != nullptr;
+}
+
+static bool DetectCalamusGen2(JNIEnv* env, jvmtiEnv* jvmti, jclass mcClass,
+                              jclass* classes, jint classCount) {
+    if (calamus189::Active()) return true;
+
+    bool gen2 = false;
+    bool gen1 = false;
+    for (jint i = 0; jvmti && i < classCount && !gen2; ++i) {
+        if (env->ExceptionCheck()) { env->ExceptionClear(); continue; }
+        char* signature = nullptr;
+        if (jvmti->GetClassSignature(classes[i], &signature, nullptr) != JVMTI_ERROR_NONE
+                || !signature) {
+            continue;
+        }
+        if (std::strstr(signature, "net/minecraft/unmapped/C_")) {
+            gen2 = true;
+        } else if (std::strstr(signature, "net/minecraft/C_")) {
+            gen1 = true;
+        }
+        jvmti->Deallocate(reinterpret_cast<unsigned char*>(signature));
+    }
+
+    if (!gen2 && mcClass && HasCalamusGen2Member(env, mcClass)) gen2 = true;
+
+    if (gen2) {
+        calamus189::SetActive(true);
+        Log("Mapping generation: Calamus gen2 (Ornithe 1.8.9 intermediary). Every class,"
+            " field and method name is rewritten to its unmapped/f_/m_ hash before lookup.");
+        return true;
+    }
+    if (gen1) {
+        g_calamusGen1Unsupported = true;
+        Log("Mapping generation: Calamus gen1 (net/minecraft/C_<hash>). This build carries"
+            " only the gen2 table, so the game classes and members cannot be resolved."
+            " Discovery will not retry; relaunch with a gen2 or a notch/MCP 1.8.9 client.");
+        return false;
+    }
+    Log("Mapping generation: notch/MCP/SRG (no Calamus markers present).");
+    return false;
+}
+
 bool DiscoverMappings(JNIEnv* env) {
     TRACE_PATH("enter");
     ResetFightStatusState18();
@@ -1362,6 +1433,10 @@ bool DiscoverMappings(JNIEnv* env) {
         }
     }
     if (!mcClass) { Log("ERROR: MC class not found"); jvmti->Deallocate((unsigned char*)classes); return false; }
+
+    // Before the first member lookup and before the helper is warmed up with class
+    // hints, so both see the same answer about how this client spells its metadata.
+    DetectCalamusGen2(env, jvmti, mcClass, classes, classCount);
 
     // Find singleton field
     jobjectArray mcFields = (jobjectArray)env->CallObjectMethod(mcClass, mGetFields);
@@ -1509,8 +1584,11 @@ bool DiscoverMappings(JNIEnv* env) {
                     const char* cmn = env->GetStringUTFChars(jmn, nullptr);
                     jclass rt = (jclass)env->CallObjectMethod(mth, mMRet);
                     std::string rtn = rt ? GetClassNameFromClass(env, rt) : "";
-                    if (std::string(cmn) == "getHealth" && rtn == "float") isPlayer = true;
-                    if (std::string(cmn) == "drawScreen" || std::string(cmn) == "drawDefaultBackground") isScreen = true;
+                    // MatchesMemberName accepts the MCP spelling and, on a Calamus
+                    // gen2 client, the m_<hash> the scan actually reads back.
+                    if (calamus189::MatchesMemberName(cmn, "getHealth", "()F", true) && rtn == "float") isPlayer = true;
+                    if (calamus189::MatchesMemberName(cmn, "drawScreen", "(IIF)V", true)
+                            || calamus189::MatchesMemberName(cmn, "drawDefaultBackground", "()V", true)) isScreen = true;
                     env->ReleaseStringUTFChars(jmn, cmn);
                 }
             }
@@ -1538,10 +1616,10 @@ bool DiscoverMappings(JNIEnv* env) {
     // does not advertise the deobfuscated getHealth name used by the heuristic
     // above. Resolve the stable Minecraft fields directly before giving up.
     if (!g_thePlayerField) {
-        g_thePlayerField = env->GetFieldID(mcClass, "thePlayer", "Lnet/minecraft/client/entity/EntityPlayerSP;");
+        g_thePlayerField = lc::FieldID(env, mcClass, "thePlayer", "Lnet/minecraft/client/entity/EntityPlayerSP;");
         if (!g_thePlayerField) {
             env->ExceptionClear();
-            g_thePlayerField = env->GetFieldID(mcClass, "field_71439_g", "Lnet/minecraft/client/entity/EntityPlayerSP;");
+            g_thePlayerField = lc::FieldID(env, mcClass, "field_71439_g", "Lnet/minecraft/client/entity/EntityPlayerSP;");
         }
         if (g_thePlayerField) {
             playerType = "net.minecraft.client.entity.EntityPlayerSP";
@@ -1551,10 +1629,10 @@ bool DiscoverMappings(JNIEnv* env) {
         }
     }
     if (!g_currentScreenField) {
-        g_currentScreenField = env->GetFieldID(mcClass, "currentScreen", "Lnet/minecraft/client/gui/GuiScreen;");
+        g_currentScreenField = lc::FieldID(env, mcClass, "currentScreen", "Lnet/minecraft/client/gui/GuiScreen;");
         if (!g_currentScreenField) {
             env->ExceptionClear();
-            g_currentScreenField = env->GetFieldID(mcClass, "field_71462_r", "Lnet/minecraft/client/gui/GuiScreen;");
+            g_currentScreenField = lc::FieldID(env, mcClass, "field_71462_r", "Lnet/minecraft/client/gui/GuiScreen;");
         }
         if (g_currentScreenField) {
             Log("Screen field: resolved direct 1.8.9/Forge mapping");
@@ -1568,7 +1646,7 @@ bool DiscoverMappings(JNIEnv* env) {
         TRACE_VALUE("playerType", playerType);
         jclass pc = LoadClassWithLoader(env, gcl, playerType.c_str());
         if (!pc) { std::string sn = playerType; std::replace(sn.begin(), sn.end(), '.', '/');
-            pc = env->FindClass(sn.c_str()); if (env->ExceptionCheck()) env->ExceptionClear(); }
+            pc = lc::FindClass(env, sn.c_str()); if (env->ExceptionCheck()) env->ExceptionClear(); }
         jclass wc = pc; int d = 0;
         while (wc && d < 10) {
             std::string wcn = GetClassNameFromClass(env, wc);
@@ -1585,7 +1663,13 @@ bool DiscoverMappings(JNIEnv* env) {
                         std::string rtn = rt ? GetClassNameFromClass(env, rt) : "";
                         jobjectArray ps = (jobjectArray)env->CallObjectMethod(mt, mMParams);
                         jsize pc2 = ps ? env->GetArrayLength(ps) : 0;
-                        if ((std::string(cmn) == "getHealth" || std::string(cmn) == "func_110143_aJ") && rtn == "float" && pc2 == 0) {
+                        // The same method under three spellings: the MCP human name, the
+                        // Forge SRG id, and - on a gen2 client - the m_<hash> the scan
+                        // reads back. The SRG literal is not translated when Calamus is
+                        // off, so it has to stay a separate check or Forge production
+                        // clients lose getHealth.
+                        if ((calamus189::MatchesMemberName(cmn, "getHealth", "()F", true)
+                                || std::strcmp(cmn, "func_110143_aJ") == 0) && rtn == "float" && pc2 == 0) {
                             g_getHealthMethod = env->GetMethodID(wc, cmn, "()F");
                             if (env->ExceptionCheck()) env->ExceptionClear();
                             if (g_getHealthMethod) Log("getHealth() in " + wcn);
@@ -1601,7 +1685,7 @@ bool DiscoverMappings(JNIEnv* env) {
                     g_getAbsorptionAmountMethod = env->GetMethodID(wc, "getAbsorptionAmount", "()F");
                     if (!g_getAbsorptionAmountMethod) {
                         env->ExceptionClear();
-                        g_getAbsorptionAmountMethod = env->GetMethodID(wc, "func_110139_bj", "()F");
+                        g_getAbsorptionAmountMethod = lc::MethodID(env, wc, "func_110139_bj", "()F");
                     }
                     if (!g_getAbsorptionAmountMethod) env->ExceptionClear();
                 }
@@ -1610,7 +1694,7 @@ bool DiscoverMappings(JNIEnv* env) {
                     TRACE_BRANCH("posXDirectCanonicalHit", g_posXField != nullptr);
                     if (!g_posXField) {
                         env->ExceptionClear();
-                        g_posXField = env->GetFieldID(wc, "field_70165_t", "D");
+                        g_posXField = lc::FieldID(env, wc, "field_70165_t", "D");
                         TRACE_BRANCH("posXDirectObfHit", g_posXField != nullptr);
                     }
                     if (!g_posXField) env->ExceptionClear();
@@ -1621,7 +1705,7 @@ bool DiscoverMappings(JNIEnv* env) {
                     TRACE_BRANCH("posYDirectCanonicalHit", g_posYField != nullptr);
                     if (!g_posYField) {
                         env->ExceptionClear();
-                        g_posYField = env->GetFieldID(wc, "field_70163_u", "D");
+                        g_posYField = lc::FieldID(env, wc, "field_70163_u", "D");
                         TRACE_BRANCH("posYDirectObfHit", g_posYField != nullptr);
                     }
                     if (!g_posYField) env->ExceptionClear();
@@ -1632,7 +1716,7 @@ bool DiscoverMappings(JNIEnv* env) {
                     TRACE_BRANCH("posZDirectCanonicalHit", g_posZField != nullptr);
                     if (!g_posZField) {
                         env->ExceptionClear();
-                        g_posZField = env->GetFieldID(wc, "field_70161_v", "D");
+                        g_posZField = lc::FieldID(env, wc, "field_70161_v", "D");
                         TRACE_BRANCH("posZDirectObfHit", g_posZField != nullptr);
                     }
                     if (!g_posZField) env->ExceptionClear();
@@ -1718,9 +1802,9 @@ bool DiscoverMappings(JNIEnv* env) {
          }
          
          // Try standard names
-         g_displayGuiScreenMethod = env->GetMethodID(mcClass, "displayGuiScreen", "(Lnet/minecraft/client/gui/GuiScreen;)V");
+         g_displayGuiScreenMethod = lc::MethodID(env, mcClass, "displayGuiScreen", "(Lnet/minecraft/client/gui/GuiScreen;)V");
          if (!g_displayGuiScreenMethod) {
-             g_displayGuiScreenMethod = env->GetMethodID(mcClass, "func_147108_a", "(Lnet/minecraft/client/gui/GuiScreen;)V");
+             g_displayGuiScreenMethod = lc::MethodID(env, mcClass, "func_147108_a", "(Lnet/minecraft/client/gui/GuiScreen;)V");
          }
          if (!g_displayGuiScreenMethod) {
              // Fallback: look for method taking GuiScreen
@@ -1759,8 +1843,8 @@ bool DiscoverMappings(JNIEnv* env) {
              }
          }
          if (!g_theWorldField) {
-              g_theWorldField = env->GetFieldID(mcClass, "theWorld", "Lnet/minecraft/client/multiplayer/WorldClient;");
-              if (!g_theWorldField) g_theWorldField = env->GetFieldID(mcClass, "field_71441_e", "Lnet/minecraft/client/multiplayer/WorldClient;");
+              g_theWorldField = lc::FieldID(env, mcClass, "theWorld", "Lnet/minecraft/client/multiplayer/WorldClient;");
+              if (!g_theWorldField) g_theWorldField = lc::FieldID(env, mcClass, "field_71441_e", "Lnet/minecraft/client/multiplayer/WorldClient;");
          }
     }
 
@@ -1771,13 +1855,13 @@ bool DiscoverMappings(JNIEnv* env) {
              g_playerEntitiesField = env->GetFieldID(worldClass, "playerEntities", "Ljava/util/List;");
              if (!g_playerEntitiesField) {
                  env->ExceptionClear();
-                 g_playerEntitiesField = env->GetFieldID(worldClass, "field_73010_i", "Ljava/util/List;");
+                 g_playerEntitiesField = lc::FieldID(env, worldClass, "field_73010_i", "Ljava/util/List;");
              }
              if (!g_playerEntitiesField) env->ExceptionClear();
              g_loadedTileEntityListField = env->GetFieldID(worldClass, "loadedTileEntityList", "Ljava/util/List;");
              if (!g_loadedTileEntityListField) {
                  env->ExceptionClear();
-                 g_loadedTileEntityListField = env->GetFieldID(worldClass, "field_147482_g", "Ljava/util/List;");
+                 g_loadedTileEntityListField = lc::FieldID(env, worldClass, "field_147482_g", "Ljava/util/List;");
              }
              if (!g_loadedTileEntityListField) env->ExceptionClear();
               
@@ -1790,21 +1874,21 @@ bool DiscoverMappings(JNIEnv* env) {
 
     jclass tileEntityClass = LoadClassWithLoader(env, gcl, "net/minecraft/tileentity/TileEntity");
     if (!tileEntityClass) {
-        tileEntityClass = env->FindClass("net/minecraft/tileentity/TileEntity");
+        tileEntityClass = lc::FindClass(env, "net/minecraft/tileentity/TileEntity");
         if (env->ExceptionCheck()) env->ExceptionClear();
     }
     if (tileEntityClass) {
-        g_tileEntityPosField = env->GetFieldID(tileEntityClass, "pos", "Lnet/minecraft/util/BlockPos;");
+        g_tileEntityPosField = lc::FieldID(env, tileEntityClass, "pos", "Lnet/minecraft/util/BlockPos;");
         if (!g_tileEntityPosField) {
             env->ExceptionClear();
-            g_tileEntityPosField = env->GetFieldID(tileEntityClass, "field_174879_c", "Lnet/minecraft/util/BlockPos;");
+            g_tileEntityPosField = lc::FieldID(env, tileEntityClass, "field_174879_c", "Lnet/minecraft/util/BlockPos;");
         }
         if (!g_tileEntityPosField) env->ExceptionClear();
     }
 
     jclass blockPosClass = LoadClassWithLoader(env, gcl, "net/minecraft/util/BlockPos");
     if (!blockPosClass) {
-        blockPosClass = env->FindClass("net/minecraft/util/BlockPos");
+        blockPosClass = lc::FindClass(env, "net/minecraft/util/BlockPos");
         if (env->ExceptionCheck()) env->ExceptionClear();
     }
     if (blockPosClass) {
@@ -1813,51 +1897,51 @@ bool DiscoverMappings(JNIEnv* env) {
         if (!g_blockPosIntCtor) env->ExceptionClear();
 
         g_blockPosGetX = env->GetMethodID(blockPosClass, "getX", "()I");
-        if (!g_blockPosGetX) { env->ExceptionClear(); g_blockPosGetX = env->GetMethodID(blockPosClass, "func_177958_n", "()I"); }
+        if (!g_blockPosGetX) { env->ExceptionClear(); g_blockPosGetX = lc::MethodID(env, blockPosClass, "func_177958_n", "()I"); }
         if (!g_blockPosGetX) env->ExceptionClear();
 
         g_blockPosGetY = env->GetMethodID(blockPosClass, "getY", "()I");
-        if (!g_blockPosGetY) { env->ExceptionClear(); g_blockPosGetY = env->GetMethodID(blockPosClass, "func_177956_o", "()I"); }
+        if (!g_blockPosGetY) { env->ExceptionClear(); g_blockPosGetY = lc::MethodID(env, blockPosClass, "func_177956_o", "()I"); }
         if (!g_blockPosGetY) env->ExceptionClear();
 
         g_blockPosGetZ = env->GetMethodID(blockPosClass, "getZ", "()I");
-        if (!g_blockPosGetZ) { env->ExceptionClear(); g_blockPosGetZ = env->GetMethodID(blockPosClass, "func_177952_p", "()I"); }
+        if (!g_blockPosGetZ) { env->ExceptionClear(); g_blockPosGetZ = lc::MethodID(env, blockPosClass, "func_177952_p", "()I"); }
         if (!g_blockPosGetZ) env->ExceptionClear();
     }
 
     jclass chestCls = LoadClassWithLoader(env, gcl, "net/minecraft/tileentity/TileEntityChest");
-    if (!chestCls) chestCls = env->FindClass("net/minecraft/tileentity/TileEntityChest");
+    if (!chestCls) chestCls = lc::FindClass(env, "net/minecraft/tileentity/TileEntityChest");
     if (chestCls && !env->ExceptionCheck()) g_tileEntityChestClass = (jclass)env->NewGlobalRef(chestCls);
     if (env->ExceptionCheck()) env->ExceptionClear();
 
     jclass enderChestCls = LoadClassWithLoader(env, gcl, "net/minecraft/tileentity/TileEntityEnderChest");
-    if (!enderChestCls) enderChestCls = env->FindClass("net/minecraft/tileentity/TileEntityEnderChest");
+    if (!enderChestCls) enderChestCls = lc::FindClass(env, "net/minecraft/tileentity/TileEntityEnderChest");
     if (enderChestCls && !env->ExceptionCheck()) g_tileEntityEnderChestClass = (jclass)env->NewGlobalRef(enderChestCls);
     if (env->ExceptionCheck()) env->ExceptionClear();
 
     // Game Settings & FOV
-    g_gameSettingsField = env->GetFieldID(mcClass, "gameSettings", "Lnet/minecraft/client/settings/GameSettings;");
-    if(!g_gameSettingsField) g_gameSettingsField = env->GetFieldID(mcClass, "field_71474_y", "Lnet/minecraft/client/settings/GameSettings;");
+    g_gameSettingsField = lc::FieldID(env, mcClass, "gameSettings", "Lnet/minecraft/client/settings/GameSettings;");
+    if(!g_gameSettingsField) g_gameSettingsField = lc::FieldID(env, mcClass, "field_71474_y", "Lnet/minecraft/client/settings/GameSettings;");
 
     if (g_gameSettingsField) {
         jobject gs = env->GetObjectField(g_mcInstance, g_gameSettingsField);
         if (gs) {
             jclass gsClass = env->GetObjectClass(gs);
             g_fovSettingField = env->GetFieldID(gsClass, "fovSetting", "F");
-            if (!g_fovSettingField) g_fovSettingField = env->GetFieldID(gsClass, "field_74334_X", "F");
+            if (!g_fovSettingField) g_fovSettingField = lc::FieldID(env, gsClass, "field_74334_X", "F");
             if (g_fovSettingField) Log("Found fovSetting field");
-            g_keyBindSneakField = env->GetFieldID(gsClass, "keyBindSneak", "Lnet/minecraft/client/settings/KeyBinding;");
+            g_keyBindSneakField = lc::FieldID(env, gsClass, "keyBindSneak", "Lnet/minecraft/client/settings/KeyBinding;");
             if (!g_keyBindSneakField) {
                 env->ExceptionClear();
-                g_keyBindSneakField = env->GetFieldID(gsClass, "field_74311_E", "Lnet/minecraft/client/settings/KeyBinding;");
+                g_keyBindSneakField = lc::FieldID(env, gsClass, "field_74311_E", "Lnet/minecraft/client/settings/KeyBinding;");
             }
             if (!g_keyBindSneakField) env->ExceptionClear();
             else Log("Found keyBindSneak field");
 
-            g_keyBindSprintField = env->GetFieldID(gsClass, "keyBindSprint", "Lnet/minecraft/client/settings/KeyBinding;");
+            g_keyBindSprintField = lc::FieldID(env, gsClass, "keyBindSprint", "Lnet/minecraft/client/settings/KeyBinding;");
             if (!g_keyBindSprintField) {
                 env->ExceptionClear();
-                g_keyBindSprintField = env->GetFieldID(gsClass, "field_151444_V", "Lnet/minecraft/client/settings/KeyBinding;");
+                g_keyBindSprintField = lc::FieldID(env, gsClass, "field_151444_V", "Lnet/minecraft/client/settings/KeyBinding;");
             }
             if (!g_keyBindSprintField) env->ExceptionClear();
             else Log("Found keyBindSprint field");
@@ -1871,28 +1955,28 @@ bool DiscoverMappings(JNIEnv* env) {
                         g_keyBindingGetKeyCodeMethod = env->GetMethodID(kbClass, "getKeyCode", "()I");
                         if (!g_keyBindingGetKeyCodeMethod) {
                             env->ExceptionClear();
-                            g_keyBindingGetKeyCodeMethod = env->GetMethodID(kbClass, "func_151463_i", "()I");
+                            g_keyBindingGetKeyCodeMethod = lc::MethodID(env, kbClass, "func_151463_i", "()I");
                         }
                         if (!g_keyBindingGetKeyCodeMethod) env->ExceptionClear();
 
                         g_keyBindingKeyCodeField = env->GetFieldID(kbClass, "keyCode", "I");
                         if (!g_keyBindingKeyCodeField) {
                             env->ExceptionClear();
-                            g_keyBindingKeyCodeField = env->GetFieldID(kbClass, "field_74512_d", "I");
+                            g_keyBindingKeyCodeField = lc::FieldID(env, kbClass, "field_74512_d", "I");
                         }
                         if (!g_keyBindingKeyCodeField) env->ExceptionClear();
 
                         g_keyBindingPressedField = env->GetFieldID(kbClass, "pressed", "Z");
                         if (!g_keyBindingPressedField) {
                             env->ExceptionClear();
-                            g_keyBindingPressedField = env->GetFieldID(kbClass, "field_74513_e", "Z");
+                            g_keyBindingPressedField = lc::FieldID(env, kbClass, "field_74513_e", "Z");
                         }
                         if (!g_keyBindingPressedField) env->ExceptionClear();
 
                         g_keyBindingSetKeyBindStateMethod = env->GetStaticMethodID(kbClass, "setKeyBindState", "(IZ)V");
                         if (!g_keyBindingSetKeyBindStateMethod) {
                             env->ExceptionClear();
-                            g_keyBindingSetKeyBindStateMethod = env->GetStaticMethodID(kbClass, "func_74510_a", "(IZ)V");
+                            g_keyBindingSetKeyBindStateMethod = lc::StaticMethodID(env, kbClass, "func_74510_a", "(IZ)V");
                         }
                         if (!g_keyBindingSetKeyBindStateMethod) env->ExceptionClear();
 
@@ -1938,39 +2022,39 @@ bool DiscoverMappings(JNIEnv* env) {
 
     // objectMouseOver
     if (mcClass) {
-        g_objectMouseOverField = env->GetFieldID(mcClass, "objectMouseOver", "Lnet/minecraft/util/MovingObjectPosition;");
-        if (!g_objectMouseOverField) { env->ExceptionClear(); g_objectMouseOverField = env->GetFieldID(mcClass, "field_71476_x", "Lnet/minecraft/util/MovingObjectPosition;"); }
+        g_objectMouseOverField = lc::FieldID(env, mcClass, "objectMouseOver", "Lnet/minecraft/util/MovingObjectPosition;");
+        if (!g_objectMouseOverField) { env->ExceptionClear(); g_objectMouseOverField = lc::FieldID(env, mcClass, "field_71476_x", "Lnet/minecraft/util/MovingObjectPosition;"); }
         if (!g_objectMouseOverField) env->ExceptionClear();
         else Log("Found objectMouseOver field");
 
         g_leftClickCounterField = env->GetFieldID(mcClass, "leftClickCounter", "I");
-        if (!g_leftClickCounterField) { env->ExceptionClear(); g_leftClickCounterField = env->GetFieldID(mcClass, "field_71429_W", "I"); }
+        if (!g_leftClickCounterField) { env->ExceptionClear(); g_leftClickCounterField = lc::FieldID(env, mcClass, "field_71429_W", "I"); }
         if (!g_leftClickCounterField) Log("HitDelayFix: leftClickCounter mapping unavailable; module will remain idle.");
         else Log("HitDelayFix: found leftClickCounter field");
 
         g_rightClickDelayTimerField = env->GetFieldID(mcClass, "rightClickDelayTimer", "I");
-        if (!g_rightClickDelayTimerField) { env->ExceptionClear(); g_rightClickDelayTimerField = env->GetFieldID(mcClass, "field_71467_ac", "I"); }
+        if (!g_rightClickDelayTimerField) { env->ExceptionClear(); g_rightClickDelayTimerField = lc::FieldID(env, mcClass, "field_71467_ac", "I"); }
         if (!g_rightClickDelayTimerField) { env->ExceptionClear(); g_rightClickDelayTimerField = env->GetFieldID(mcClass, "ap", "I"); }
         if (!g_rightClickDelayTimerField) env->ExceptionClear();
         else Log("FastPlace: found rightClickDelayTimer field");
 
-        g_pointedEntityField = env->GetFieldID(mcClass, "pointedEntity", "Lnet/minecraft/entity/Entity;");
-        if (!g_pointedEntityField) { env->ExceptionClear(); g_pointedEntityField = env->GetFieldID(mcClass, "field_147125_j", "Lnet/minecraft/entity/Entity;"); }
+        g_pointedEntityField = lc::FieldID(env, mcClass, "pointedEntity", "Lnet/minecraft/entity/Entity;");
+        if (!g_pointedEntityField) { env->ExceptionClear(); g_pointedEntityField = lc::FieldID(env, mcClass, "field_147125_j", "Lnet/minecraft/entity/Entity;"); }
         if (!g_pointedEntityField) env->ExceptionClear();
         else Log("Found pointedEntity field");
     }
 
     jclass mopClass = LoadClassWithLoader(env, gcl, "net.minecraft.util.MovingObjectPosition");
-    if (!mopClass) mopClass = env->FindClass("net/minecraft/util/MovingObjectPosition");
+    if (!mopClass) mopClass = lc::FindClass(env, "net/minecraft/util/MovingObjectPosition");
     if (mopClass && !env->ExceptionCheck()) {
         g_movingObjectPositionClass = (jclass)env->NewGlobalRef(mopClass);
-        g_typeOfHitField = env->GetFieldID(mopClass, "typeOfHit", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;");
-        if (!g_typeOfHitField) { env->ExceptionClear(); g_typeOfHitField = env->GetFieldID(mopClass, "field_72313_a", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;"); }
+        g_typeOfHitField = lc::FieldID(env, mopClass, "typeOfHit", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;");
+        if (!g_typeOfHitField) { env->ExceptionClear(); g_typeOfHitField = lc::FieldID(env, mopClass, "field_72313_a", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;"); }
         if (!g_typeOfHitField) env->ExceptionClear();
         else Log("Found typeOfHit field");
 
-        g_entityHitField = env->GetFieldID(mopClass, "entityHit", "Lnet/minecraft/entity/Entity;");
-        if (!g_entityHitField) { env->ExceptionClear(); g_entityHitField = env->GetFieldID(mopClass, "field_72308_g", "Lnet/minecraft/entity/Entity;"); }
+        g_entityHitField = lc::FieldID(env, mopClass, "entityHit", "Lnet/minecraft/entity/Entity;");
+        if (!g_entityHitField) { env->ExceptionClear(); g_entityHitField = lc::FieldID(env, mopClass, "field_72308_g", "Lnet/minecraft/entity/Entity;"); }
         if (!g_entityHitField) env->ExceptionClear();
         else Log("Found entityHit field");
     }
@@ -1979,16 +2063,16 @@ bool DiscoverMappings(JNIEnv* env) {
     if (mopClass && !g_movingObjectTypeClass) {
         jclass mopTypeLocal = LoadClassWithLoader(env, gcl, "net.minecraft.util.MovingObjectPosition$MovingObjectType");
         if (!mopTypeLocal) {
-            mopTypeLocal = env->FindClass("net/minecraft/util/MovingObjectPosition$MovingObjectType");
+            mopTypeLocal = lc::FindClass(env, "net/minecraft/util/MovingObjectPosition$MovingObjectType");
             if (env->ExceptionCheck()) env->ExceptionClear();
         }
         if (mopTypeLocal && !env->ExceptionCheck()) {
             g_movingObjectTypeClass = (jclass)env->NewGlobalRef(mopTypeLocal);
 
-            jfieldID entityConstField = env->GetStaticFieldID(mopTypeLocal, "ENTITY", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;");
+            jfieldID entityConstField = lc::StaticFieldID(env, mopTypeLocal, "ENTITY", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;");
             if (!entityConstField) {
                 env->ExceptionClear();
-                entityConstField = env->GetStaticFieldID(mopTypeLocal, "field_72310_e", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;");
+                entityConstField = lc::StaticFieldID(env, mopTypeLocal, "field_72310_e", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;");
             }
             if (entityConstField) {
                 jobject entityConstLocal = env->GetStaticObjectField(mopTypeLocal, entityConstField);
@@ -2020,10 +2104,10 @@ bool DiscoverMappings(JNIEnv* env) {
 
 
     if (!g_getRenderItemFromMcMethod) {
-        g_getRenderItemFromMcMethod = env->GetMethodID(mcClass, "getRenderItem", "()Lnet/minecraft/client/renderer/entity/RenderItem;");
+        g_getRenderItemFromMcMethod = lc::MethodID(env, mcClass, "getRenderItem", "()Lnet/minecraft/client/renderer/entity/RenderItem;");
         if (!g_getRenderItemFromMcMethod) {
             env->ExceptionClear();
-            g_getRenderItemFromMcMethod = env->GetMethodID(mcClass, "func_175599_af", "()Lnet/minecraft/client/renderer/entity/RenderItem;");
+            g_getRenderItemFromMcMethod = lc::MethodID(env, mcClass, "func_175599_af", "()Lnet/minecraft/client/renderer/entity/RenderItem;");
         }
         if (!g_getRenderItemFromMcMethod) env->ExceptionClear();
         else Log("Found Minecraft.getRenderItem");
@@ -2031,22 +2115,22 @@ bool DiscoverMappings(JNIEnv* env) {
 
     if (!g_renderItemAndEffectIntoGUIMethod || !g_renderItemIntoGUIMethod) {
         jclass renderItemClass = LoadClassWithLoader(env, gcl, "net/minecraft/client/renderer/entity/RenderItem");
-        if (!renderItemClass) renderItemClass = env->FindClass("net/minecraft/client/renderer/entity/RenderItem");
+        if (!renderItemClass) renderItemClass = lc::FindClass(env, "net/minecraft/client/renderer/entity/RenderItem");
         if (renderItemClass && !env->ExceptionCheck()) {
             if (!g_renderItemAndEffectIntoGUIMethod) {
-                g_renderItemAndEffectIntoGUIMethod = env->GetMethodID(renderItemClass, "renderItemAndEffectIntoGUI", "(Lnet/minecraft/item/ItemStack;II)V");
+                g_renderItemAndEffectIntoGUIMethod = lc::MethodID(env, renderItemClass, "renderItemAndEffectIntoGUI", "(Lnet/minecraft/item/ItemStack;II)V");
                 if (!g_renderItemAndEffectIntoGUIMethod) {
                     env->ExceptionClear();
-                    g_renderItemAndEffectIntoGUIMethod = env->GetMethodID(renderItemClass, "func_180450_b", "(Lnet/minecraft/item/ItemStack;II)V");
+                    g_renderItemAndEffectIntoGUIMethod = lc::MethodID(env, renderItemClass, "func_180450_b", "(Lnet/minecraft/item/ItemStack;II)V");
                 }
                 if (!g_renderItemAndEffectIntoGUIMethod) env->ExceptionClear();
                 else Log("Found RenderItem.renderItemAndEffectIntoGUI");
             }
             if (!g_renderItemIntoGUIMethod) {
-                g_renderItemIntoGUIMethod = env->GetMethodID(renderItemClass, "renderItemIntoGUI", "(Lnet/minecraft/item/ItemStack;II)V");
+                g_renderItemIntoGUIMethod = lc::MethodID(env, renderItemClass, "renderItemIntoGUI", "(Lnet/minecraft/item/ItemStack;II)V");
                 if (!g_renderItemIntoGUIMethod) {
                     env->ExceptionClear();
-                    g_renderItemIntoGUIMethod = env->GetMethodID(renderItemClass, "func_175042_a", "(Lnet/minecraft/item/ItemStack;II)V");
+                    g_renderItemIntoGUIMethod = lc::MethodID(env, renderItemClass, "func_175042_a", "(Lnet/minecraft/item/ItemStack;II)V");
                 }
                 if (!g_renderItemIntoGUIMethod) env->ExceptionClear();
                 else Log("Found RenderItem.renderItemIntoGUI");
@@ -2062,16 +2146,16 @@ bool DiscoverMappings(JNIEnv* env) {
     // Check for ItemBlock class
     if (!g_itemBlockClass) {
         jclass ibClass = LoadClassWithLoader(env, gcl, "net.minecraft.item.ItemBlock");
-        if (!ibClass) ibClass = env->FindClass("net/minecraft/item/ItemBlock");
+        if (!ibClass) ibClass = lc::FindClass(env, "net/minecraft/item/ItemBlock");
         
         // Robust Scan: Find class extending Item that has a field of type Block
         if (!ibClass) {
              Log("ItemBlock not found by name, scanning...");
              // First find Item and Block classes
              jclass itemCls = LoadClassWithLoader(env, gcl, "net.minecraft.item.Item");
-             if (!itemCls) itemCls = env->FindClass("net/minecraft/item/Item");
+             if (!itemCls) itemCls = lc::FindClass(env, "net/minecraft/item/Item");
              jclass blockCls = LoadClassWithLoader(env, gcl, "net.minecraft.block.Block");
-             if (!blockCls) blockCls = env->FindClass("net/minecraft/block/Block");
+             if (!blockCls) blockCls = lc::FindClass(env, "net/minecraft/block/Block");
 
              if (itemCls && blockCls) {
                  for (int i = 0; i < classCount; i++) {
@@ -2112,7 +2196,7 @@ bool DiscoverMappings(JNIEnv* env) {
 
     if (!g_itemSwordClass) {
         jclass swordClass = LoadClassWithLoader(env, gcl, "net.minecraft.item.ItemSword");
-        if (!swordClass) swordClass = env->FindClass("net/minecraft/item/ItemSword");
+        if (!swordClass) swordClass = lc::FindClass(env, "net/minecraft/item/ItemSword");
         if (swordClass && !env->ExceptionCheck()) {
             g_itemSwordClass = (jclass)env->NewGlobalRef(swordClass);
             Log("Found ItemSword class");
@@ -2137,31 +2221,31 @@ bool DiscoverMappings(JNIEnv* env) {
 
              if (!g_rotationYawField) {
                  g_rotationYawField = env->GetFieldID(wc, "rotationYaw", "F");
-                 if(!g_rotationYawField) { env->ExceptionClear(); g_rotationYawField = env->GetFieldID(wc, "field_70177_z", "F"); }
+                 if(!g_rotationYawField) { env->ExceptionClear(); g_rotationYawField = lc::FieldID(env, wc, "field_70177_z", "F"); }
                  if(!g_rotationYawField) env->ExceptionClear();
                  else Log("Found rotationYaw in " + clsName);
              }
              if (!g_rotationPitchField) {
                  g_rotationPitchField = env->GetFieldID(wc, "rotationPitch", "F");
-                 if(!g_rotationPitchField) { env->ExceptionClear(); g_rotationPitchField = env->GetFieldID(wc, "field_70125_A", "F"); }
+                 if(!g_rotationPitchField) { env->ExceptionClear(); g_rotationPitchField = lc::FieldID(env, wc, "field_70125_A", "F"); }
                  if(!g_rotationPitchField) env->ExceptionClear();
                  else Log("Found rotationPitch in " + clsName);
              }
              if (!g_getNameMethod) {
-                 g_getNameMethod = env->GetMethodID(wc, "getName", "()Ljava/lang/String;");
-                 if(!g_getNameMethod) { env->ExceptionClear(); g_getNameMethod = env->GetMethodID(wc, "func_70005_c_", "()Ljava/lang/String;"); }
+                 g_getNameMethod = lc::MethodID(env, wc, "getName", "()Ljava/lang/String;");
+                 if(!g_getNameMethod) { env->ExceptionClear(); g_getNameMethod = lc::MethodID(env, wc, "func_70005_c_", "()Ljava/lang/String;"); }
                  if(!g_getNameMethod) env->ExceptionClear();
                  else Log("Found getName in " + clsName);
              }
              if (!g_getHeldItemMethod) {
-                 g_getHeldItemMethod = env->GetMethodID(wc, "getHeldItem", "()Lnet/minecraft/item/ItemStack;");
-                 if(!g_getHeldItemMethod) { env->ExceptionClear(); g_getHeldItemMethod = env->GetMethodID(wc, "func_70694_bm", "()Lnet/minecraft/item/ItemStack;"); }
+                 g_getHeldItemMethod = lc::MethodID(env, wc, "getHeldItem", "()Lnet/minecraft/item/ItemStack;");
+                 if(!g_getHeldItemMethod) { env->ExceptionClear(); g_getHeldItemMethod = lc::MethodID(env, wc, "func_70694_bm", "()Lnet/minecraft/item/ItemStack;"); }
                  if(!g_getHeldItemMethod) env->ExceptionClear();
                  else Log("Found getHeldItem in " + clsName);
              }
              if (!g_getTotalArmorValueMethod) {
                  g_getTotalArmorValueMethod = env->GetMethodID(wc, "getTotalArmorValue", "()I");
-                 if(!g_getTotalArmorValueMethod) { env->ExceptionClear(); g_getTotalArmorValueMethod = env->GetMethodID(wc, "func_70658_aO", "()I"); }
+                 if(!g_getTotalArmorValueMethod) { env->ExceptionClear(); g_getTotalArmorValueMethod = lc::MethodID(env, wc, "func_70658_aO", "()I"); }
                  if(!g_getTotalArmorValueMethod) env->ExceptionClear();
                  else Log("Found getTotalArmorValue in " + clsName);
              }
@@ -2169,21 +2253,21 @@ bool DiscoverMappings(JNIEnv* env) {
              // Last Tick Pos for Interpolation
              if (!g_lastTickPosXField) {
                  g_lastTickPosXField = env->GetFieldID(wc, "lastTickPosX", "D");
-                 if(!g_lastTickPosXField) { env->ExceptionClear(); g_lastTickPosXField = env->GetFieldID(wc, "field_70142_S", "D"); }
+                 if(!g_lastTickPosXField) { env->ExceptionClear(); g_lastTickPosXField = lc::FieldID(env, wc, "field_70142_S", "D"); }
                  if(!g_lastTickPosXField) { env->ExceptionClear(); g_lastTickPosXField = env->GetFieldID(wc, "prevPosX", "D"); }
                  if(g_lastTickPosXField) Log("Found lastTickPosX");
                  else env->ExceptionClear();
              }
              if (!g_lastTickPosYField) {
                  g_lastTickPosYField = env->GetFieldID(wc, "lastTickPosY", "D");
-                 if(!g_lastTickPosYField) { env->ExceptionClear(); g_lastTickPosYField = env->GetFieldID(wc, "field_70137_T", "D"); }
+                 if(!g_lastTickPosYField) { env->ExceptionClear(); g_lastTickPosYField = lc::FieldID(env, wc, "field_70137_T", "D"); }
                  if(!g_lastTickPosYField) { env->ExceptionClear(); g_lastTickPosYField = env->GetFieldID(wc, "prevPosY", "D"); }
                  if(g_lastTickPosYField) Log("Found lastTickPosY");
                  else env->ExceptionClear();
              }
              if (!g_lastTickPosZField) {
                  g_lastTickPosZField = env->GetFieldID(wc, "lastTickPosZ", "D");
-                 if(!g_lastTickPosZField) { env->ExceptionClear(); g_lastTickPosZField = env->GetFieldID(wc, "field_70136_U", "D"); }
+                 if(!g_lastTickPosZField) { env->ExceptionClear(); g_lastTickPosZField = lc::FieldID(env, wc, "field_70136_U", "D"); }
                  if(!g_lastTickPosZField) { env->ExceptionClear(); g_lastTickPosZField = env->GetFieldID(wc, "prevPosZ", "D"); }
                  if(g_lastTickPosZField) Log("Found lastTickPosZ");
                  else env->ExceptionClear();
@@ -2239,10 +2323,10 @@ bool DiscoverMappings(JNIEnv* env) {
                       if (!env->ExceptionCheck() && invObj) {
                           jclass invClass = env->GetObjectClass(invObj);
                           if (invClass) {
-                              g_getCurrentItemMethod = env->GetMethodID(invClass, "getCurrentItem", "()Lnet/minecraft/item/ItemStack;");
+                              g_getCurrentItemMethod = lc::MethodID(env, invClass, "getCurrentItem", "()Lnet/minecraft/item/ItemStack;");
                               if (!g_getCurrentItemMethod) {
                                   env->ExceptionClear();
-                                  g_getCurrentItemMethod = env->GetMethodID(invClass, "func_70448_g", "()Lnet/minecraft/item/ItemStack;");
+                                  g_getCurrentItemMethod = lc::MethodID(env, invClass, "func_70448_g", "()Lnet/minecraft/item/ItemStack;");
                               }
                               if (!g_getCurrentItemMethod) env->ExceptionClear();
                               else Log("Found InventoryPlayer.getCurrentItem");
@@ -2264,8 +2348,8 @@ bool DiscoverMappings(JNIEnv* env) {
 
     // Timer Discovery
     if (g_mcClass) {
-        g_timerField = env->GetFieldID(g_mcClass, "timer", "Lnet/minecraft/util/Timer;");
-        if (!g_timerField) { env->ExceptionClear(); g_timerField = env->GetFieldID(g_mcClass, "field_71428_T", "Lnet/minecraft/util/Timer;"); }
+        g_timerField = lc::FieldID(env, g_mcClass, "timer", "Lnet/minecraft/util/Timer;");
+        if (!g_timerField) { env->ExceptionClear(); g_timerField = lc::FieldID(env, g_mcClass, "field_71428_T", "Lnet/minecraft/util/Timer;"); }
         if (!g_timerField) env->ExceptionClear();
         
         if (g_timerField) {
@@ -2274,7 +2358,7 @@ bool DiscoverMappings(JNIEnv* env) {
              if (timerObj) {
                  jclass timerClass = env->GetObjectClass(timerObj);
                  g_renderPartialTicksField = env->GetFieldID(timerClass, "renderPartialTicks", "F");
-                 if (!g_renderPartialTicksField) { env->ExceptionClear(); g_renderPartialTicksField = env->GetFieldID(timerClass, "field_74281_c", "F"); }
+                 if (!g_renderPartialTicksField) { env->ExceptionClear(); g_renderPartialTicksField = lc::FieldID(env, timerClass, "field_74281_c", "F"); }
                  if (!g_renderPartialTicksField) { env->ExceptionClear(); g_renderPartialTicksField = env->GetFieldID(timerClass, "elapsedPartialTicks", "F"); }
                  
                  if (g_renderPartialTicksField) Log("Found renderPartialTicks");
@@ -2291,7 +2375,7 @@ bool DiscoverMappings(JNIEnv* env) {
     // ActiveRenderInfo Discovery (Dynamic)
     jclass ariClass = LoadClassWithLoader(env, gcl, "net.minecraft.client.renderer.ActiveRenderInfo");
     if (!ariClass) {
-        ariClass = env->FindClass("net/minecraft/client/renderer/ActiveRenderInfo");
+        ariClass = lc::FindClass(env, "net/minecraft/client/renderer/ActiveRenderInfo");
         if (env->ExceptionCheck()) env->ExceptionClear();
     }
     if (ariClass) {
@@ -2340,7 +2424,7 @@ bool DiscoverMappings(JNIEnv* env) {
         g_modelViewField = env->GetStaticFieldID(g_activeRenderInfoClass, "MODELVIEW", "Ljava/nio/FloatBuffer;");
         if (!g_modelViewField) {
             env->ExceptionClear();
-            g_modelViewField = env->GetStaticFieldID(g_activeRenderInfoClass, "field_178812_b", "Ljava/nio/FloatBuffer;");
+            g_modelViewField = lc::StaticFieldID(env, g_activeRenderInfoClass, "field_178812_b", "Ljava/nio/FloatBuffer;");
         }
         TRACE_BRANCH("modelViewCanonicalHit", g_modelViewField != nullptr);
         if (!g_modelViewField) env->ExceptionClear();
@@ -2348,7 +2432,7 @@ bool DiscoverMappings(JNIEnv* env) {
         g_projectionField = env->GetStaticFieldID(g_activeRenderInfoClass, "PROJECTION", "Ljava/nio/FloatBuffer;");
         if (!g_projectionField) {
             env->ExceptionClear();
-            g_projectionField = env->GetStaticFieldID(g_activeRenderInfoClass, "field_178813_c", "Ljava/nio/FloatBuffer;");
+            g_projectionField = lc::StaticFieldID(env, g_activeRenderInfoClass, "field_178813_c", "Ljava/nio/FloatBuffer;");
         }
         TRACE_BRANCH("projectionCanonicalHit", g_projectionField != nullptr);
         if (!g_projectionField) env->ExceptionClear();
@@ -2394,8 +2478,8 @@ bool DiscoverMappings(JNIEnv* env) {
 
     // RenderManager Discovery
     if (g_mcClass) {
-        g_renderManagerField = env->GetFieldID(g_mcClass, "renderManager", "Lnet/minecraft/client/renderer/entity/RenderManager;");
-        if (!g_renderManagerField) { env->ExceptionClear(); g_renderManagerField = env->GetFieldID(g_mcClass, "field_175616_W", "Lnet/minecraft/client/renderer/entity/RenderManager;"); }
+        g_renderManagerField = lc::FieldID(env, g_mcClass, "renderManager", "Lnet/minecraft/client/renderer/entity/RenderManager;");
+        if (!g_renderManagerField) { env->ExceptionClear(); g_renderManagerField = lc::FieldID(env, g_mcClass, "field_175616_W", "Lnet/minecraft/client/renderer/entity/RenderManager;"); }
         if (!g_renderManagerField) env->ExceptionClear();
 
         if (g_renderManagerField) {
@@ -2405,15 +2489,15 @@ bool DiscoverMappings(JNIEnv* env) {
                  jclass rmClass = env->GetObjectClass(rmObj);
                  
                  g_viewerPosXField = env->GetFieldID(rmClass, "viewerPosX", "D");
-                 if (!g_viewerPosXField) { env->ExceptionClear(); g_viewerPosXField = env->GetFieldID(rmClass, "field_78725_b", "D"); } // o
+                 if (!g_viewerPosXField) { env->ExceptionClear(); g_viewerPosXField = lc::FieldID(env, rmClass, "field_78725_b", "D"); } // o
                  if (!g_viewerPosXField) { env->ExceptionClear(); g_viewerPosXField = env->GetFieldID(rmClass, "o", "D"); }
                  
                  g_viewerPosYField = env->GetFieldID(rmClass, "viewerPosY", "D");
-                 if (!g_viewerPosYField) { env->ExceptionClear(); g_viewerPosYField = env->GetFieldID(rmClass, "field_78726_c", "D"); } // p
+                 if (!g_viewerPosYField) { env->ExceptionClear(); g_viewerPosYField = lc::FieldID(env, rmClass, "field_78726_c", "D"); } // p
                  if (!g_viewerPosYField) { env->ExceptionClear(); g_viewerPosYField = env->GetFieldID(rmClass, "p", "D"); }
 
                  g_viewerPosZField = env->GetFieldID(rmClass, "viewerPosZ", "D");
-                 if (!g_viewerPosZField) { env->ExceptionClear(); g_viewerPosZField = env->GetFieldID(rmClass, "field_78723_d", "D"); } // q
+                 if (!g_viewerPosZField) { env->ExceptionClear(); g_viewerPosZField = lc::FieldID(env, rmClass, "field_78723_d", "D"); } // q
                  if (!g_viewerPosZField) { env->ExceptionClear(); g_viewerPosZField = env->GetFieldID(rmClass, "q", "D"); }
 
                  if (g_viewerPosXField) Log("Found RenderManager viewerPos fields");
@@ -2453,6 +2537,7 @@ bool DiscoverMappings(JNIEnv* env) {
     Log("Name: " + std::string(g_getNameMethod ? "YES" : "NO"));
     Log("Inventory: " + std::string(g_inventoryField ? "YES" : "NO"));
     Log("ItemBlock: " + std::string(g_itemBlockClass ? "YES" : "NO"));
+    Log("CalamusGen2: " + std::string(calamus189::Active() ? "YES" : "NO"));
     Log("=== End Report ===");
     if (g_mcInstance && g_thePlayerField)
         ka_premotion::BindMcPlayerLookup(g_mcInstance, g_thePlayerField);
@@ -2483,7 +2568,7 @@ void TryResolveWorldMappings(JNIEnv* env) {
             TRACE_BRANCH("playerEntitiesCanonicalHit", g_playerEntitiesField != nullptr);
             if (!g_playerEntitiesField) {
                 env->ExceptionClear();
-                g_playerEntitiesField = env->GetFieldID(worldClass, "field_73010_i", "Ljava/util/List;");
+                g_playerEntitiesField = lc::FieldID(env, worldClass, "field_73010_i", "Ljava/util/List;");
                 TRACE_BRANCH("playerEntitiesSrgHit", g_playerEntitiesField != nullptr);
             }
             if (!g_playerEntitiesField) {
@@ -2498,7 +2583,7 @@ void TryResolveWorldMappings(JNIEnv* env) {
             TRACE_BRANCH("loadedTileEntityListCanonicalHit", g_loadedTileEntityListField != nullptr);
             if (!g_loadedTileEntityListField) {
                 env->ExceptionClear();
-                g_loadedTileEntityListField = env->GetFieldID(worldClass, "field_147482_g", "Ljava/util/List;");
+                g_loadedTileEntityListField = lc::FieldID(env, worldClass, "field_147482_g", "Ljava/util/List;");
                 TRACE_BRANCH("loadedTileEntityListSrgHit", g_loadedTileEntityListField != nullptr);
             }
             if (!g_loadedTileEntityListField) {
@@ -2512,7 +2597,7 @@ void TryResolveWorldMappings(JNIEnv* env) {
             g_loadedEntityListField = env->GetFieldID(worldClass, "loadedEntityList", "Ljava/util/List;");
             if (!g_loadedEntityListField) {
                 env->ExceptionClear();
-                g_loadedEntityListField = env->GetFieldID(worldClass, "field_72996_f", "Ljava/util/List;");
+                g_loadedEntityListField = lc::FieldID(env, worldClass, "field_72996_f", "Ljava/util/List;");
             }
             if (!g_loadedEntityListField) {
                 env->ExceptionClear();
@@ -2543,7 +2628,7 @@ void TryResolveRenderMappings(JNIEnv* env, bool includeActionBarMappings = false
             TRACE_BRANCH("canonicalAriLoadClassHit", canonicalAri != nullptr);
         }
         if (!canonicalAri) {
-            canonicalAri = env->FindClass("net/minecraft/client/renderer/ActiveRenderInfo");
+            canonicalAri = lc::FindClass(env, "net/minecraft/client/renderer/ActiveRenderInfo");
             TRACE_BRANCH("canonicalAriFindClassHit", canonicalAri != nullptr);
             if (env->ExceptionCheck()) env->ExceptionClear();
         }
@@ -2589,7 +2674,7 @@ void TryResolveRenderMappings(JNIEnv* env, bool includeActionBarMappings = false
             TRACE_BRANCH("lateBindAriLoadClassHit", ariLocal != nullptr);
         }
         if (!ariLocal) {
-            ariLocal = env->FindClass("net/minecraft/client/renderer/ActiveRenderInfo");
+            ariLocal = lc::FindClass(env, "net/minecraft/client/renderer/ActiveRenderInfo");
             TRACE_BRANCH("lateBindAriFindClassHit", ariLocal != nullptr);
             if (env->ExceptionCheck()) env->ExceptionClear();
         }
@@ -2627,7 +2712,7 @@ void TryResolveRenderMappings(JNIEnv* env, bool includeActionBarMappings = false
             TRACE_PATH("resolve-actionbar-mappings");
             // Ingame GUI / action-bar text mappings (for GTB on 1.8.9)
             if (!g_ingameGuiField) {
-                g_ingameGuiField = env->GetFieldID(g_mcClass, "ingameGUI", "Lnet/minecraft/client/gui/GuiIngame;");
+                g_ingameGuiField = lc::FieldID(env, g_mcClass, "ingameGUI", "Lnet/minecraft/client/gui/GuiIngame;");
                 TRACE_BRANCH("ingameGuiCanonicalHit", g_ingameGuiField != nullptr);
                 if (!g_ingameGuiField) env->ExceptionClear();
                 else Log("Found ingameGUI field");
@@ -2721,7 +2806,7 @@ void TryResolveRenderMappings(JNIEnv* env, bool includeActionBarMappings = false
 
                                                 ActionBarFieldKind kind;
                                                 bool typeOk = false;
-                                                if (typeName == "net.minecraft.util.IChatComponent") {
+                                                if (calamus189::MatchesClass(typeName.c_str(), "net/minecraft/util/IChatComponent")) {
                                                     kind = ActionBarFieldChatComponent;
                                                     typeOk = true;
                                                 } else if (typeName == "java.lang.String") {
@@ -2810,7 +2895,7 @@ void TryResolveRenderMappings(JNIEnv* env, bool includeActionBarMappings = false
                 jclass chatCompClass = LoadClassWithLoader(env, gcl, "net.minecraft.util.IChatComponent");
                 TRACE_BRANCH("chatComponentLoadClassHit", chatCompClass != nullptr);
                 if (!chatCompClass) {
-                    chatCompClass = env->FindClass("net/minecraft/util/IChatComponent");
+                    chatCompClass = lc::FindClass(env, "net/minecraft/util/IChatComponent");
                     TRACE_BRANCH("chatComponentFindClassHit", chatCompClass != nullptr);
                     if (env->ExceptionCheck()) env->ExceptionClear();
                 }
@@ -2819,7 +2904,7 @@ void TryResolveRenderMappings(JNIEnv* env, bool includeActionBarMappings = false
                     TRACE_BRANCH("chatGetTextCanonicalHit", g_chatComponentGetTextMethod != nullptr);
                     if (!g_chatComponentGetTextMethod) {
                         env->ExceptionClear();
-                        g_chatComponentGetTextMethod = env->GetMethodID(chatCompClass, "func_150260_c", "()Ljava/lang/String;");
+                        g_chatComponentGetTextMethod = lc::MethodID(env, chatCompClass, "func_150260_c", "()Ljava/lang/String;");
                         TRACE_BRANCH("chatGetTextObfHit", g_chatComponentGetTextMethod != nullptr);
                     }
                     if (!g_chatComponentGetTextMethod) env->ExceptionClear();
@@ -2830,10 +2915,10 @@ void TryResolveRenderMappings(JNIEnv* env, bool includeActionBarMappings = false
     }
 
     if (!g_renderManagerField && g_mcClass) {
-        g_renderManagerField = env->GetFieldID(g_mcClass, "renderManager", "Lnet/minecraft/client/renderer/entity/RenderManager;");
+        g_renderManagerField = lc::FieldID(env, g_mcClass, "renderManager", "Lnet/minecraft/client/renderer/entity/RenderManager;");
         if (!g_renderManagerField) {
             env->ExceptionClear();
-            g_renderManagerField = env->GetFieldID(g_mcClass, "field_175616_W", "Lnet/minecraft/client/renderer/entity/RenderManager;");
+            g_renderManagerField = lc::FieldID(env, g_mcClass, "field_175616_W", "Lnet/minecraft/client/renderer/entity/RenderManager;");
         }
         if (!g_renderManagerField) {
             env->ExceptionClear();
@@ -2851,7 +2936,7 @@ void TryResolveRenderMappings(JNIEnv* env, bool includeActionBarMappings = false
                     g_viewerPosXField = env->GetFieldID(rmClass, "viewerPosX", "D");
                     if (!g_viewerPosXField) {
                         env->ExceptionClear();
-                        g_viewerPosXField = env->GetFieldID(rmClass, "field_78725_b", "D");
+                        g_viewerPosXField = lc::FieldID(env, rmClass, "field_78725_b", "D");
                     }
                     if (!g_viewerPosXField) {
                         env->ExceptionClear();
@@ -2864,7 +2949,7 @@ void TryResolveRenderMappings(JNIEnv* env, bool includeActionBarMappings = false
                     g_viewerPosYField = env->GetFieldID(rmClass, "viewerPosY", "D");
                     if (!g_viewerPosYField) {
                         env->ExceptionClear();
-                        g_viewerPosYField = env->GetFieldID(rmClass, "field_78726_c", "D");
+                        g_viewerPosYField = lc::FieldID(env, rmClass, "field_78726_c", "D");
                     }
                     if (!g_viewerPosYField) {
                         env->ExceptionClear();
@@ -2877,7 +2962,7 @@ void TryResolveRenderMappings(JNIEnv* env, bool includeActionBarMappings = false
                     g_viewerPosZField = env->GetFieldID(rmClass, "viewerPosZ", "D");
                     if (!g_viewerPosZField) {
                         env->ExceptionClear();
-                        g_viewerPosZField = env->GetFieldID(rmClass, "field_78723_d", "D");
+                        g_viewerPosZField = lc::FieldID(env, rmClass, "field_78723_d", "D");
                     }
                     if (!g_viewerPosZField) {
                         env->ExceptionClear();
@@ -2900,6 +2985,11 @@ void TryResolveRenderMappings(JNIEnv* env, bool includeActionBarMappings = false
 }
 
 static bool NeedsCoreMappingRefresh() {
+    // A Calamus gen1 client cannot be mapped by this build: the table in
+    // calamus_189.h is gen2, and its hashes are unrelated. Retrying discovery every
+    // 10 s (backing off to 120 s) would only rewrite the same line forever, so the
+    // retry stops here; DetectCalamusGen2() already said why, once.
+    if (g_calamusGen1Unsupported) return false;
     bool need = !g_mapped
         || !g_mcInstance
         || !g_theWorldField;
@@ -2935,11 +3025,11 @@ static void TryResolveScreenFieldDirect(JNIEnv* env) {
     TRACE_BRANCH("prerequisitesMet", prerequisites);
     if (!prerequisites) return;
 
-    jfieldID direct = env->GetFieldID(g_mcClass, "currentScreen", "Lnet/minecraft/client/gui/GuiScreen;");
+    jfieldID direct = lc::FieldID(env, g_mcClass, "currentScreen", "Lnet/minecraft/client/gui/GuiScreen;");
     TRACE_BRANCH("currentScreenCanonicalHit", direct != nullptr);
     if (!direct) {
         env->ExceptionClear();
-        direct = env->GetFieldID(g_mcClass, "field_71462_r", "Lnet/minecraft/client/gui/GuiScreen;");
+        direct = lc::FieldID(env, g_mcClass, "field_71462_r", "Lnet/minecraft/client/gui/GuiScreen;");
         TRACE_BRANCH("currentScreenSrgHit", direct != nullptr);
         if (!direct) {
             env->ExceptionClear();
@@ -3018,7 +3108,7 @@ static void TryResolveHoldingBlockMappings(JNIEnv* env) {
             TRACE_BRANCH("itemBlockLoadClassHit", ibClass != nullptr);
         }
         if (!ibClass) {
-            ibClass = env->FindClass("net/minecraft/item/ItemBlock");
+            ibClass = lc::FindClass(env, "net/minecraft/item/ItemBlock");
             TRACE_BRANCH("itemBlockFindClassHit", ibClass != nullptr);
             if (env->ExceptionCheck()) env->ExceptionClear();
         }
@@ -3095,11 +3185,11 @@ static void TryResolveHoldingBlockMappings(JNIEnv* env) {
             if (!env->ExceptionCheck() && inventory) {
                 jclass invClass = env->GetObjectClass(inventory);
                 if (invClass) {
-                    g_getCurrentItemMethod = env->GetMethodID(invClass, "getCurrentItem", "()Lnet/minecraft/item/ItemStack;");
+                    g_getCurrentItemMethod = lc::MethodID(env, invClass, "getCurrentItem", "()Lnet/minecraft/item/ItemStack;");
                     TRACE_BRANCH("getCurrentItemCanonicalHit", g_getCurrentItemMethod != nullptr);
                     if (!g_getCurrentItemMethod) {
                         env->ExceptionClear();
-                        g_getCurrentItemMethod = env->GetMethodID(invClass, "func_70448_g", "()Lnet/minecraft/item/ItemStack;");
+                        g_getCurrentItemMethod = lc::MethodID(env, invClass, "func_70448_g", "()Lnet/minecraft/item/ItemStack;");
                         TRACE_BRANCH("getCurrentItemObfHit", g_getCurrentItemMethod != nullptr);
                     }
                     if (!g_getCurrentItemMethod) env->ExceptionClear();
@@ -3155,7 +3245,7 @@ static void TryResolvePlayerCoreMappings(JNIEnv* env) {
             TRACE_BRANCH("playerCoreGetHealthCanonicalHit", g_getHealthMethod != nullptr);
             if (!g_getHealthMethod) {
                 env->ExceptionClear();
-                g_getHealthMethod = env->GetMethodID(walk, "func_110143_aJ", "()F");
+                g_getHealthMethod = lc::MethodID(env, walk, "func_110143_aJ", "()F");
                 TRACE_BRANCH("playerCoreGetHealthObfHit", g_getHealthMethod != nullptr);
             }
             if (!g_getHealthMethod) env->ExceptionClear();
@@ -3164,7 +3254,7 @@ static void TryResolvePlayerCoreMappings(JNIEnv* env) {
             g_getAbsorptionAmountMethod = env->GetMethodID(walk, "getAbsorptionAmount", "()F");
             if (!g_getAbsorptionAmountMethod) {
                 env->ExceptionClear();
-                g_getAbsorptionAmountMethod = env->GetMethodID(walk, "func_110139_bj", "()F");
+                g_getAbsorptionAmountMethod = lc::MethodID(env, walk, "func_110139_bj", "()F");
             }
             if (!g_getAbsorptionAmountMethod) env->ExceptionClear();
         }
@@ -3173,7 +3263,7 @@ static void TryResolvePlayerCoreMappings(JNIEnv* env) {
             TRACE_BRANCH("playerCorePosXCanonicalHit", g_posXField != nullptr);
             if (!g_posXField) {
                 env->ExceptionClear();
-                g_posXField = env->GetFieldID(walk, "field_70165_t", "D");
+                g_posXField = lc::FieldID(env, walk, "field_70165_t", "D");
                 TRACE_BRANCH("playerCorePosXObfHit", g_posXField != nullptr);
             }
             if (!g_posXField) env->ExceptionClear();
@@ -3183,7 +3273,7 @@ static void TryResolvePlayerCoreMappings(JNIEnv* env) {
             TRACE_BRANCH("playerCorePosYCanonicalHit", g_posYField != nullptr);
             if (!g_posYField) {
                 env->ExceptionClear();
-                g_posYField = env->GetFieldID(walk, "field_70163_u", "D");
+                g_posYField = lc::FieldID(env, walk, "field_70163_u", "D");
                 TRACE_BRANCH("playerCorePosYObfHit", g_posYField != nullptr);
             }
             if (!g_posYField) env->ExceptionClear();
@@ -3193,7 +3283,7 @@ static void TryResolvePlayerCoreMappings(JNIEnv* env) {
             TRACE_BRANCH("playerCorePosZCanonicalHit", g_posZField != nullptr);
             if (!g_posZField) {
                 env->ExceptionClear();
-                g_posZField = env->GetFieldID(walk, "field_70161_v", "D");
+                g_posZField = lc::FieldID(env, walk, "field_70161_v", "D");
                 TRACE_BRANCH("playerCorePosZObfHit", g_posZField != nullptr);
             }
             if (!g_posZField) env->ExceptionClear();
@@ -3202,7 +3292,7 @@ static void TryResolvePlayerCoreMappings(JNIEnv* env) {
             g_rotationYawField = env->GetFieldID(walk, "rotationYaw", "F");
             if (!g_rotationYawField) {
                 env->ExceptionClear();
-                g_rotationYawField = env->GetFieldID(walk, "field_70177_z", "F");
+                g_rotationYawField = lc::FieldID(env, walk, "field_70177_z", "F");
             }
             if (!g_rotationYawField) env->ExceptionClear();
         }
@@ -3210,23 +3300,23 @@ static void TryResolvePlayerCoreMappings(JNIEnv* env) {
             g_rotationPitchField = env->GetFieldID(walk, "rotationPitch", "F");
             if (!g_rotationPitchField) {
                 env->ExceptionClear();
-                g_rotationPitchField = env->GetFieldID(walk, "field_70125_A", "F");
+                g_rotationPitchField = lc::FieldID(env, walk, "field_70125_A", "F");
             }
             if (!g_rotationPitchField) env->ExceptionClear();
         }
         if (!g_getNameMethod) {
-            g_getNameMethod = env->GetMethodID(walk, "getName", "()Ljava/lang/String;");
+            g_getNameMethod = lc::MethodID(env, walk, "getName", "()Ljava/lang/String;");
             if (!g_getNameMethod) {
                 env->ExceptionClear();
-                g_getNameMethod = env->GetMethodID(walk, "func_70005_c_", "()Ljava/lang/String;");
+                g_getNameMethod = lc::MethodID(env, walk, "func_70005_c_", "()Ljava/lang/String;");
             }
             if (!g_getNameMethod) env->ExceptionClear();
         }
         if (!g_getHeldItemMethod) {
-            g_getHeldItemMethod = env->GetMethodID(walk, "getHeldItem", "()Lnet/minecraft/item/ItemStack;");
+            g_getHeldItemMethod = lc::MethodID(env, walk, "getHeldItem", "()Lnet/minecraft/item/ItemStack;");
             if (!g_getHeldItemMethod) {
                 env->ExceptionClear();
-                g_getHeldItemMethod = env->GetMethodID(walk, "func_70694_bm", "()Lnet/minecraft/item/ItemStack;");
+                g_getHeldItemMethod = lc::MethodID(env, walk, "func_70694_bm", "()Lnet/minecraft/item/ItemStack;");
             }
             if (!g_getHeldItemMethod) env->ExceptionClear();
         }
@@ -3234,7 +3324,7 @@ static void TryResolvePlayerCoreMappings(JNIEnv* env) {
             g_getTotalArmorValueMethod = env->GetMethodID(walk, "getTotalArmorValue", "()I");
             if (!g_getTotalArmorValueMethod) {
                 env->ExceptionClear();
-                g_getTotalArmorValueMethod = env->GetMethodID(walk, "func_70658_aO", "()I");
+                g_getTotalArmorValueMethod = lc::MethodID(env, walk, "func_70658_aO", "()I");
             }
             if (!g_getTotalArmorValueMethod) env->ExceptionClear();
         }
@@ -3242,7 +3332,7 @@ static void TryResolvePlayerCoreMappings(JNIEnv* env) {
             g_lastTickPosXField = env->GetFieldID(walk, "lastTickPosX", "D");
             if (!g_lastTickPosXField) {
                 env->ExceptionClear();
-                g_lastTickPosXField = env->GetFieldID(walk, "field_70142_S", "D");
+                g_lastTickPosXField = lc::FieldID(env, walk, "field_70142_S", "D");
             }
             if (!g_lastTickPosXField) {
                 env->ExceptionClear();
@@ -3254,7 +3344,7 @@ static void TryResolvePlayerCoreMappings(JNIEnv* env) {
             g_lastTickPosYField = env->GetFieldID(walk, "lastTickPosY", "D");
             if (!g_lastTickPosYField) {
                 env->ExceptionClear();
-                g_lastTickPosYField = env->GetFieldID(walk, "field_70137_T", "D");
+                g_lastTickPosYField = lc::FieldID(env, walk, "field_70137_T", "D");
             }
             if (!g_lastTickPosYField) {
                 env->ExceptionClear();
@@ -3266,7 +3356,7 @@ static void TryResolvePlayerCoreMappings(JNIEnv* env) {
             g_lastTickPosZField = env->GetFieldID(walk, "lastTickPosZ", "D");
             if (!g_lastTickPosZField) {
                 env->ExceptionClear();
-                g_lastTickPosZField = env->GetFieldID(walk, "field_70136_U", "D");
+                g_lastTickPosZField = lc::FieldID(env, walk, "field_70136_U", "D");
             }
             if (!g_lastTickPosZField) {
                 env->ExceptionClear();
@@ -3354,7 +3444,7 @@ static bool EnsureLegacyNametagTeamMappings(JNIEnv* env, jobject worldObj) {
         if (gcl) c = LoadClassWithLoader(env, gcl, "net.minecraft.scoreboard.Scoreboard");
         if (!c && gcl) c = LoadClassWithLoader(env, gcl, "auo");
         if (!c) {
-            c = env->FindClass("net/minecraft/scoreboard/Scoreboard");
+            c = lc::FindClass(env, "net/minecraft/scoreboard/Scoreboard");
             if (env->ExceptionCheck()) { env->ExceptionClear(); c = nullptr; }
         }
         if (!c) {
@@ -3371,7 +3461,7 @@ static bool EnsureLegacyNametagTeamMappings(JNIEnv* env, jobject worldObj) {
         if (gcl) c = LoadClassWithLoader(env, gcl, "net.minecraft.scoreboard.ScorePlayerTeam");
         if (!c && gcl) c = LoadClassWithLoader(env, gcl, "aul");
         if (!c) {
-            c = env->FindClass("net/minecraft/scoreboard/ScorePlayerTeam");
+            c = lc::FindClass(env, "net/minecraft/scoreboard/ScorePlayerTeam");
             if (env->ExceptionCheck()) { env->ExceptionClear(); c = nullptr; }
         }
         if (!c) {
@@ -3388,7 +3478,7 @@ static bool EnsureLegacyNametagTeamMappings(JNIEnv* env, jobject worldObj) {
         if (gcl) c = LoadClassWithLoader(env, gcl, "net.minecraft.scoreboard.Team$EnumVisible");
         if (!c && gcl) c = LoadClassWithLoader(env, gcl, "auq$a");
         if (!c) {
-            c = env->FindClass("net/minecraft/scoreboard/Team$EnumVisible");
+            c = lc::FindClass(env, "net/minecraft/scoreboard/Team$EnumVisible");
             if (env->ExceptionCheck()) { env->ExceptionClear(); c = nullptr; }
         }
         if (!c) {
@@ -3745,16 +3835,16 @@ static void TryResolveChestEspMappings(JNIEnv* env) {
         if (gcl) teClass = LoadClassWithLoader(env, gcl, "net.minecraft.tileentity.TileEntity");
         TRACE_BRANCH("tileEntityLoadClassHit", teClass != nullptr);
         if (!teClass) {
-            teClass = env->FindClass("net/minecraft/tileentity/TileEntity");
+            teClass = lc::FindClass(env, "net/minecraft/tileentity/TileEntity");
             TRACE_BRANCH("tileEntityFindClassHit", teClass != nullptr);
             if (env->ExceptionCheck()) env->ExceptionClear();
         }
         if (teClass) {
-            g_tileEntityPosField = env->GetFieldID(teClass, "pos", "Lnet/minecraft/util/BlockPos;");
+            g_tileEntityPosField = lc::FieldID(env, teClass, "pos", "Lnet/minecraft/util/BlockPos;");
             TRACE_BRANCH("tileEntityPosCanonicalHit", g_tileEntityPosField != nullptr);
             if (!g_tileEntityPosField) {
                 env->ExceptionClear();
-                g_tileEntityPosField = env->GetFieldID(teClass, "field_174879_c", "Lnet/minecraft/util/BlockPos;");
+                g_tileEntityPosField = lc::FieldID(env, teClass, "field_174879_c", "Lnet/minecraft/util/BlockPos;");
                 TRACE_BRANCH("tileEntityPosSrgHit", g_tileEntityPosField != nullptr);
             }
             if (!g_tileEntityPosField) env->ExceptionClear();
@@ -3766,7 +3856,7 @@ static void TryResolveChestEspMappings(JNIEnv* env) {
         if (gcl) bpClass = LoadClassWithLoader(env, gcl, "net.minecraft.util.BlockPos");
         TRACE_BRANCH("blockPosLoadClassHit", bpClass != nullptr);
         if (!bpClass) {
-            bpClass = env->FindClass("net/minecraft/util/BlockPos");
+            bpClass = lc::FindClass(env, "net/minecraft/util/BlockPos");
             TRACE_BRANCH("blockPosFindClassHit", bpClass != nullptr);
             if (env->ExceptionCheck()) env->ExceptionClear();
         }
@@ -3775,7 +3865,7 @@ static void TryResolveChestEspMappings(JNIEnv* env) {
                 g_blockPosGetX = env->GetMethodID(bpClass, "getX", "()I");
                 if (!g_blockPosGetX) {
                     env->ExceptionClear();
-                    g_blockPosGetX = env->GetMethodID(bpClass, "func_177958_n", "()I");
+                    g_blockPosGetX = lc::MethodID(env, bpClass, "func_177958_n", "()I");
                 }
                 if (!g_blockPosGetX) env->ExceptionClear();
             }
@@ -3783,7 +3873,7 @@ static void TryResolveChestEspMappings(JNIEnv* env) {
                 g_blockPosGetY = env->GetMethodID(bpClass, "getY", "()I");
                 if (!g_blockPosGetY) {
                     env->ExceptionClear();
-                    g_blockPosGetY = env->GetMethodID(bpClass, "func_177956_o", "()I");
+                    g_blockPosGetY = lc::MethodID(env, bpClass, "func_177956_o", "()I");
                 }
                 if (!g_blockPosGetY) env->ExceptionClear();
             }
@@ -3791,7 +3881,7 @@ static void TryResolveChestEspMappings(JNIEnv* env) {
                 g_blockPosGetZ = env->GetMethodID(bpClass, "getZ", "()I");
                 if (!g_blockPosGetZ) {
                     env->ExceptionClear();
-                    g_blockPosGetZ = env->GetMethodID(bpClass, "func_177952_p", "()I");
+                    g_blockPosGetZ = lc::MethodID(env, bpClass, "func_177952_p", "()I");
                 }
                 if (!g_blockPosGetZ) env->ExceptionClear();
             }
@@ -3961,7 +4051,7 @@ static void EnsureVelocityMappings(JNIEnv* env, jobject playerObj) {
         g_motionXField = env->GetFieldID(playerCls, "motionX", "D");
         if (!g_motionXField) {
             env->ExceptionClear();
-            g_motionXField = env->GetFieldID(playerCls, "field_70159_w", "D");
+            g_motionXField = lc::FieldID(env, playerCls, "field_70159_w", "D");
         }
         if (!g_motionXField) env->ExceptionClear();
     }
@@ -3970,7 +4060,7 @@ static void EnsureVelocityMappings(JNIEnv* env, jobject playerObj) {
         g_motionYField = env->GetFieldID(playerCls, "motionY", "D");
         if (!g_motionYField) {
             env->ExceptionClear();
-            g_motionYField = env->GetFieldID(playerCls, "field_70181_x", "D");
+            g_motionYField = lc::FieldID(env, playerCls, "field_70181_x", "D");
         }
         if (!g_motionYField) env->ExceptionClear();
     }
@@ -3979,7 +4069,7 @@ static void EnsureVelocityMappings(JNIEnv* env, jobject playerObj) {
         g_motionZField = env->GetFieldID(playerCls, "motionZ", "D");
         if (!g_motionZField) {
             env->ExceptionClear();
-            g_motionZField = env->GetFieldID(playerCls, "field_70179_y", "D");
+            g_motionZField = lc::FieldID(env, playerCls, "field_70179_y", "D");
         }
         if (!g_motionZField) env->ExceptionClear();
     }
@@ -3988,7 +4078,7 @@ static void EnsureVelocityMappings(JNIEnv* env, jobject playerObj) {
         g_hurtTimeField = env->GetFieldID(playerCls, "hurtTime", "I");
         if (!g_hurtTimeField) {
             env->ExceptionClear();
-            g_hurtTimeField = env->GetFieldID(playerCls, "field_70737_aN", "I");
+            g_hurtTimeField = lc::FieldID(env, playerCls, "field_70737_aN", "I");
         }
         if (!g_hurtTimeField) env->ExceptionClear();
     }
@@ -4114,11 +4204,11 @@ static void EnsureKillAuraJniLegacy(JNIEnv* env) {
     g_killAuraNextResolveMs = now + 1000;
 
     if (!g_playerControllerField) {
-        g_playerControllerField = env->GetFieldID(g_mcClass, "playerController",
+        g_playerControllerField = lc::FieldID(env, g_mcClass, "playerController",
             "Lnet/minecraft/client/multiplayer/PlayerControllerMP;");
         if (env->ExceptionCheck() || !g_playerControllerField) {
             env->ExceptionClear();
-            g_playerControllerField = env->GetFieldID(g_mcClass, "field_71442_b",
+            g_playerControllerField = lc::FieldID(env, g_mcClass, "field_71442_b",
                 "Lnet/minecraft/client/multiplayer/PlayerControllerMP;");
             if (env->ExceptionCheck()) { env->ExceptionClear(); g_playerControllerField = nullptr; }
         }
@@ -4147,7 +4237,7 @@ static void EnsureKillAuraJniLegacy(JNIEnv* env) {
             g_killAuraSyncItemMethod = env->GetMethodID(modeCls, "syncCurrentPlayItem", "()V");
             if (env->ExceptionCheck() || !g_killAuraSyncItemMethod) {
                 env->ExceptionClear();
-                g_killAuraSyncItemMethod = env->GetMethodID(modeCls, "func_78765_e", "()V");
+                g_killAuraSyncItemMethod = lc::MethodID(env, modeCls, "func_78765_e", "()V");
                 if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraSyncItemMethod = nullptr; }
             }
             env->DeleteLocalRef(modeCls);
@@ -4166,16 +4256,16 @@ static void EnsureKillAuraJniLegacy(JNIEnv* env) {
                     g_killAuraSwingMethod = env->GetMethodID(walk, "swingItem", "()V");
                     if (env->ExceptionCheck() || !g_killAuraSwingMethod) {
                         env->ExceptionClear();
-                        g_killAuraSwingMethod = env->GetMethodID(walk, "func_71038_i", "()V");
+                        g_killAuraSwingMethod = lc::MethodID(env, walk, "func_71038_i", "()V");
                         if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraSwingMethod = nullptr; }
                     }
                 }
                 if (!g_killAuraAttackLocalMethod) {
-                    g_killAuraAttackLocalMethod = env->GetMethodID(walk, "attackTargetEntityWithCurrentItem",
+                    g_killAuraAttackLocalMethod = lc::MethodID(env, walk, "attackTargetEntityWithCurrentItem",
                         "(Lnet/minecraft/entity/Entity;)V");
                     if (env->ExceptionCheck() || !g_killAuraAttackLocalMethod) {
                         env->ExceptionClear();
-                        g_killAuraAttackLocalMethod = env->GetMethodID(walk, "func_71059_n",
+                        g_killAuraAttackLocalMethod = lc::MethodID(env, walk, "func_71059_n",
                             "(Lnet/minecraft/entity/Entity;)V");
                         if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraAttackLocalMethod = nullptr; }
                     }
@@ -4202,7 +4292,7 @@ static void EnsureKillAuraJniLegacy(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); useCls = nullptr; }
         }
         if (!useCls) {
-            useCls = env->FindClass("net/minecraft/network/play/client/C02PacketUseEntity");
+            useCls = lc::FindClass(env, "net/minecraft/network/play/client/C02PacketUseEntity");
             if (env->ExceptionCheck()) { env->ExceptionClear(); useCls = nullptr; }
         }
         jclass actionCls = nullptr;
@@ -4211,23 +4301,23 @@ static void EnsureKillAuraJniLegacy(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); actionCls = nullptr; }
         }
         if (!actionCls) {
-            actionCls = env->FindClass("net/minecraft/network/play/client/C02PacketUseEntity$Action");
+            actionCls = lc::FindClass(env, "net/minecraft/network/play/client/C02PacketUseEntity$Action");
             if (env->ExceptionCheck()) { env->ExceptionClear(); actionCls = nullptr; }
         }
         if (useCls && actionCls) {
-            jmethodID ctor = env->GetMethodID(useCls, "<init>",
+            jmethodID ctor = lc::MethodID(env, useCls, "<init>",
                 "(Lnet/minecraft/entity/Entity;Lnet/minecraft/network/play/client/C02PacketUseEntity$Action;)V");
             if (env->ExceptionCheck() || !ctor) {
                 env->ExceptionClear();
                 ctor = nullptr;
             }
-            jfieldID attackField = env->GetStaticFieldID(actionCls, "ATTACK",
+            jfieldID attackField = lc::StaticFieldID(env, actionCls, "ATTACK",
                 "Lnet/minecraft/network/play/client/C02PacketUseEntity$Action;");
             if (env->ExceptionCheck() || !attackField) {
                 env->ExceptionClear();
                 // SRG enum constants vary; try common obfuscated ordinal field names via values().
                 attackField = nullptr;
-                jmethodID values = env->GetStaticMethodID(actionCls, "values",
+                jmethodID values = lc::StaticMethodID(env, actionCls, "values",
                     "()[Lnet/minecraft/network/play/client/C02PacketUseEntity$Action;");
                 if (env->ExceptionCheck() || !values) {
                     env->ExceptionClear();
@@ -4279,11 +4369,11 @@ static void EnsureKillAuraJniLegacy(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); netHandler = nullptr; }
         }
         if (!netHandler && g_mcClass) {
-            jmethodID getNh = env->GetMethodID(g_mcClass, "getNetHandler",
+            jmethodID getNh = lc::MethodID(env, g_mcClass, "getNetHandler",
                 "()Lnet/minecraft/client/network/NetHandlerPlayClient;");
             if (env->ExceptionCheck() || !getNh) {
                 env->ExceptionClear();
-                getNh = env->GetMethodID(g_mcClass, "func_147114_u",
+                getNh = lc::MethodID(env, g_mcClass, "func_147114_u",
                     "()Lnet/minecraft/client/network/NetHandlerPlayClient;");
                 if (env->ExceptionCheck()) { env->ExceptionClear(); getNh = nullptr; }
             }
@@ -4296,11 +4386,11 @@ static void EnsureKillAuraJniLegacy(JNIEnv* env) {
         if (netHandler) {
             jclass nhCls = env->GetObjectClass(netHandler);
             if (nhCls) {
-                g_killAuraAddToSendQueue = env->GetMethodID(nhCls, "addToSendQueue",
+                g_killAuraAddToSendQueue = lc::MethodID(env, nhCls, "addToSendQueue",
                     "(Lnet/minecraft/network/Packet;)V");
                 if (env->ExceptionCheck() || !g_killAuraAddToSendQueue) {
                     env->ExceptionClear();
-                    g_killAuraAddToSendQueue = env->GetMethodID(nhCls, "func_147297_a",
+                    g_killAuraAddToSendQueue = lc::MethodID(env, nhCls, "func_147297_a",
                         "(Lnet/minecraft/network/Packet;)V");
                     if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraAddToSendQueue = nullptr; }
                 }
@@ -4322,7 +4412,7 @@ static void EnsureKillAuraJniLegacy(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); c03 = nullptr; }
         }
         if (!c03) {
-            c03 = env->FindClass("net/minecraft/network/play/client/C03PacketPlayer");
+            c03 = lc::FindClass(env, "net/minecraft/network/play/client/C03PacketPlayer");
             if (env->ExceptionCheck()) { env->ExceptionClear(); c03 = nullptr; }
         }
         if (c03) {
@@ -4330,7 +4420,7 @@ static void EnsureKillAuraJniLegacy(JNIEnv* env) {
                 g_killAuraC03Yaw = env->GetFieldID(c03, "yaw", "F");
                 if (env->ExceptionCheck() || !g_killAuraC03Yaw) {
                     env->ExceptionClear();
-                    g_killAuraC03Yaw = env->GetFieldID(c03, "field_149476_e", "F");
+                    g_killAuraC03Yaw = lc::FieldID(env, c03, "field_149476_e", "F");
                     if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraC03Yaw = nullptr; }
                 }
             }
@@ -4338,7 +4428,7 @@ static void EnsureKillAuraJniLegacy(JNIEnv* env) {
                 g_killAuraC03Pitch = env->GetFieldID(c03, "pitch", "F");
                 if (env->ExceptionCheck() || !g_killAuraC03Pitch) {
                     env->ExceptionClear();
-                    g_killAuraC03Pitch = env->GetFieldID(c03, "field_149473_f", "F");
+                    g_killAuraC03Pitch = lc::FieldID(env, c03, "field_149473_f", "F");
                     if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraC03Pitch = nullptr; }
                 }
             }
@@ -4346,7 +4436,7 @@ static void EnsureKillAuraJniLegacy(JNIEnv* env) {
                 g_killAuraC03Rotating = env->GetFieldID(c03, "rotating", "Z");
                 if (env->ExceptionCheck() || !g_killAuraC03Rotating) {
                     env->ExceptionClear();
-                    g_killAuraC03Rotating = env->GetFieldID(c03, "field_149481_i", "Z");
+                    g_killAuraC03Rotating = lc::FieldID(env, c03, "field_149481_i", "Z");
                     if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraC03Rotating = nullptr; }
                 }
             }
@@ -4385,7 +4475,7 @@ static void EnsureKillAuraJniLegacy(JNIEnv* env) {
                     g_rotationYawHeadField = env->GetFieldID(walk, "rotationYawHead", "F");
                     if (env->ExceptionCheck() || !g_rotationYawHeadField) {
                         env->ExceptionClear();
-                        g_rotationYawHeadField = env->GetFieldID(walk, "field_70759_as", "F");
+                        g_rotationYawHeadField = lc::FieldID(env, walk, "field_70759_as", "F");
                         if (env->ExceptionCheck()) { env->ExceptionClear(); g_rotationYawHeadField = nullptr; }
                     }
                 }
@@ -4393,7 +4483,7 @@ static void EnsureKillAuraJniLegacy(JNIEnv* env) {
                     g_renderYawOffsetField = env->GetFieldID(walk, "renderYawOffset", "F");
                     if (env->ExceptionCheck() || !g_renderYawOffsetField) {
                         env->ExceptionClear();
-                        g_renderYawOffsetField = env->GetFieldID(walk, "field_70761_aq", "F");
+                        g_renderYawOffsetField = lc::FieldID(env, walk, "field_70761_aq", "F");
                         if (env->ExceptionCheck()) { env->ExceptionClear(); g_renderYawOffsetField = nullptr; }
                     }
                 }
@@ -4401,7 +4491,7 @@ static void EnsureKillAuraJniLegacy(JNIEnv* env) {
                     g_onGroundField = env->GetFieldID(walk, "onGround", "Z");
                     if (env->ExceptionCheck() || !g_onGroundField) {
                         env->ExceptionClear();
-                        g_onGroundField = env->GetFieldID(walk, "field_70122_E", "Z");
+                        g_onGroundField = lc::FieldID(env, walk, "field_70122_E", "Z");
                         if (env->ExceptionCheck()) { env->ExceptionClear(); g_onGroundField = nullptr; }
                     }
                 }
@@ -4427,7 +4517,7 @@ static void EnsureKillAuraJniLegacy(JNIEnv* env) {
                     g_mouseSensitivityField = env->GetFieldID(gsCls, "mouseSensitivity", "F");
                     if (env->ExceptionCheck() || !g_mouseSensitivityField) {
                         env->ExceptionClear();
-                        g_mouseSensitivityField = env->GetFieldID(gsCls, "field_74341_c", "F");
+                        g_mouseSensitivityField = lc::FieldID(env, gsCls, "field_74341_c", "F");
                         if (env->ExceptionCheck()) { env->ExceptionClear(); g_mouseSensitivityField = nullptr; }
                     }
                 }
@@ -4483,7 +4573,7 @@ static void EnsureKillAuraAutoBlockLegacy(JNIEnv* env, jobject player) {
     if (!g_killAuraC08Class) {
         jclass cls = gcl ? LoadClassWithLoader(env, gcl, "net.minecraft.network.play.client.C08PacketPlayerBlockPlacement") : nullptr;
         if (cls) {
-            g_killAuraC08Ctor = env->GetMethodID(cls, "<init>", "(Lnet/minecraft/item/ItemStack;)V");
+            g_killAuraC08Ctor = lc::MethodID(env, cls, "<init>", "(Lnet/minecraft/item/ItemStack;)V");
             if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraC08Ctor = nullptr; }
             if (g_killAuraC08Ctor) g_killAuraC08Class = (jclass)env->NewGlobalRef(cls);
             env->DeleteLocalRef(cls);
@@ -4504,15 +4594,15 @@ static void EnsureKillAuraAutoBlockLegacy(JNIEnv* env, jobject player) {
         jclass posCls = gcl ? LoadClassWithLoader(env, gcl, "net.minecraft.util.BlockPos") : nullptr;
         jclass facingCls = gcl ? LoadClassWithLoader(env, gcl, "net.minecraft.util.EnumFacing") : nullptr;
         if (packetCls && actionCls && posCls && facingCls) {
-            g_killAuraC07Ctor = env->GetMethodID(packetCls, "<init>",
+            g_killAuraC07Ctor = lc::MethodID(env, packetCls, "<init>",
                 "(Lnet/minecraft/network/play/client/C07PacketPlayerDigging$Action;Lnet/minecraft/util/BlockPos;Lnet/minecraft/util/EnumFacing;)V");
             if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraC07Ctor = nullptr; }
-            jfieldID release = env->GetStaticFieldID(actionCls, "RELEASE_USE_ITEM",
+            jfieldID release = lc::StaticFieldID(env, actionCls, "RELEASE_USE_ITEM",
                 "Lnet/minecraft/network/play/client/C07PacketPlayerDigging$Action;");
             if (env->ExceptionCheck()) { env->ExceptionClear(); release = nullptr; }
             jfieldID origin = nullptr;
             lc::EnsureStaticFieldID(env, posCls, &origin, {"ORIGIN", "field_177992_a"}, "Lnet/minecraft/util/BlockPos;");
-            jfieldID down = env->GetStaticFieldID(facingCls, "DOWN", "Lnet/minecraft/util/EnumFacing;");
+            jfieldID down = lc::StaticFieldID(env, facingCls, "DOWN", "Lnet/minecraft/util/EnumFacing;");
             if (env->ExceptionCheck()) { env->ExceptionClear(); down = nullptr; }
             jobject releaseObj = release ? env->GetStaticObjectField(actionCls, release) : nullptr;
             jobject originObj = origin ? env->GetStaticObjectField(posCls, origin) : nullptr;
@@ -4652,10 +4742,10 @@ static int KillAuraFindSlotLegacy(JNIEnv* env, jobject player, int current, bool
         if (!stack && !swordOnly) { env->DeleteLocalRef(inv); return slot; }
         if (stack && swordOnly) {
             jclass stackCls = env->GetObjectClass(stack);
-            jmethodID getItem = stackCls ? env->GetMethodID(stackCls, "getItem", "()Lnet/minecraft/item/Item;") : nullptr;
+            jmethodID getItem = stackCls ? lc::MethodID(env, stackCls, "getItem", "()Lnet/minecraft/item/Item;") : nullptr;
             if (env->ExceptionCheck() || !getItem) {
                 env->ExceptionClear();
-                getItem = stackCls ? env->GetMethodID(stackCls, "func_77973_b", "()Lnet/minecraft/item/Item;") : nullptr;
+                getItem = stackCls ? lc::MethodID(env, stackCls, "func_77973_b", "()Lnet/minecraft/item/Item;") : nullptr;
                 if (env->ExceptionCheck()) { env->ExceptionClear(); getItem = nullptr; }
             }
             jobject item = getItem ? env->CallObjectMethod(stack, getItem) : nullptr;
@@ -4754,10 +4844,10 @@ static bool KillAuraHoldingWeaponLegacy(JNIEnv* env, jobject player) {
     jclass stCls = env->GetObjectClass(stack);
     jmethodID getItem = nullptr;
     if (stCls) {
-        getItem = env->GetMethodID(stCls, "getItem", "()Lnet/minecraft/item/Item;");
+        getItem = lc::MethodID(env, stCls, "getItem", "()Lnet/minecraft/item/Item;");
         if (env->ExceptionCheck() || !getItem) {
             env->ExceptionClear();
-            getItem = env->GetMethodID(stCls, "func_77973_b", "()Lnet/minecraft/item/Item;");
+            getItem = lc::MethodID(env, stCls, "func_77973_b", "()Lnet/minecraft/item/Item;");
             if (env->ExceptionCheck()) { env->ExceptionClear(); getItem = nullptr; }
         }
         env->DeleteLocalRef(stCls);
@@ -4806,7 +4896,7 @@ static bool KillAuraReadKeyLegacy(JNIEnv* env, bool useKey, bool* mapped) {
             nullptr
         };
         for (int i = 0; names[i]; ++i) {
-            jfieldID field = env->GetFieldID(settingsCls, names[i], "Lnet/minecraft/client/settings/KeyBinding;");
+            jfieldID field = lc::FieldID(env, settingsCls, names[i], "Lnet/minecraft/client/settings/KeyBinding;");
             if (env->ExceptionCheck()) { env->ExceptionClear(); field = nullptr; }
             if (field) {
                 if (useKey) g_killAuraUseKeyField = field; else g_killAuraAttackKeyField = field;
@@ -4859,21 +4949,21 @@ static void ResolveKillAuraCandidateFiltersLegacy(JNIEnv* env, jobject selfObj) 
     jclass walk = env->GetObjectClass(selfObj);
     for (int depth = 0; walk && depth < 10; ++depth) {
         if (!g_killAuraCanSeeEntity) {
-            g_killAuraCanSeeEntity = env->GetMethodID(walk, "canEntityBeSeen",
+            g_killAuraCanSeeEntity = lc::MethodID(env, walk, "canEntityBeSeen",
                 "(Lnet/minecraft/entity/Entity;)Z");
             if (env->ExceptionCheck() || !g_killAuraCanSeeEntity) {
                 env->ExceptionClear();
-                g_killAuraCanSeeEntity = env->GetMethodID(walk, "func_70685_l",
+                g_killAuraCanSeeEntity = lc::MethodID(env, walk, "func_70685_l",
                     "(Lnet/minecraft/entity/Entity;)Z");
                 if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraCanSeeEntity = nullptr; }
             }
         }
         if (!g_killAuraIsSameTeam) {
-            g_killAuraIsSameTeam = env->GetMethodID(walk, "isOnSameTeam",
+            g_killAuraIsSameTeam = lc::MethodID(env, walk, "isOnSameTeam",
                 "(Lnet/minecraft/entity/EntityLivingBase;)Z");
             if (env->ExceptionCheck() || !g_killAuraIsSameTeam) {
                 env->ExceptionClear();
-                g_killAuraIsSameTeam = env->GetMethodID(walk, "func_142014_c",
+                g_killAuraIsSameTeam = lc::MethodID(env, walk, "func_142014_c",
                     "(Lnet/minecraft/entity/EntityLivingBase;)Z");
                 if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraIsSameTeam = nullptr; }
             }
@@ -5609,7 +5699,7 @@ static void UpdateAntiDebuffLegacy(JNIEnv* env, const Config& cfg) {
             g_removePotionEffectMethod = env->GetMethodID(cls, "removePotionEffect", "(I)V");
             if (env->ExceptionCheck()) { env->ExceptionClear(); g_removePotionEffectMethod = nullptr; }
             if (!g_removePotionEffectMethod) {
-                g_removePotionEffectMethod = env->GetMethodID(cls, "func_82170_o", "(I)V");
+                g_removePotionEffectMethod = lc::MethodID(env, cls, "func_82170_o", "(I)V");
                 if (env->ExceptionCheck()) { env->ExceptionClear(); g_removePotionEffectMethod = nullptr; }
             }
             env->DeleteLocalRef(cls);
@@ -5640,10 +5730,10 @@ static void UpdateAntiDebuffLegacy(JNIEnv* env, const Config& cfg) {
     if (!g_blindDetectResolved && !g_loggedBlindDetectFail) {
         jclass cls = env->GetObjectClass(selfObj);
         if (cls) {
-            g_isPotionActiveMethod = env->GetMethodID(cls, "isPotionActive", "(Lnet/minecraft/potion/Potion;)Z");
+            g_isPotionActiveMethod = lc::MethodID(env, cls, "isPotionActive", "(Lnet/minecraft/potion/Potion;)Z");
             if (env->ExceptionCheck()) { env->ExceptionClear(); g_isPotionActiveMethod = nullptr; }
             if (!g_isPotionActiveMethod) {
-                g_isPotionActiveMethod = env->GetMethodID(cls, "func_70644_a", "(Lnet/minecraft/potion/Potion;)Z");
+                g_isPotionActiveMethod = lc::MethodID(env, cls, "func_70644_a", "(Lnet/minecraft/potion/Potion;)Z");
                 if (env->ExceptionCheck()) { env->ExceptionClear(); g_isPotionActiveMethod = nullptr; }
             }
             env->DeleteLocalRef(cls);
@@ -5652,10 +5742,10 @@ static void UpdateAntiDebuffLegacy(JNIEnv* env, const Config& cfg) {
         jobject gcl = EnsureGameClassLoader(env);
         jclass potionCls = gcl ? LoadClassWithLoader(env, gcl, "net.minecraft.potion.Potion") : nullptr;
         if (potionCls) {
-            jfieldID blindField = env->GetStaticFieldID(potionCls, "blindness", "Lnet/minecraft/potion/Potion;");
+            jfieldID blindField = lc::StaticFieldID(env, potionCls, "blindness", "Lnet/minecraft/potion/Potion;");
             if (env->ExceptionCheck()) { env->ExceptionClear(); blindField = nullptr; }
             if (!blindField) {
-                blindField = env->GetStaticFieldID(potionCls, "field_76440_q", "Lnet/minecraft/potion/Potion;");
+                blindField = lc::StaticFieldID(env, potionCls, "field_76440_q", "Lnet/minecraft/potion/Potion;");
                 if (env->ExceptionCheck()) { env->ExceptionClear(); blindField = nullptr; }
             }
             if (blindField) {
@@ -5777,7 +5867,7 @@ static bool EnsureReachMappings(JNIEnv* env) {
 
     // 1. MovingObjectPosition
     if (!g_movingObjectPositionClass) {
-        jclass mopLocal = env->FindClass("net/minecraft/util/MovingObjectPosition");
+        jclass mopLocal = lc::FindClass(env, "net/minecraft/util/MovingObjectPosition");
         if (!mopLocal && gcl) {
             env->ExceptionClear();
             mopLocal = LoadClassWithLoader(env, gcl, "net.minecraft.util.MovingObjectPosition");
@@ -5792,52 +5882,52 @@ static bool EnsureReachMappings(JNIEnv* env) {
     if (!g_movingObjectPositionClass) return false;
 
     if (!g_mopEntityCtor) {
-        g_mopEntityCtor = env->GetMethodID(g_movingObjectPositionClass, "<init>", "(Lnet/minecraft/entity/Entity;)V");
+        g_mopEntityCtor = lc::MethodID(env, g_movingObjectPositionClass, "<init>", "(Lnet/minecraft/entity/Entity;)V");
         if (!g_mopEntityCtor) {
             env->ExceptionClear();
         }
     }
     if (!g_mopEntityVecCtor) {
-        g_mopEntityVecCtor = env->GetMethodID(g_movingObjectPositionClass, "<init>", "(Lnet/minecraft/entity/Entity;Lnet/minecraft/util/Vec3;)V");
+        g_mopEntityVecCtor = lc::MethodID(env, g_movingObjectPositionClass, "<init>", "(Lnet/minecraft/entity/Entity;Lnet/minecraft/util/Vec3;)V");
         if (!g_mopEntityVecCtor) {
             env->ExceptionClear();
         }
     }
     if (!g_mopHitVecField) {
-        g_mopHitVecField = env->GetFieldID(g_movingObjectPositionClass, "hitVec", "Lnet/minecraft/util/Vec3;");
+        g_mopHitVecField = lc::FieldID(env, g_movingObjectPositionClass, "hitVec", "Lnet/minecraft/util/Vec3;");
         if (!g_mopHitVecField) {
             env->ExceptionClear();
-            g_mopHitVecField = env->GetFieldID(g_movingObjectPositionClass, "field_72307_f", "Lnet/minecraft/util/Vec3;");
+            g_mopHitVecField = lc::FieldID(env, g_movingObjectPositionClass, "field_72307_f", "Lnet/minecraft/util/Vec3;");
         }
         if (!g_mopHitVecField) env->ExceptionClear();
     }
     if (!g_entityHitField) {
-        g_entityHitField = env->GetFieldID(g_movingObjectPositionClass, "entityHit", "Lnet/minecraft/entity/Entity;");
+        g_entityHitField = lc::FieldID(env, g_movingObjectPositionClass, "entityHit", "Lnet/minecraft/entity/Entity;");
         if (!g_entityHitField) {
             env->ExceptionClear();
-            g_entityHitField = env->GetFieldID(g_movingObjectPositionClass, "field_72308_g", "Lnet/minecraft/entity/Entity;");
+            g_entityHitField = lc::FieldID(env, g_movingObjectPositionClass, "field_72308_g", "Lnet/minecraft/entity/Entity;");
         }
         if (!g_entityHitField) env->ExceptionClear();
     }
     if (!g_typeOfHitField) {
-        g_typeOfHitField = env->GetFieldID(g_movingObjectPositionClass, "typeOfHit", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;");
+        g_typeOfHitField = lc::FieldID(env, g_movingObjectPositionClass, "typeOfHit", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;");
         if (!g_typeOfHitField) {
             env->ExceptionClear();
-            g_typeOfHitField = env->GetFieldID(g_movingObjectPositionClass, "field_72313_a", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;");
+            g_typeOfHitField = lc::FieldID(env, g_movingObjectPositionClass, "field_72313_a", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;");
         }
         if (!g_typeOfHitField) env->ExceptionClear();
     }
     if (!g_mopEntityTypeConst) {
-        jclass mopTypeLocal = env->FindClass("net/minecraft/util/MovingObjectPosition$MovingObjectType");
+        jclass mopTypeLocal = lc::FindClass(env, "net/minecraft/util/MovingObjectPosition$MovingObjectType");
         if (!mopTypeLocal && gcl) {
             env->ExceptionClear();
             mopTypeLocal = LoadClassWithLoader(env, gcl, "net.minecraft.util.MovingObjectPosition$MovingObjectType");
         }
         if (mopTypeLocal && !env->ExceptionCheck()) {
-            jfieldID entityConstField = env->GetStaticFieldID(mopTypeLocal, "ENTITY", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;");
+            jfieldID entityConstField = lc::StaticFieldID(env, mopTypeLocal, "ENTITY", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;");
             if (!entityConstField) {
                 env->ExceptionClear();
-                entityConstField = env->GetStaticFieldID(mopTypeLocal, "field_72310_e", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;");
+                entityConstField = lc::StaticFieldID(env, mopTypeLocal, "field_72310_e", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;");
             }
             if (entityConstField) {
                 jobject entityConstLocal = env->GetStaticObjectField(mopTypeLocal, entityConstField);
@@ -5858,7 +5948,7 @@ static bool EnsureReachMappings(JNIEnv* env) {
 
     // 2. Vec3
     if (!g_vec3Class) {
-        jclass vec3Local = env->FindClass("net/minecraft/util/Vec3");
+        jclass vec3Local = lc::FindClass(env, "net/minecraft/util/Vec3");
         if (!vec3Local && gcl) {
             env->ExceptionClear();
             vec3Local = LoadClassWithLoader(env, gcl, "net.minecraft.util.Vec3");
@@ -5877,24 +5967,24 @@ static bool EnsureReachMappings(JNIEnv* env) {
         }
         if (!g_vec3X) {
             g_vec3X = env->GetFieldID(g_vec3Class, "xCoord", "D");
-            if (!g_vec3X) { env->ExceptionClear(); g_vec3X = env->GetFieldID(g_vec3Class, "field_72450_a", "D"); }
+            if (!g_vec3X) { env->ExceptionClear(); g_vec3X = lc::FieldID(env, g_vec3Class, "field_72450_a", "D"); }
             if (!g_vec3X) env->ExceptionClear();
         }
         if (!g_vec3Y) {
             g_vec3Y = env->GetFieldID(g_vec3Class, "yCoord", "D");
-            if (!g_vec3Y) { env->ExceptionClear(); g_vec3Y = env->GetFieldID(g_vec3Class, "field_72448_b", "D"); }
+            if (!g_vec3Y) { env->ExceptionClear(); g_vec3Y = lc::FieldID(env, g_vec3Class, "field_72448_b", "D"); }
             if (!g_vec3Y) env->ExceptionClear();
         }
         if (!g_vec3Z) {
             g_vec3Z = env->GetFieldID(g_vec3Class, "zCoord", "D");
-            if (!g_vec3Z) { env->ExceptionClear(); g_vec3Z = env->GetFieldID(g_vec3Class, "field_72449_c", "D"); }
+            if (!g_vec3Z) { env->ExceptionClear(); g_vec3Z = lc::FieldID(env, g_vec3Class, "field_72449_c", "D"); }
             if (!g_vec3Z) env->ExceptionClear();
         }
     }
 
     // 3. AxisAlignedBB
     if (!g_axisAlignedBBClass) {
-        jclass aabbLocal = env->FindClass("net/minecraft/util/AxisAlignedBB");
+        jclass aabbLocal = lc::FindClass(env, "net/minecraft/util/AxisAlignedBB");
         if (!aabbLocal && gcl) {
             env->ExceptionClear();
             aabbLocal = LoadClassWithLoader(env, gcl, "net.minecraft.util.AxisAlignedBB");
@@ -5913,32 +6003,32 @@ static bool EnsureReachMappings(JNIEnv* env) {
         }
         if (!g_aabbMinX) {
             g_aabbMinX = env->GetFieldID(g_axisAlignedBBClass, "minX", "D");
-            if (!g_aabbMinX) { env->ExceptionClear(); g_aabbMinX = env->GetFieldID(g_axisAlignedBBClass, "field_72340_a", "D"); }
+            if (!g_aabbMinX) { env->ExceptionClear(); g_aabbMinX = lc::FieldID(env, g_axisAlignedBBClass, "field_72340_a", "D"); }
             if (!g_aabbMinX) env->ExceptionClear();
         }
         if (!g_aabbMinY) {
             g_aabbMinY = env->GetFieldID(g_axisAlignedBBClass, "minY", "D");
-            if (!g_aabbMinY) { env->ExceptionClear(); g_aabbMinY = env->GetFieldID(g_axisAlignedBBClass, "field_72338_b", "D"); }
+            if (!g_aabbMinY) { env->ExceptionClear(); g_aabbMinY = lc::FieldID(env, g_axisAlignedBBClass, "field_72338_b", "D"); }
             if (!g_aabbMinY) env->ExceptionClear();
         }
         if (!g_aabbMinZ) {
             g_aabbMinZ = env->GetFieldID(g_axisAlignedBBClass, "minZ", "D");
-            if (!g_aabbMinZ) { env->ExceptionClear(); g_aabbMinZ = env->GetFieldID(g_axisAlignedBBClass, "field_72339_c", "D"); }
+            if (!g_aabbMinZ) { env->ExceptionClear(); g_aabbMinZ = lc::FieldID(env, g_axisAlignedBBClass, "field_72339_c", "D"); }
             if (!g_aabbMinZ) env->ExceptionClear();
         }
         if (!g_aabbMaxX) {
             g_aabbMaxX = env->GetFieldID(g_axisAlignedBBClass, "maxX", "D");
-            if (!g_aabbMaxX) { env->ExceptionClear(); g_aabbMaxX = env->GetFieldID(g_axisAlignedBBClass, "field_72336_d", "D"); }
+            if (!g_aabbMaxX) { env->ExceptionClear(); g_aabbMaxX = lc::FieldID(env, g_axisAlignedBBClass, "field_72336_d", "D"); }
             if (!g_aabbMaxX) env->ExceptionClear();
         }
         if (!g_aabbMaxY) {
             g_aabbMaxY = env->GetFieldID(g_axisAlignedBBClass, "maxY", "D");
-            if (!g_aabbMaxY) { env->ExceptionClear(); g_aabbMaxY = env->GetFieldID(g_axisAlignedBBClass, "field_72337_e", "D"); }
+            if (!g_aabbMaxY) { env->ExceptionClear(); g_aabbMaxY = lc::FieldID(env, g_axisAlignedBBClass, "field_72337_e", "D"); }
             if (!g_aabbMaxY) env->ExceptionClear();
         }
         if (!g_aabbMaxZ) {
             g_aabbMaxZ = env->GetFieldID(g_axisAlignedBBClass, "maxZ", "D");
-            if (!g_aabbMaxZ) { env->ExceptionClear(); g_aabbMaxZ = env->GetFieldID(g_axisAlignedBBClass, "field_72334_f", "D"); }
+            if (!g_aabbMaxZ) { env->ExceptionClear(); g_aabbMaxZ = lc::FieldID(env, g_axisAlignedBBClass, "field_72334_f", "D"); }
             if (!g_aabbMaxZ) env->ExceptionClear();
         }
     }
@@ -5946,24 +6036,24 @@ static bool EnsureReachMappings(JNIEnv* env) {
     // 4. Minecraft fields
     if (g_mcClass) {
         if (!g_objectMouseOverField) {
-            g_objectMouseOverField = env->GetFieldID(g_mcClass, "objectMouseOver", "Lnet/minecraft/util/MovingObjectPosition;");
-            if (!g_objectMouseOverField) { env->ExceptionClear(); g_objectMouseOverField = env->GetFieldID(g_mcClass, "field_71476_x", "Lnet/minecraft/util/MovingObjectPosition;"); }
+            g_objectMouseOverField = lc::FieldID(env, g_mcClass, "objectMouseOver", "Lnet/minecraft/util/MovingObjectPosition;");
+            if (!g_objectMouseOverField) { env->ExceptionClear(); g_objectMouseOverField = lc::FieldID(env, g_mcClass, "field_71476_x", "Lnet/minecraft/util/MovingObjectPosition;"); }
             if (!g_objectMouseOverField) env->ExceptionClear();
         }
         if (!g_pointedEntityField) {
-            g_pointedEntityField = env->GetFieldID(g_mcClass, "pointedEntity", "Lnet/minecraft/entity/Entity;");
-            if (!g_pointedEntityField) { env->ExceptionClear(); g_pointedEntityField = env->GetFieldID(g_mcClass, "field_147125_j", "Lnet/minecraft/entity/Entity;"); }
+            g_pointedEntityField = lc::FieldID(env, g_mcClass, "pointedEntity", "Lnet/minecraft/entity/Entity;");
+            if (!g_pointedEntityField) { env->ExceptionClear(); g_pointedEntityField = lc::FieldID(env, g_mcClass, "field_147125_j", "Lnet/minecraft/entity/Entity;"); }
             if (!g_pointedEntityField) env->ExceptionClear();
         }
         if (!g_entityRendererField) {
-            g_entityRendererField = env->GetFieldID(g_mcClass, "entityRenderer", "Lnet/minecraft/client/renderer/EntityRenderer;");
-            if (!g_entityRendererField) { env->ExceptionClear(); g_entityRendererField = env->GetFieldID(g_mcClass, "field_71460_t", "Lnet/minecraft/client/renderer/EntityRenderer;"); }
+            g_entityRendererField = lc::FieldID(env, g_mcClass, "entityRenderer", "Lnet/minecraft/client/renderer/EntityRenderer;");
+            if (!g_entityRendererField) { env->ExceptionClear(); g_entityRendererField = lc::FieldID(env, g_mcClass, "field_71460_t", "Lnet/minecraft/client/renderer/EntityRenderer;"); }
             if (!g_entityRendererField) env->ExceptionClear();
         }
         if (!g_playerControllerField) {
             const char* pcFieldNames[] = { "playerController", "field_71442_b", "c", nullptr };
             for (int i = 0; pcFieldNames[i] && !g_playerControllerField; ++i) {
-                g_playerControllerField = env->GetFieldID(g_mcClass, pcFieldNames[i], "Lnet/minecraft/client/multiplayer/PlayerControllerMP;");
+                g_playerControllerField = lc::FieldID(env, g_mcClass, pcFieldNames[i], "Lnet/minecraft/client/multiplayer/PlayerControllerMP;");
                 if (env->ExceptionCheck() || !g_playerControllerField) {
                     env->ExceptionClear();
                     g_playerControllerField = env->GetFieldID(g_mcClass, pcFieldNames[i], "Lbda;");
@@ -5972,13 +6062,13 @@ static bool EnsureReachMappings(JNIEnv* env) {
             }
         }
         if (!g_renderViewEntityField) {
-            g_renderViewEntityField = env->GetFieldID(g_mcClass, "renderViewEntity", "Lnet/minecraft/entity/Entity;");
-            if (!g_renderViewEntityField) { env->ExceptionClear(); g_renderViewEntityField = env->GetFieldID(g_mcClass, "field_175622_Z", "Lnet/minecraft/entity/Entity;"); }
+            g_renderViewEntityField = lc::FieldID(env, g_mcClass, "renderViewEntity", "Lnet/minecraft/entity/Entity;");
+            if (!g_renderViewEntityField) { env->ExceptionClear(); g_renderViewEntityField = lc::FieldID(env, g_mcClass, "field_175622_Z", "Lnet/minecraft/entity/Entity;"); }
             if (!g_renderViewEntityField) env->ExceptionClear();
         }
         if (!g_getRenderViewEntityMethod) {
-            g_getRenderViewEntityMethod = env->GetMethodID(g_mcClass, "getRenderViewEntity", "()Lnet/minecraft/entity/Entity;");
-            if (!g_getRenderViewEntityMethod) { env->ExceptionClear(); g_getRenderViewEntityMethod = env->GetMethodID(g_mcClass, "func_175606_aa", "()Lnet/minecraft/entity/Entity;"); }
+            g_getRenderViewEntityMethod = lc::MethodID(env, g_mcClass, "getRenderViewEntity", "()Lnet/minecraft/entity/Entity;");
+            if (!g_getRenderViewEntityMethod) { env->ExceptionClear(); g_getRenderViewEntityMethod = lc::MethodID(env, g_mcClass, "func_175606_aa", "()Lnet/minecraft/entity/Entity;"); }
             if (!g_getRenderViewEntityMethod) env->ExceptionClear();
         }
     }
@@ -5991,7 +6081,7 @@ static bool EnsureReachMappings(JNIEnv* env) {
             if (!erLocal) erLocal = LoadClassWithLoader(env, gcl, "bfk");
         }
         if (!erLocal) {
-            erLocal = env->FindClass("net/minecraft/client/renderer/EntityRenderer");
+            erLocal = lc::FindClass(env, "net/minecraft/client/renderer/EntityRenderer");
             if (env->ExceptionCheck()) env->ExceptionClear();
         }
         if (!erLocal) {
@@ -6008,8 +6098,8 @@ static bool EnsureReachMappings(JNIEnv* env) {
     }
     if (g_entityRendererClass) {
         if (!g_entityRendererPointedEntityField) {
-            g_entityRendererPointedEntityField = env->GetFieldID(g_entityRendererClass, "pointedEntity", "Lnet/minecraft/entity/Entity;");
-            if (!g_entityRendererPointedEntityField) { env->ExceptionClear(); g_entityRendererPointedEntityField = env->GetFieldID(g_entityRendererClass, "field_78528_u", "Lnet/minecraft/entity/Entity;"); }
+            g_entityRendererPointedEntityField = lc::FieldID(env, g_entityRendererClass, "pointedEntity", "Lnet/minecraft/entity/Entity;");
+            if (!g_entityRendererPointedEntityField) { env->ExceptionClear(); g_entityRendererPointedEntityField = lc::FieldID(env, g_entityRendererClass, "field_78528_u", "Lnet/minecraft/entity/Entity;"); }
             if (!g_entityRendererPointedEntityField) env->ExceptionClear();
         }
         if (!g_entityRendererGetMouseOverMethod) {
@@ -6034,7 +6124,7 @@ static bool EnsureReachMappings(JNIEnv* env) {
             if (!pcCanonical) pcCanonical = LoadClassWithLoader(env, gcl, "bda");
         }
         if (!pcCanonical) {
-            pcCanonical = env->FindClass("net/minecraft/client/multiplayer/PlayerControllerMP");
+            pcCanonical = lc::FindClass(env, "net/minecraft/client/multiplayer/PlayerControllerMP");
             if (env->ExceptionCheck()) env->ExceptionClear();
         }
         if (!pcCanonical) {
@@ -6053,7 +6143,8 @@ static bool EnsureReachMappings(JNIEnv* env) {
             jclass cur = env->GetObjectClass(controller);
             while (cur) {
                 std::string cname = GetClassNameFromClass(env, cur);
-                if (cname == "net.minecraft.client.multiplayer.PlayerControllerMP" || cname == "bda") {
+                if (calamus189::MatchesClass(cname.c_str(), "net/minecraft/client/multiplayer/PlayerControllerMP")
+                        || cname == "bda") {
                     g_playerControllerClass = (jclass)env->NewGlobalRef(cur);
                     break;
                 }
@@ -6083,7 +6174,7 @@ static bool EnsureReachMappings(JNIEnv* env) {
     if (g_playerControllerClass) {
         if (!g_getBlockReachDistanceMethod) {
             g_getBlockReachDistanceMethod = env->GetMethodID(g_playerControllerClass, "getBlockReachDistance", "()F");
-            if (!g_getBlockReachDistanceMethod) { env->ExceptionClear(); g_getBlockReachDistanceMethod = env->GetMethodID(g_playerControllerClass, "func_78757_d", "()F"); }
+            if (!g_getBlockReachDistanceMethod) { env->ExceptionClear(); g_getBlockReachDistanceMethod = lc::MethodID(env, g_playerControllerClass, "func_78757_d", "()F"); }
             if (!g_getBlockReachDistanceMethod) { env->ExceptionClear(); g_getBlockReachDistanceMethod = env->GetMethodID(g_playerControllerClass, "d", "()F"); }
             if (!g_getBlockReachDistanceMethod) env->ExceptionClear();
         }
@@ -6103,66 +6194,66 @@ static bool EnsureReachMappings(JNIEnv* env) {
     }
 
     // 7. Entity / EntityLivingBase methods
-    jclass entityLocal = env->FindClass("net/minecraft/entity/Entity");
+    jclass entityLocal = lc::FindClass(env, "net/minecraft/entity/Entity");
     if (!entityLocal && gcl) {
         env->ExceptionClear();
         entityLocal = LoadClassWithLoader(env, gcl, "net.minecraft.entity.Entity");
     }
     if (entityLocal && !env->ExceptionCheck()) {
         if (!g_entityRayTraceMethod) {
-            g_entityRayTraceMethod = env->GetMethodID(entityLocal, "rayTrace", "(DF)Lnet/minecraft/util/MovingObjectPosition;");
-            if (!g_entityRayTraceMethod) { env->ExceptionClear(); g_entityRayTraceMethod = env->GetMethodID(entityLocal, "func_174822_a", "(DF)Lnet/minecraft/util/MovingObjectPosition;"); }
+            g_entityRayTraceMethod = lc::MethodID(env, entityLocal, "rayTrace", "(DF)Lnet/minecraft/util/MovingObjectPosition;");
+            if (!g_entityRayTraceMethod) { env->ExceptionClear(); g_entityRayTraceMethod = lc::MethodID(env, entityLocal, "func_174822_a", "(DF)Lnet/minecraft/util/MovingObjectPosition;"); }
             if (!g_entityRayTraceMethod) env->ExceptionClear();
         }
         if (!g_getPositionEyesMethod) {
-            g_getPositionEyesMethod = env->GetMethodID(entityLocal, "getPositionEyes", "(F)Lnet/minecraft/util/Vec3;");
-            if (!g_getPositionEyesMethod) { env->ExceptionClear(); g_getPositionEyesMethod = env->GetMethodID(entityLocal, "func_174824_e", "(F)Lnet/minecraft/util/Vec3;"); }
+            g_getPositionEyesMethod = lc::MethodID(env, entityLocal, "getPositionEyes", "(F)Lnet/minecraft/util/Vec3;");
+            if (!g_getPositionEyesMethod) { env->ExceptionClear(); g_getPositionEyesMethod = lc::MethodID(env, entityLocal, "func_174824_e", "(F)Lnet/minecraft/util/Vec3;"); }
             if (!g_getPositionEyesMethod) env->ExceptionClear();
         }
         if (!g_getEntityBoundingBoxMethod) {
-            g_getEntityBoundingBoxMethod = env->GetMethodID(entityLocal, "getEntityBoundingBox", "()Lnet/minecraft/util/AxisAlignedBB;");
-            if (!g_getEntityBoundingBoxMethod) { env->ExceptionClear(); g_getEntityBoundingBoxMethod = env->GetMethodID(entityLocal, "func_174813_aQ", "()Lnet/minecraft/util/AxisAlignedBB;"); }
+            g_getEntityBoundingBoxMethod = lc::MethodID(env, entityLocal, "getEntityBoundingBox", "()Lnet/minecraft/util/AxisAlignedBB;");
+            if (!g_getEntityBoundingBoxMethod) { env->ExceptionClear(); g_getEntityBoundingBoxMethod = lc::MethodID(env, entityLocal, "func_174813_aQ", "()Lnet/minecraft/util/AxisAlignedBB;"); }
             if (!g_getEntityBoundingBoxMethod) env->ExceptionClear();
         }
         if (!g_canBeCollidedWithMethod) {
             g_canBeCollidedWithMethod = env->GetMethodID(entityLocal, "canBeCollidedWith", "()Z");
-            if (!g_canBeCollidedWithMethod) { env->ExceptionClear(); g_canBeCollidedWithMethod = env->GetMethodID(entityLocal, "func_70067_L", "()Z"); }
+            if (!g_canBeCollidedWithMethod) { env->ExceptionClear(); g_canBeCollidedWithMethod = lc::MethodID(env, entityLocal, "func_70067_L", "()Z"); }
             if (!g_canBeCollidedWithMethod) env->ExceptionClear();
         }
         if (!g_getCollisionBorderSizeMethod) {
             g_getCollisionBorderSizeMethod = env->GetMethodID(entityLocal, "getCollisionBorderSize", "()F");
-            if (!g_getCollisionBorderSizeMethod) { env->ExceptionClear(); g_getCollisionBorderSizeMethod = env->GetMethodID(entityLocal, "func_70111_Y", "()F"); }
+            if (!g_getCollisionBorderSizeMethod) { env->ExceptionClear(); g_getCollisionBorderSizeMethod = lc::MethodID(env, entityLocal, "func_70111_Y", "()F"); }
             if (!g_getCollisionBorderSizeMethod) env->ExceptionClear();
         }
         if (!g_ridingEntityField) {
-            g_ridingEntityField = env->GetFieldID(entityLocal, "ridingEntity", "Lnet/minecraft/entity/Entity;");
-            if (!g_ridingEntityField) { env->ExceptionClear(); g_ridingEntityField = env->GetFieldID(entityLocal, "field_70154_o", "Lnet/minecraft/entity/Entity;"); }
+            g_ridingEntityField = lc::FieldID(env, entityLocal, "ridingEntity", "Lnet/minecraft/entity/Entity;");
+            if (!g_ridingEntityField) { env->ExceptionClear(); g_ridingEntityField = lc::FieldID(env, entityLocal, "field_70154_o", "Lnet/minecraft/entity/Entity;"); }
             if (!g_ridingEntityField) env->ExceptionClear();
         }
         if (!g_canRiderInteractMethod) {
             g_canRiderInteractMethod = env->GetMethodID(entityLocal, "canRiderInteract", "()Z");
-            if (!g_canRiderInteractMethod) { env->ExceptionClear(); g_canRiderInteractMethod = env->GetMethodID(entityLocal, "func_130002_c", "()Z"); }
+            if (!g_canRiderInteractMethod) { env->ExceptionClear(); g_canRiderInteractMethod = lc::MethodID(env, entityLocal, "func_130002_c", "()Z"); }
             if (!g_canRiderInteractMethod) env->ExceptionClear();
         }
         if (!g_isSprintingMethod) {
             g_isSprintingMethod = env->GetMethodID(entityLocal, "isSprinting", "()Z");
-            if (!g_isSprintingMethod) { env->ExceptionClear(); g_isSprintingMethod = env->GetMethodID(entityLocal, "func_70051_ag", "()Z"); }
+            if (!g_isSprintingMethod) { env->ExceptionClear(); g_isSprintingMethod = lc::MethodID(env, entityLocal, "func_70051_ag", "()Z"); }
             if (!g_isSprintingMethod) env->ExceptionClear();
         }
         if (!g_isInWaterMethod) {
             g_isInWaterMethod = env->GetMethodID(entityLocal, "isInWater", "()Z");
-            if (!g_isInWaterMethod) { env->ExceptionClear(); g_isInWaterMethod = env->GetMethodID(entityLocal, "func_70090_H", "()Z"); }
+            if (!g_isInWaterMethod) { env->ExceptionClear(); g_isInWaterMethod = lc::MethodID(env, entityLocal, "func_70090_H", "()Z"); }
             if (!g_isInWaterMethod) env->ExceptionClear();
         }
         if (!g_handleLavaMovementMethod) {
             g_handleLavaMovementMethod = env->GetMethodID(entityLocal, "handleLavaMovement", "()Z");
             if (!g_handleLavaMovementMethod) { env->ExceptionClear(); g_handleLavaMovementMethod = env->GetMethodID(entityLocal, "func_71061_d_", "()Z"); }
-            if (!g_handleLavaMovementMethod) { env->ExceptionClear(); g_handleLavaMovementMethod = env->GetMethodID(entityLocal, "func_180799_ab", "()Z"); }
+            if (!g_handleLavaMovementMethod) { env->ExceptionClear(); g_handleLavaMovementMethod = lc::MethodID(env, entityLocal, "func_180799_ab", "()Z"); }
             if (!g_handleLavaMovementMethod) env->ExceptionClear();
         }
         if (!g_getEntityIdMethod) {
             g_getEntityIdMethod = env->GetMethodID(entityLocal, "getEntityId", "()I");
-            if (!g_getEntityIdMethod) { env->ExceptionClear(); g_getEntityIdMethod = env->GetMethodID(entityLocal, "func_145782_y", "()I"); }
+            if (!g_getEntityIdMethod) { env->ExceptionClear(); g_getEntityIdMethod = lc::MethodID(env, entityLocal, "func_145782_y", "()I"); }
             if (!g_getEntityIdMethod) env->ExceptionClear();
         }
         env->DeleteLocalRef(entityLocal);
@@ -6171,20 +6262,20 @@ static bool EnsureReachMappings(JNIEnv* env) {
     }
 
     // EntityLivingBase getLook
-    jclass livingLocal = env->FindClass("net/minecraft/entity/EntityLivingBase");
+    jclass livingLocal = lc::FindClass(env, "net/minecraft/entity/EntityLivingBase");
     if (!livingLocal && gcl) {
         env->ExceptionClear();
         livingLocal = LoadClassWithLoader(env, gcl, "net.minecraft.entity.EntityLivingBase");
     }
     if (livingLocal && !env->ExceptionCheck()) {
         if (!g_getLookMethod) {
-            g_getLookMethod = env->GetMethodID(livingLocal, "getLook", "(F)Lnet/minecraft/util/Vec3;");
-            if (!g_getLookMethod) { env->ExceptionClear(); g_getLookMethod = env->GetMethodID(livingLocal, "func_70676_i", "(F)Lnet/minecraft/util/Vec3;"); }
+            g_getLookMethod = lc::MethodID(env, livingLocal, "getLook", "(F)Lnet/minecraft/util/Vec3;");
+            if (!g_getLookMethod) { env->ExceptionClear(); g_getLookMethod = lc::MethodID(env, livingLocal, "func_70676_i", "(F)Lnet/minecraft/util/Vec3;"); }
             if (!g_getLookMethod) env->ExceptionClear();
         }
         if (!g_getPositionEyesMethod) {
-            g_getPositionEyesMethod = env->GetMethodID(livingLocal, "getPositionEyes", "(F)Lnet/minecraft/util/Vec3;");
-            if (!g_getPositionEyesMethod) { env->ExceptionClear(); g_getPositionEyesMethod = env->GetMethodID(livingLocal, "func_174824_e", "(F)Lnet/minecraft/util/Vec3;"); }
+            g_getPositionEyesMethod = lc::MethodID(env, livingLocal, "getPositionEyes", "(F)Lnet/minecraft/util/Vec3;");
+            if (!g_getPositionEyesMethod) { env->ExceptionClear(); g_getPositionEyesMethod = lc::MethodID(env, livingLocal, "func_174824_e", "(F)Lnet/minecraft/util/Vec3;"); }
             if (!g_getPositionEyesMethod) env->ExceptionClear();
         }
         env->DeleteLocalRef(livingLocal);
@@ -6193,17 +6284,17 @@ static bool EnsureReachMappings(JNIEnv* env) {
     }
 
     // 8. World getEntitiesWithinAABBExcludingEntity
-    jclass worldLocal = env->FindClass("net/minecraft/world/World");
+    jclass worldLocal = lc::FindClass(env, "net/minecraft/world/World");
     if (!worldLocal && gcl) {
         env->ExceptionClear();
         worldLocal = LoadClassWithLoader(env, gcl, "net.minecraft.world.World");
     }
     if (worldLocal && !env->ExceptionCheck()) {
         if (!g_getEntitiesWithinAABBExcludingEntityMethod) {
-            g_getEntitiesWithinAABBExcludingEntityMethod = env->GetMethodID(worldLocal, "getEntitiesWithinAABBExcludingEntity", "(Lnet/minecraft/entity/Entity;Lnet/minecraft/util/AxisAlignedBB;)Ljava/util/List;");
+            g_getEntitiesWithinAABBExcludingEntityMethod = lc::MethodID(env, worldLocal, "getEntitiesWithinAABBExcludingEntity", "(Lnet/minecraft/entity/Entity;Lnet/minecraft/util/AxisAlignedBB;)Ljava/util/List;");
             if (!g_getEntitiesWithinAABBExcludingEntityMethod) {
                 env->ExceptionClear();
-                g_getEntitiesWithinAABBExcludingEntityMethod = env->GetMethodID(worldLocal, "func_72839_b", "(Lnet/minecraft/entity/Entity;Lnet/minecraft/util/AxisAlignedBB;)Ljava/util/List;");
+                g_getEntitiesWithinAABBExcludingEntityMethod = lc::MethodID(env, worldLocal, "func_72839_b", "(Lnet/minecraft/entity/Entity;Lnet/minecraft/util/AxisAlignedBB;)Ljava/util/List;");
             }
             if (!g_getEntitiesWithinAABBExcludingEntityMethod) env->ExceptionClear();
         }
@@ -7286,10 +7377,10 @@ static bool IsSolidBlockAt(JNIEnv* env, double x, double y, double z) {
     if (!g_worldGetBlockStateMethod) {
         jclass worldCls = env->GetObjectClass(world);
         if (worldCls && !env->ExceptionCheck()) {
-            g_worldGetBlockStateMethod = env->GetMethodID(worldCls, "getBlockState", "(Lnet/minecraft/util/BlockPos;)Lnet/minecraft/block/state/IBlockState;");
+            g_worldGetBlockStateMethod = lc::MethodID(env, worldCls, "getBlockState", "(Lnet/minecraft/util/BlockPos;)Lnet/minecraft/block/state/IBlockState;");
             if (!g_worldGetBlockStateMethod) {
                 env->ExceptionClear();
-                g_worldGetBlockStateMethod = env->GetMethodID(worldCls, "func_180495_p", "(Lnet/minecraft/util/BlockPos;)Lnet/minecraft/block/state/IBlockState;");
+                g_worldGetBlockStateMethod = lc::MethodID(env, worldCls, "func_180495_p", "(Lnet/minecraft/util/BlockPos;)Lnet/minecraft/block/state/IBlockState;");
             }
             if (!g_worldGetBlockStateMethod) env->ExceptionClear();
             env->DeleteLocalRef(worldCls);
@@ -7324,10 +7415,10 @@ static bool IsSolidBlockAt(JNIEnv* env, double x, double y, double z) {
     if (!g_blockStateGetBlockMethod) {
         jclass stateCls = env->GetObjectClass(state);
         if (stateCls && !env->ExceptionCheck()) {
-            g_blockStateGetBlockMethod = env->GetMethodID(stateCls, "getBlock", "()Lnet/minecraft/block/Block;");
+            g_blockStateGetBlockMethod = lc::MethodID(env, stateCls, "getBlock", "()Lnet/minecraft/block/Block;");
             if (!g_blockStateGetBlockMethod) {
                 env->ExceptionClear();
-                g_blockStateGetBlockMethod = env->GetMethodID(stateCls, "func_177230_c", "()Lnet/minecraft/block/Block;");
+                g_blockStateGetBlockMethod = lc::MethodID(env, stateCls, "func_177230_c", "()Lnet/minecraft/block/Block;");
             }
             if (!g_blockStateGetBlockMethod) env->ExceptionClear();
             env->DeleteLocalRef(stateCls);
@@ -7351,10 +7442,10 @@ static bool IsSolidBlockAt(JNIEnv* env, double x, double y, double z) {
     if (!g_blockGetMaterialMethod) {
         jclass blockCls = env->GetObjectClass(block);
         if (blockCls && !env->ExceptionCheck()) {
-            g_blockGetMaterialMethod = env->GetMethodID(blockCls, "getMaterial", "()Lnet/minecraft/block/material/Material;");
+            g_blockGetMaterialMethod = lc::MethodID(env, blockCls, "getMaterial", "()Lnet/minecraft/block/material/Material;");
             if (!g_blockGetMaterialMethod) {
                 env->ExceptionClear();
-                g_blockGetMaterialMethod = env->GetMethodID(blockCls, "func_149688_o", "()Lnet/minecraft/block/material/Material;");
+                g_blockGetMaterialMethod = lc::MethodID(env, blockCls, "func_149688_o", "()Lnet/minecraft/block/material/Material;");
             }
             if (!g_blockGetMaterialMethod) env->ExceptionClear();
             env->DeleteLocalRef(blockCls);
@@ -7381,7 +7472,7 @@ static bool IsSolidBlockAt(JNIEnv* env, double x, double y, double z) {
             g_materialIsSolidMethod = env->GetMethodID(materialCls, "isSolid", "()Z");
             if (!g_materialIsSolidMethod) {
                 env->ExceptionClear();
-                g_materialIsSolidMethod = env->GetMethodID(materialCls, "func_76220_a", "()Z");
+                g_materialIsSolidMethod = lc::MethodID(env, materialCls, "func_76220_a", "()Z");
             }
             if (!g_materialIsSolidMethod) env->ExceptionClear();
             env->DeleteLocalRef(materialCls);
@@ -7407,7 +7498,7 @@ static std::string LegacyGetBlockUnlocalizedName(JNIEnv* env, jobject block) {
         g_blockGetUnlocalizedNameMethod = env->GetMethodID(blockCls, "getUnlocalizedName", "()Ljava/lang/String;");
         if (!g_blockGetUnlocalizedNameMethod) {
             env->ExceptionClear();
-            g_blockGetUnlocalizedNameMethod = env->GetMethodID(blockCls, "func_149732_F", "()Ljava/lang/String;");
+            g_blockGetUnlocalizedNameMethod = lc::MethodID(env, blockCls, "func_149732_F", "()Ljava/lang/String;");
         }
         if (!g_blockGetUnlocalizedNameMethod) env->ExceptionClear();
     }
@@ -7462,10 +7553,10 @@ static bool LegacyGetBlockAtIsNonAir(JNIEnv* env, int bx, int by, int bz, jobjec
     if (!g_worldGetBlockStateMethod) {
         jclass worldCls = env->GetObjectClass(world);
         if (worldCls) {
-            g_worldGetBlockStateMethod = env->GetMethodID(worldCls, "getBlockState", "(Lnet/minecraft/util/BlockPos;)Lnet/minecraft/block/state/IBlockState;");
+            g_worldGetBlockStateMethod = lc::MethodID(env, worldCls, "getBlockState", "(Lnet/minecraft/util/BlockPos;)Lnet/minecraft/block/state/IBlockState;");
             if (!g_worldGetBlockStateMethod) {
                 env->ExceptionClear();
-                g_worldGetBlockStateMethod = env->GetMethodID(worldCls, "func_180495_p", "(Lnet/minecraft/util/BlockPos;)Lnet/minecraft/block/state/IBlockState;");
+                g_worldGetBlockStateMethod = lc::MethodID(env, worldCls, "func_180495_p", "(Lnet/minecraft/util/BlockPos;)Lnet/minecraft/block/state/IBlockState;");
             }
             if (!g_worldGetBlockStateMethod) env->ExceptionClear();
             env->DeleteLocalRef(worldCls);
@@ -7490,10 +7581,10 @@ static bool LegacyGetBlockAtIsNonAir(JNIEnv* env, int bx, int by, int bz, jobjec
     if (!g_blockStateGetBlockMethod) {
         jclass stateCls = env->GetObjectClass(state);
         if (stateCls) {
-            g_blockStateGetBlockMethod = env->GetMethodID(stateCls, "getBlock", "()Lnet/minecraft/block/Block;");
+            g_blockStateGetBlockMethod = lc::MethodID(env, stateCls, "getBlock", "()Lnet/minecraft/block/Block;");
             if (!g_blockStateGetBlockMethod) {
                 env->ExceptionClear();
-                g_blockStateGetBlockMethod = env->GetMethodID(stateCls, "func_177230_c", "()Lnet/minecraft/block/Block;");
+                g_blockStateGetBlockMethod = lc::MethodID(env, stateCls, "func_177230_c", "()Lnet/minecraft/block/Block;");
             }
             if (!g_blockStateGetBlockMethod) env->ExceptionClear();
             env->DeleteLocalRef(stateCls);
@@ -7526,10 +7617,10 @@ static bool LegacyGetBlockIdAtAny(JNIEnv* env, int bx, int by, int bz, std::stri
     if (!g_worldGetBlockStateMethod) {
         jclass worldCls = env->GetObjectClass(world);
         if (worldCls) {
-            g_worldGetBlockStateMethod = env->GetMethodID(worldCls, "getBlockState", "(Lnet/minecraft/util/BlockPos;)Lnet/minecraft/block/state/IBlockState;");
+            g_worldGetBlockStateMethod = lc::MethodID(env, worldCls, "getBlockState", "(Lnet/minecraft/util/BlockPos;)Lnet/minecraft/block/state/IBlockState;");
             if (!g_worldGetBlockStateMethod) {
                 env->ExceptionClear();
-                g_worldGetBlockStateMethod = env->GetMethodID(worldCls, "func_180495_p", "(Lnet/minecraft/util/BlockPos;)Lnet/minecraft/block/state/IBlockState;");
+                g_worldGetBlockStateMethod = lc::MethodID(env, worldCls, "func_180495_p", "(Lnet/minecraft/util/BlockPos;)Lnet/minecraft/block/state/IBlockState;");
             }
             if (!g_worldGetBlockStateMethod) env->ExceptionClear();
             env->DeleteLocalRef(worldCls);
@@ -7554,10 +7645,10 @@ static bool LegacyGetBlockIdAtAny(JNIEnv* env, int bx, int by, int bz, std::stri
     if (!g_blockStateGetBlockMethod) {
         jclass stateCls = env->GetObjectClass(state);
         if (stateCls) {
-            g_blockStateGetBlockMethod = env->GetMethodID(stateCls, "getBlock", "()Lnet/minecraft/block/Block;");
+            g_blockStateGetBlockMethod = lc::MethodID(env, stateCls, "getBlock", "()Lnet/minecraft/block/Block;");
             if (!g_blockStateGetBlockMethod) {
                 env->ExceptionClear();
-                g_blockStateGetBlockMethod = env->GetMethodID(stateCls, "func_177230_c", "()Lnet/minecraft/block/Block;");
+                g_blockStateGetBlockMethod = lc::MethodID(env, stateCls, "func_177230_c", "()Lnet/minecraft/block/Block;");
             }
             if (!g_blockStateGetBlockMethod) env->ExceptionClear();
             env->DeleteLocalRef(stateCls);
@@ -7589,10 +7680,10 @@ static bool LegacyResolveHeldClayBlock(JNIEnv* env, jobject player,
     if (!g_itemBlockClass) return false;
     if (!g_blockItemGetBlockMethod) {
         jclass biCls = g_itemBlockClass;
-        g_blockItemGetBlockMethod = env->GetMethodID(biCls, "getBlock", "()Lnet/minecraft/block/Block;");
+        g_blockItemGetBlockMethod = lc::MethodID(env, biCls, "getBlock", "()Lnet/minecraft/block/Block;");
         if (!g_blockItemGetBlockMethod) {
             env->ExceptionClear();
-            g_blockItemGetBlockMethod = env->GetMethodID(biCls, "func_179223_d", "()Lnet/minecraft/block/Block;");
+            g_blockItemGetBlockMethod = lc::MethodID(env, biCls, "func_179223_d", "()Lnet/minecraft/block/Block;");
         }
         if (!g_blockItemGetBlockMethod) {
             if (!g_loggedPixelPartyResolveFail) {
@@ -7610,10 +7701,10 @@ static bool LegacyResolveHeldClayBlock(JNIEnv* env, jobject player,
         return false;
     }
     jclass stCls = env->GetObjectClass(stack);
-    jmethodID getItem = stCls ? env->GetMethodID(stCls, "getItem", "()Lnet/minecraft/item/Item;") : nullptr;
+    jmethodID getItem = stCls ? lc::MethodID(env, stCls, "getItem", "()Lnet/minecraft/item/Item;") : nullptr;
     if (!getItem && stCls) {
         env->ExceptionClear();
-        getItem = env->GetMethodID(stCls, "func_77973_b", "()Lnet/minecraft/item/Item;");
+        getItem = lc::MethodID(env, stCls, "func_77973_b", "()Lnet/minecraft/item/Item;");
     }
     if (stCls) env->DeleteLocalRef(stCls);
     if (!getItem) { env->DeleteLocalRef(stack); return false; }
@@ -8057,7 +8148,7 @@ static void UpdateWTapLegacy(JNIEnv* env, const Config& cfg, const GameState& st
                     jclass playerCls = env->GetObjectClass(player);
                     if (playerCls) {
                         s_setSprinting = env->GetMethodID(playerCls, "setSprinting", "(Z)V");
-                        if (!s_setSprinting) { env->ExceptionClear(); s_setSprinting = env->GetMethodID(playerCls, "func_70031_b", "(Z)V"); }
+                        if (!s_setSprinting) { env->ExceptionClear(); s_setSprinting = lc::MethodID(env, playerCls, "func_70031_b", "(Z)V"); }
                         if (!s_setSprinting) env->ExceptionClear();
                         env->DeleteLocalRef(playerCls);
                     }
@@ -8088,7 +8179,7 @@ static void UpdateWTapLegacy(JNIEnv* env, const Config& cfg, const GameState& st
                     jclass playerCls = env->GetObjectClass(player);
                     if (playerCls) {
                         s_setSprinting = env->GetMethodID(playerCls, "setSprinting", "(Z)V");
-                        if (!s_setSprinting) { env->ExceptionClear(); s_setSprinting = env->GetMethodID(playerCls, "func_70031_b", "(Z)V"); }
+                        if (!s_setSprinting) { env->ExceptionClear(); s_setSprinting = lc::MethodID(env, playerCls, "func_70031_b", "(Z)V"); }
                         if (!s_setSprinting) env->ExceptionClear();
                         env->DeleteLocalRef(playerCls);
                     }
@@ -8576,13 +8667,13 @@ static void UpdateAutoToolLegacy(JNIEnv* env, const Config& cfg, const GameState
                                 if (mopCls) {
                                     const char* mNames[] = { "getBlockPos", "func_178782_a", nullptr };
                                     for (int m = 0; mNames[m] && !g_autoToolMopGetBlockPos18; ++m) {
-                                        g_autoToolMopGetBlockPos18 = env->GetMethodID(mopCls, mNames[m], "()Lnet/minecraft/util/BlockPos;");
+                                        g_autoToolMopGetBlockPos18 = lc::MethodID(env, mopCls, mNames[m], "()Lnet/minecraft/util/BlockPos;");
                                         if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoToolMopGetBlockPos18 = nullptr; }
                                     }
                                     if (!g_autoToolMopGetBlockPos18) {
                                         const char* fNames[] = { "blockPos", "field_178783_e", nullptr };
                                         for (int f = 0; fNames[f] && !g_autoToolMopBlockPosField18; ++f) {
-                                            g_autoToolMopBlockPosField18 = env->GetFieldID(mopCls, fNames[f], "Lnet/minecraft/util/BlockPos;");
+                                            g_autoToolMopBlockPosField18 = lc::FieldID(env, mopCls, fNames[f], "Lnet/minecraft/util/BlockPos;");
                                             if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoToolMopBlockPosField18 = nullptr; }
                                         }
                                     }
@@ -8740,10 +8831,10 @@ static bool ResolveChestStealerMappings(JNIEnv* env, jobject currentScreen) {
     }
 
     if (!g_playerControllerField) {
-        g_playerControllerField = env->GetFieldID(g_mcClass, "playerController", "Lnet/minecraft/client/multiplayer/PlayerControllerMP;");
+        g_playerControllerField = lc::FieldID(env, g_mcClass, "playerController", "Lnet/minecraft/client/multiplayer/PlayerControllerMP;");
         if (env->ExceptionCheck() || !g_playerControllerField) {
             env->ExceptionClear();
-            g_playerControllerField = env->GetFieldID(g_mcClass, "field_71442_b", "Lnet/minecraft/client/multiplayer/PlayerControllerMP;");
+            g_playerControllerField = lc::FieldID(env, g_mcClass, "field_71442_b", "Lnet/minecraft/client/multiplayer/PlayerControllerMP;");
             if (env->ExceptionCheck()) { env->ExceptionClear(); g_playerControllerField = nullptr; }
         }
     }
@@ -8753,10 +8844,10 @@ static bool ResolveChestStealerMappings(JNIEnv* env, jobject currentScreen) {
     if (controller && !g_windowClickMethod) {
         jclass controllerClass = env->GetObjectClass(controller);
         if (controllerClass) {
-            g_windowClickMethod = env->GetMethodID(controllerClass, "windowClick", "(IIIILnet/minecraft/entity/player/EntityPlayer;)Lnet/minecraft/item/ItemStack;");
+            g_windowClickMethod = lc::MethodID(env, controllerClass, "windowClick", "(IIIILnet/minecraft/entity/player/EntityPlayer;)Lnet/minecraft/item/ItemStack;");
             if (env->ExceptionCheck() || !g_windowClickMethod) {
                 env->ExceptionClear();
-                g_windowClickMethod = env->GetMethodID(controllerClass, "func_78753_a", "(IIIILnet/minecraft/entity/player/EntityPlayer;)Lnet/minecraft/item/ItemStack;");
+                g_windowClickMethod = lc::MethodID(env, controllerClass, "func_78753_a", "(IIIILnet/minecraft/entity/player/EntityPlayer;)Lnet/minecraft/item/ItemStack;");
                 if (env->ExceptionCheck()) { env->ExceptionClear(); g_windowClickMethod = nullptr; }
             }
             env->DeleteLocalRef(controllerClass);
@@ -8767,17 +8858,17 @@ static bool ResolveChestStealerMappings(JNIEnv* env, jobject currentScreen) {
     if (currentScreen && (!g_guiContainerInventorySlotsField || !g_guiLeftField || !g_guiTopField || !g_guiWidthField || !g_guiHeightField)) {
         jclass screenClass = env->GetObjectClass(currentScreen);
         if (screenClass) {
-            g_guiContainerInventorySlotsField = env->GetFieldID(screenClass, "inventorySlots", "Lnet/minecraft/inventory/Container;");
+            g_guiContainerInventorySlotsField = lc::FieldID(env, screenClass, "inventorySlots", "Lnet/minecraft/inventory/Container;");
             if (env->ExceptionCheck() || !g_guiContainerInventorySlotsField) {
                 env->ExceptionClear();
-                g_guiContainerInventorySlotsField = env->GetFieldID(screenClass, "field_147002_h", "Lnet/minecraft/inventory/Container;");
+                g_guiContainerInventorySlotsField = lc::FieldID(env, screenClass, "field_147002_h", "Lnet/minecraft/inventory/Container;");
                 if (env->ExceptionCheck()) { env->ExceptionClear(); g_guiContainerInventorySlotsField = nullptr; }
             }
             if (!g_guiLeftField) {
                 g_guiLeftField = env->GetFieldID(screenClass, "guiLeft", "I");
                 if (env->ExceptionCheck() || !g_guiLeftField) {
                     env->ExceptionClear();
-                    g_guiLeftField = env->GetFieldID(screenClass, "field_147003_i", "I");
+                    g_guiLeftField = lc::FieldID(env, screenClass, "field_147003_i", "I");
                     if (env->ExceptionCheck()) { env->ExceptionClear(); g_guiLeftField = nullptr; }
                 }
             }
@@ -8785,7 +8876,7 @@ static bool ResolveChestStealerMappings(JNIEnv* env, jobject currentScreen) {
                 g_guiTopField = env->GetFieldID(screenClass, "guiTop", "I");
                 if (env->ExceptionCheck() || !g_guiTopField) {
                     env->ExceptionClear();
-                    g_guiTopField = env->GetFieldID(screenClass, "field_147009_r", "I");
+                    g_guiTopField = lc::FieldID(env, screenClass, "field_147009_r", "I");
                     if (env->ExceptionCheck()) { env->ExceptionClear(); g_guiTopField = nullptr; }
                 }
             }
@@ -8793,7 +8884,7 @@ static bool ResolveChestStealerMappings(JNIEnv* env, jobject currentScreen) {
                 g_guiWidthField = env->GetFieldID(screenClass, "width", "I");
                 if (env->ExceptionCheck() || !g_guiWidthField) {
                     env->ExceptionClear();
-                    g_guiWidthField = env->GetFieldID(screenClass, "field_146294_l", "I");
+                    g_guiWidthField = lc::FieldID(env, screenClass, "field_146294_l", "I");
                     if (env->ExceptionCheck()) { env->ExceptionClear(); g_guiWidthField = nullptr; }
                 }
             }
@@ -8801,7 +8892,7 @@ static bool ResolveChestStealerMappings(JNIEnv* env, jobject currentScreen) {
                 g_guiHeightField = env->GetFieldID(screenClass, "height", "I");
                 if (env->ExceptionCheck() || !g_guiHeightField) {
                     env->ExceptionClear();
-                    g_guiHeightField = env->GetFieldID(screenClass, "field_146295_m", "I");
+                    g_guiHeightField = lc::FieldID(env, screenClass, "field_146295_m", "I");
                     if (env->ExceptionCheck()) { env->ExceptionClear(); g_guiHeightField = nullptr; }
                 }
             }
@@ -8819,7 +8910,7 @@ static bool ResolveChestStealerMappings(JNIEnv* env, jobject currentScreen) {
                     g_containerWindowIdField = env->GetFieldID(containerClass, "windowId", "I");
                     if (env->ExceptionCheck() || !g_containerWindowIdField) {
                         env->ExceptionClear();
-                        g_containerWindowIdField = env->GetFieldID(containerClass, "field_75152_c", "I");
+                        g_containerWindowIdField = lc::FieldID(env, containerClass, "field_75152_c", "I");
                         if (env->ExceptionCheck()) { env->ExceptionClear(); g_containerWindowIdField = nullptr; }
                     }
                 }
@@ -8827,7 +8918,7 @@ static bool ResolveChestStealerMappings(JNIEnv* env, jobject currentScreen) {
                     g_containerInventorySlotsField = env->GetFieldID(containerClass, "inventorySlots", "Ljava/util/List;");
                     if (env->ExceptionCheck() || !g_containerInventorySlotsField) {
                         env->ExceptionClear();
-                        g_containerInventorySlotsField = env->GetFieldID(containerClass, "field_75151_b", "Ljava/util/List;");
+                        g_containerInventorySlotsField = lc::FieldID(env, containerClass, "field_75151_b", "Ljava/util/List;");
                         if (env->ExceptionCheck()) { env->ExceptionClear(); g_containerInventorySlotsField = nullptr; }
                     }
                 }
@@ -8851,7 +8942,7 @@ static bool ResolveChestStealerMappings(JNIEnv* env, jobject currentScreen) {
                                     g_slotGetHasStackMethod = env->GetMethodID(slotClass, "getHasStack", "()Z");
                                     if (env->ExceptionCheck() || !g_slotGetHasStackMethod) {
                                         env->ExceptionClear();
-                                        g_slotGetHasStackMethod = env->GetMethodID(slotClass, "func_75216_d", "()Z");
+                                        g_slotGetHasStackMethod = lc::MethodID(env, slotClass, "func_75216_d", "()Z");
                                         if (env->ExceptionCheck()) { env->ExceptionClear(); g_slotGetHasStackMethod = nullptr; }
                                     }
                                 }
@@ -8859,7 +8950,7 @@ static bool ResolveChestStealerMappings(JNIEnv* env, jobject currentScreen) {
                                     g_slotSlotNumberField = env->GetFieldID(slotClass, "slotNumber", "I");
                                     if (env->ExceptionCheck() || !g_slotSlotNumberField) {
                                         env->ExceptionClear();
-                                        g_slotSlotNumberField = env->GetFieldID(slotClass, "field_75222_d", "I");
+                                        g_slotSlotNumberField = lc::FieldID(env, slotClass, "field_75222_d", "I");
                                         if (env->ExceptionCheck()) { env->ExceptionClear(); g_slotSlotNumberField = nullptr; }
                                     }
                                 }
@@ -8867,7 +8958,7 @@ static bool ResolveChestStealerMappings(JNIEnv* env, jobject currentScreen) {
                                     g_slotXDisplayPositionField = env->GetFieldID(slotClass, "xDisplayPosition", "I");
                                     if (env->ExceptionCheck() || !g_slotXDisplayPositionField) {
                                         env->ExceptionClear();
-                                        g_slotXDisplayPositionField = env->GetFieldID(slotClass, "field_75223_e", "I");
+                                        g_slotXDisplayPositionField = lc::FieldID(env, slotClass, "field_75223_e", "I");
                                         if (env->ExceptionCheck()) { env->ExceptionClear(); g_slotXDisplayPositionField = nullptr; }
                                     }
                                 }
@@ -8875,7 +8966,7 @@ static bool ResolveChestStealerMappings(JNIEnv* env, jobject currentScreen) {
                                     g_slotYDisplayPositionField = env->GetFieldID(slotClass, "yDisplayPosition", "I");
                                     if (env->ExceptionCheck() || !g_slotYDisplayPositionField) {
                                         env->ExceptionClear();
-                                        g_slotYDisplayPositionField = env->GetFieldID(slotClass, "field_75221_f", "I");
+                                        g_slotYDisplayPositionField = lc::FieldID(env, slotClass, "field_75221_f", "I");
                                         if (env->ExceptionCheck()) { env->ExceptionClear(); g_slotYDisplayPositionField = nullptr; }
                                     }
                                 }
@@ -8891,7 +8982,7 @@ static bool ResolveChestStealerMappings(JNIEnv* env, jobject currentScreen) {
             }
             if (!g_itemStackHasDisplayNameMethod) {
                 jobject gcl = EnsureGameClassLoader(env);
-                jclass stackClass = gcl ? LoadClassWithLoader(env, gcl, "net.minecraft.item.ItemStack") : env->FindClass("net/minecraft/item/ItemStack");
+                jclass stackClass = gcl ? LoadClassWithLoader(env, gcl, "net.minecraft.item.ItemStack") : lc::FindClass(env, "net/minecraft/item/ItemStack");
                 if (env->ExceptionCheck()) { env->ExceptionClear(); stackClass = nullptr; }
                 if (stackClass) {
                     lc::EnsureMethodID(env, stackClass, &g_itemStackHasDisplayNameMethod, {"hasDisplayName", "func_82837_s"}, "()Z");
@@ -8927,7 +9018,7 @@ static bool EnsureLegacyChatTextMethod(JNIEnv* env) {
     jclass chatCompClass = gcl ? LoadClassWithLoader(env, gcl, "net.minecraft.util.IChatComponent") : nullptr;
     if (env->ExceptionCheck()) { env->ExceptionClear(); chatCompClass = nullptr; }
     if (!chatCompClass) {
-        chatCompClass = env->FindClass("net/minecraft/util/IChatComponent");
+        chatCompClass = lc::FindClass(env, "net/minecraft/util/IChatComponent");
         if (env->ExceptionCheck()) { env->ExceptionClear(); chatCompClass = nullptr; }
     }
     if (!chatCompClass) return false;
@@ -8935,7 +9026,7 @@ static bool EnsureLegacyChatTextMethod(JNIEnv* env) {
     g_chatComponentGetTextMethod = env->GetMethodID(chatCompClass, "getUnformattedText", "()Ljava/lang/String;");
     if (env->ExceptionCheck() || !g_chatComponentGetTextMethod) {
         env->ExceptionClear();
-        g_chatComponentGetTextMethod = env->GetMethodID(chatCompClass, "func_150260_c", "()Ljava/lang/String;");
+        g_chatComponentGetTextMethod = lc::MethodID(env, chatCompClass, "func_150260_c", "()Ljava/lang/String;");
         if (env->ExceptionCheck()) { env->ExceptionClear(); g_chatComponentGetTextMethod = nullptr; }
     }
     env->DeleteLocalRef(chatCompClass);
@@ -8956,10 +9047,10 @@ static std::string ReadInventoryDisplayName(JNIEnv* env, jobject inventory) {
     jclass invClass = env->GetObjectClass(inventory);
     if (!invClass) return "";
 
-    jmethodID displayName = env->GetMethodID(invClass, "getDisplayName", "()Lnet/minecraft/util/IChatComponent;");
+    jmethodID displayName = lc::MethodID(env, invClass, "getDisplayName", "()Lnet/minecraft/util/IChatComponent;");
     if (env->ExceptionCheck() || !displayName) {
         env->ExceptionClear();
-        displayName = env->GetMethodID(invClass, "func_145748_c_", "()Lnet/minecraft/util/IChatComponent;");
+        displayName = lc::MethodID(env, invClass, "func_145748_c_", "()Lnet/minecraft/util/IChatComponent;");
         if (env->ExceptionCheck()) { env->ExceptionClear(); displayName = nullptr; }
     }
     env->DeleteLocalRef(invClass);
@@ -10530,10 +10621,10 @@ GameState ReadGameState(JNIEnv* env) {
                     if (!g_getCurrentItemMethod) {
                         jclass invClass = env->GetObjectClass(inventory);
                         if (invClass) {
-                            g_getCurrentItemMethod = env->GetMethodID(invClass, "getCurrentItem", "()Lnet/minecraft/item/ItemStack;");
+                            g_getCurrentItemMethod = lc::MethodID(env, invClass, "getCurrentItem", "()Lnet/minecraft/item/ItemStack;");
                             if (!g_getCurrentItemMethod) {
                                 env->ExceptionClear();
-                                g_getCurrentItemMethod = env->GetMethodID(invClass, "func_70448_g", "()Lnet/minecraft/item/ItemStack;");
+                                g_getCurrentItemMethod = lc::MethodID(env, invClass, "func_70448_g", "()Lnet/minecraft/item/ItemStack;");
                             }
                             if (!g_getCurrentItemMethod) {
                                 env->ExceptionClear();
@@ -10551,9 +10642,9 @@ GameState ReadGameState(JNIEnv* env) {
                             jclass stackClass = env->GetObjectClass(itemStack);
                             if (env->ExceptionCheck()) { env->ExceptionClear(); stackClass = nullptr; }
                             jmethodID getItem = stackClass
-                                ? env->GetMethodID(stackClass, "getItem", "()Lnet/minecraft/item/Item;")
+                                ? lc::MethodID(env, stackClass, "getItem", "()Lnet/minecraft/item/Item;")
                                 : nullptr;
-                            if (!getItem) { env->ExceptionClear(); getItem = stackClass ? env->GetMethodID(stackClass, "func_77973_b", "()Lnet/minecraft/item/Item;") : nullptr; }
+                            if (!getItem) { env->ExceptionClear(); getItem = stackClass ? lc::MethodID(env, stackClass, "func_77973_b", "()Lnet/minecraft/item/Item;") : nullptr; }
                             if (!getItem) env->ExceptionClear();
                             if (stackClass) env->DeleteLocalRef(stackClass);
                             
@@ -11215,10 +11306,10 @@ static std::string GetStablePlayerName(JNIEnv* env, jobject playerObj) {
     if (!getNameMethod) {
         jclass pCls = env->GetObjectClass(playerObj);
         if (pCls && !env->ExceptionCheck()) {
-            getNameMethod = env->GetMethodID(pCls, "getName", "()Ljava/lang/String;");
+            getNameMethod = lc::MethodID(env, pCls, "getName", "()Ljava/lang/String;");
             if (!getNameMethod) {
                 env->ExceptionClear();
-                getNameMethod = env->GetMethodID(pCls, "func_70005_c_", "()Ljava/lang/String;");
+                getNameMethod = lc::MethodID(env, pCls, "func_70005_c_", "()Ljava/lang/String;");
             }
             if (!getNameMethod) {
                 env->ExceptionClear();
@@ -11326,7 +11417,7 @@ static void ApplyLegacyNickHiderComponent(JNIEnv* env, jobject component, const 
         g_legacyChatTextField = env->GetFieldID(componentClass, "text", "Ljava/lang/String;");
         if (env->ExceptionCheck()) { env->ExceptionClear(); g_legacyChatTextField = nullptr; }
         if (!g_legacyChatTextField) {
-            g_legacyChatTextField = env->GetFieldID(componentClass, "field_150267_b", "Ljava/lang/String;");
+            g_legacyChatTextField = lc::FieldID(env, componentClass, "field_150267_b", "Ljava/lang/String;");
             if (env->ExceptionCheck()) { env->ExceptionClear(); g_legacyChatTextField = nullptr; }
         }
     }
@@ -11358,7 +11449,7 @@ static void ApplyLegacyNickHiderComponent(JNIEnv* env, jobject component, const 
         g_legacyComponentSiblingsMethod = env->GetMethodID(componentClass, "getSiblings", "()Ljava/util/List;");
         if (env->ExceptionCheck()) { env->ExceptionClear(); g_legacyComponentSiblingsMethod = nullptr; }
         if (!g_legacyComponentSiblingsMethod) {
-            g_legacyComponentSiblingsMethod = env->GetMethodID(componentClass, "func_150253_a", "()Ljava/util/List;");
+            g_legacyComponentSiblingsMethod = lc::MethodID(env, componentClass, "func_150253_a", "()Ljava/util/List;");
             if (env->ExceptionCheck()) { env->ExceptionClear(); g_legacyComponentSiblingsMethod = nullptr; }
         }
     }
@@ -11543,10 +11634,10 @@ static void ApplyLegacyNickHiderChatFallback(JNIEnv* env, const Config& cfg) {
     if (!ingameGui) return;
     jclass guiClass = env->GetObjectClass(ingameGui);
     if (!g_legacyGetChatGuiMethod && guiClass) {
-        g_legacyGetChatGuiMethod = env->GetMethodID(guiClass, "getChatGUI", "()Lnet/minecraft/client/gui/GuiNewChat;");
+        g_legacyGetChatGuiMethod = lc::MethodID(env, guiClass, "getChatGUI", "()Lnet/minecraft/client/gui/GuiNewChat;");
         if (env->ExceptionCheck()) { env->ExceptionClear(); g_legacyGetChatGuiMethod = nullptr; }
         if (!g_legacyGetChatGuiMethod) {
-            g_legacyGetChatGuiMethod = env->GetMethodID(guiClass, "func_146158_b", "()Lnet/minecraft/client/gui/GuiNewChat;");
+            g_legacyGetChatGuiMethod = lc::MethodID(env, guiClass, "func_146158_b", "()Lnet/minecraft/client/gui/GuiNewChat;");
             if (env->ExceptionCheck()) { env->ExceptionClear(); g_legacyGetChatGuiMethod = nullptr; }
         }
     }
@@ -11566,13 +11657,13 @@ static void ApplyLegacyNickHiderChatFallback(JNIEnv* env, const Config& cfg) {
         g_legacyChatLinesField = env->GetFieldID(chatClass, "chatLines", "Ljava/util/List;");
         if (env->ExceptionCheck()) { env->ExceptionClear(); g_legacyChatLinesField = nullptr; }
         if (!g_legacyChatLinesField) {
-            g_legacyChatLinesField = env->GetFieldID(chatClass, "field_146253_i", "Ljava/util/List;");
+            g_legacyChatLinesField = lc::FieldID(env, chatClass, "field_146253_i", "Ljava/util/List;");
             if (env->ExceptionCheck()) { env->ExceptionClear(); g_legacyChatLinesField = nullptr; }
         }
         g_legacyDrawnChatLinesField = env->GetFieldID(chatClass, "drawnChatLines", "Ljava/util/List;");
         if (env->ExceptionCheck()) { env->ExceptionClear(); g_legacyDrawnChatLinesField = nullptr; }
         if (!g_legacyDrawnChatLinesField) {
-            g_legacyDrawnChatLinesField = env->GetFieldID(chatClass, "field_146252_h", "Ljava/util/List;");
+            g_legacyDrawnChatLinesField = lc::FieldID(env, chatClass, "field_146252_h", "Ljava/util/List;");
             if (env->ExceptionCheck()) { env->ExceptionClear(); g_legacyDrawnChatLinesField = nullptr; }
         }
         if (!g_legacyChatLinesField && !g_legacyDrawnChatLinesField && !g_loggedLegacyNickHiderChatFailure) {
@@ -11594,10 +11685,10 @@ static void ApplyLegacyNickHiderChatFallback(JNIEnv* env, const Config& cfg) {
             if (!line) continue;
             jclass lineClass = env->GetObjectClass(line);
             if (lineClass && !g_legacyChatLineComponentField) {
-                g_legacyChatLineComponentField = env->GetFieldID(lineClass, "lineString", "Lnet/minecraft/util/IChatComponent;");
+                g_legacyChatLineComponentField = lc::FieldID(env, lineClass, "lineString", "Lnet/minecraft/util/IChatComponent;");
                 if (env->ExceptionCheck()) { env->ExceptionClear(); g_legacyChatLineComponentField = nullptr; }
                 if (!g_legacyChatLineComponentField) {
-                    g_legacyChatLineComponentField = env->GetFieldID(lineClass, "field_74541_b", "Lnet/minecraft/util/IChatComponent;");
+                    g_legacyChatLineComponentField = lc::FieldID(env, lineClass, "field_74541_b", "Lnet/minecraft/util/IChatComponent;");
                     if (env->ExceptionCheck()) { env->ExceptionClear(); g_legacyChatLineComponentField = nullptr; }
                 }
                 if (!g_legacyChatLineComponentField && !g_loggedLegacyNickHiderChatFailure) {
@@ -11963,7 +12054,7 @@ std::string GetHeldItemInfoFromStack(JNIEnv* env, jobject heldStack, std::string
         jmethodID getDisplayName = env->GetMethodID(stackClass, "getDisplayName", "()Ljava/lang/String;");
         if (!getDisplayName) {
             env->ExceptionClear();
-            getDisplayName = env->GetMethodID(stackClass, "func_82833_r", "()Ljava/lang/String;");
+            getDisplayName = lc::MethodID(env, stackClass, "func_82833_r", "()Ljava/lang/String;");
         }
         if (!getDisplayName) env->ExceptionClear();
         env->DeleteLocalRef(stackClass);
@@ -11986,10 +12077,10 @@ std::string GetHeldItemInfoFromStack(JNIEnv* env, jobject heldStack, std::string
     // --- ItemStack.getItem() -> Item ---
     {
         jclass stackClass2 = env->GetObjectClass(heldStack);
-        jmethodID getItem = env->GetMethodID(stackClass2, "getItem", "()Lnet/minecraft/item/Item;");
+        jmethodID getItem = lc::MethodID(env, stackClass2, "getItem", "()Lnet/minecraft/item/Item;");
         if (!getItem) {
             env->ExceptionClear();
-            getItem = env->GetMethodID(stackClass2, "func_77973_b", "()Lnet/minecraft/item/Item;");
+            getItem = lc::MethodID(env, stackClass2, "func_77973_b", "()Lnet/minecraft/item/Item;");
         }
         if (!getItem) env->ExceptionClear();
         env->DeleteLocalRef(stackClass2);
@@ -12005,7 +12096,7 @@ std::string GetHeldItemInfoFromStack(JNIEnv* env, jobject heldStack, std::string
                 jmethodID getUnloc = env->GetMethodID(itemClass, "getUnlocalizedName", "()Ljava/lang/String;");
                 if (!getUnloc) {
                     env->ExceptionClear();
-                    getUnloc = env->GetMethodID(itemClass, "func_77658_a", "()Ljava/lang/String;");
+                    getUnloc = lc::MethodID(env, itemClass, "func_77658_a", "()Ljava/lang/String;");
                 }
                 if (!getUnloc) env->ExceptionClear();
                 if (getUnloc) {
@@ -12021,7 +12112,7 @@ std::string GetHeldItemInfoFromStack(JNIEnv* env, jobject heldStack, std::string
                 jmethodID getDmg = env->GetMethodID(itemClass, "getDamageVsEntity", "()F");
                 if (!getDmg) {
                     env->ExceptionClear();
-                    getDmg = env->GetMethodID(itemClass, "func_150931_i", "()F");
+                    getDmg = lc::MethodID(env, itemClass, "func_150931_i", "()F");
                 }
                 if (!getDmg) env->ExceptionClear();
                 if (getDmg) {
@@ -14036,7 +14127,7 @@ static void EnsureBlockClass18(JNIEnv* env) {
     jobject gcl = g_gameClassLoader;
     jclass c = nullptr;
     if (gcl) c = LoadClassWithLoader(env, gcl, "net/minecraft/block/Block");
-    if (!c) { c = env->FindClass("net/minecraft/block/Block"); if (env->ExceptionCheck()) { env->ExceptionClear(); c = nullptr; } }
+    if (!c) { c = lc::FindClass(env, "net/minecraft/block/Block"); if (env->ExceptionCheck()) { env->ExceptionClear(); c = nullptr; } }
     if (c) { g_blockClass18 = (jclass)env->NewGlobalRef(c); env->DeleteLocalRef(c); }
     lc::EnsureStaticMethodID(env, g_blockClass18, &g_blockGetFromName18,
         {"getBlockFromName", "func_149684_b"}, "(Ljava/lang/String;)Lnet/minecraft/block/Block;");
@@ -14349,8 +14440,8 @@ static jobject LegacyStackGetItem(JNIEnv* env, jobject stack) {
     if (!env || !stack) return nullptr;
     jclass stCls = env->GetObjectClass(stack);
     if (!stCls) return nullptr;
-    jmethodID getItem = env->GetMethodID(stCls, "getItem", "()Lnet/minecraft/item/Item;");
-    if (!getItem) { env->ExceptionClear(); getItem = env->GetMethodID(stCls, "func_77973_b", "()Lnet/minecraft/item/Item;"); }
+    jmethodID getItem = lc::MethodID(env, stCls, "getItem", "()Lnet/minecraft/item/Item;");
+    if (!getItem) { env->ExceptionClear(); getItem = lc::MethodID(env, stCls, "func_77973_b", "()Lnet/minecraft/item/Item;"); }
     if (!getItem) env->ExceptionClear();
     env->DeleteLocalRef(stCls);
     if (!getItem) return nullptr;
@@ -14364,7 +14455,7 @@ static std::string LegacyItemUnlocalizedName(JNIEnv* env, jobject item) {
     jclass itemCls = env->GetObjectClass(item);
     if (!itemCls) return "";
     jmethodID getUnloc = env->GetMethodID(itemCls, "getUnlocalizedName", "()Ljava/lang/String;");
-    if (!getUnloc) { env->ExceptionClear(); getUnloc = env->GetMethodID(itemCls, "func_77658_a", "()Ljava/lang/String;"); }
+    if (!getUnloc) { env->ExceptionClear(); getUnloc = lc::MethodID(env, itemCls, "func_77658_a", "()Ljava/lang/String;"); }
     if (!getUnloc) env->ExceptionClear();
     env->DeleteLocalRef(itemCls);
     if (!getUnloc) return "";
@@ -15374,7 +15465,7 @@ static void UpdateTntScanLegacy(JNIEnv* env, const Config& cfg) {
             g_loadedEntityListField = env->GetFieldID(worldClass, "loadedEntityList", "Ljava/util/List;");
             if (!g_loadedEntityListField) {
                 env->ExceptionClear();
-                g_loadedEntityListField = env->GetFieldID(worldClass, "field_72996_f", "Ljava/util/List;");
+                g_loadedEntityListField = lc::FieldID(env, worldClass, "field_72996_f", "Ljava/util/List;");
             }
             if (env->ExceptionCheck()) env->ExceptionClear();
             env->DeleteLocalRef(worldClass);
@@ -15395,11 +15486,11 @@ static void UpdateTntScanLegacy(JNIEnv* env, const Config& cfg) {
     if (!g_tntPrimedClass) {
         jobject gcl = GetGameClassLoader(env);
         jclass c = gcl ? LoadClassWithLoader(env, gcl, "net.minecraft.entity.item.EntityTNTPrimed") : nullptr;
-        if (!c) c = env->FindClass("net/minecraft/entity/item/EntityTNTPrimed");
+        if (!c) c = lc::FindClass(env, "net/minecraft/entity/item/EntityTNTPrimed");
         if (c && !env->ExceptionCheck()) {
             g_tntPrimedClass = (jclass)env->NewGlobalRef(c);
             g_tntFuseField = env->GetFieldID(c, "fuse", "I");
-            if (!g_tntFuseField) { env->ExceptionClear(); g_tntFuseField = env->GetFieldID(c, "field_70516_a", "I"); }
+            if (!g_tntFuseField) { env->ExceptionClear(); g_tntFuseField = lc::FieldID(env, c, "field_70516_a", "I"); }
             if (env->ExceptionCheck()) env->ExceptionClear();
             env->DeleteLocalRef(c);
         } else if (env->ExceptionCheck()) {

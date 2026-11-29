@@ -239,6 +239,14 @@ echo [NativeTests] Running bedplates_publish_differential_tests.exe...
 tests\bedplates_publish_differential_tests.exe
 if %errorlevel% neq 0 exit /b %errorlevel%
 
+echo [NativeTests] Building calamus_189_tests.exe...
+"%GPP%" -m64 -std=c++11 -O2 -static-libgcc -static-libstdc++ -o tests\calamus_189_tests.exe tests\calamus_189_tests.cpp
+if %errorlevel% neq 0 exit /b %errorlevel%
+
+echo [NativeTests] Running calamus_189_tests.exe...
+tests\calamus_189_tests.exe
+if %errorlevel% neq 0 exit /b %errorlevel%
+
 echo [NativeTests] All native harness tests passed.
 exit /b 0
 
