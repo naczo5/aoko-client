@@ -1852,7 +1852,9 @@ bool DiscoverMappings(JNIEnv* env) {
              jobject f = env->GetObjectArrayElement(fs, i);
              if(!f) continue;
              jclass ft = (jclass)env->CallObjectMethod(f, mFType);
-             if (ft && GetClassNameFromClass(env, ft).find("WorldClient") != std::string::npos) {
+             std::string wtn = ft ? GetClassNameFromClass(env, ft) : "";
+             if (calamus189::MatchesClass(wtn.c_str(), "net/minecraft/client/multiplayer/WorldClient")
+                     || wtn.find("WorldClient") != std::string::npos) {
                   g_theWorldField = env->FromReflectedField(f);
                   Log("Found theWorld field");
                   break;
@@ -2312,7 +2314,11 @@ bool DiscoverMappings(JNIEnv* env) {
                                  jobject f = env->GetObjectArrayElement(fs, i);
                                  jclass ft = (jclass)env->CallObjectMethod(f, mFType);
                                  std::string ftn = ft ? GetClassNameFromClass(env, ft) : "";
-                                 if (ftn.find("InventoryPlayer") != std::string::npos) {
+                                 // A gen2 client names the type net.minecraft.unmapped.C_87542771,
+                                 // which carries no "InventoryPlayer" to find: the substring alone
+                                 // leaves g_inventoryField null and every consumer of it degrades.
+                                 if (calamus189::MatchesClass(ftn.c_str(), "net/minecraft/entity/player/InventoryPlayer")
+                                         || ftn.find("InventoryPlayer") != std::string::npos) {
                                       g_inventoryField = env->FromReflectedField(f);
                                       Log("Found inventory field in " + GetClassNameFromClass(env, w));
                                       break;
@@ -3161,7 +3167,8 @@ static void TryResolveHoldingBlockMappings(JNIEnv* env) {
                                 jclass ft = (jclass)env->CallObjectMethod(f, mFType);
                                 if (ft && !env->ExceptionCheck()) {
                                     std::string ftn = GetClassNameFromClass(env, ft);
-                                    if (ftn.find("InventoryPlayer") != std::string::npos) {
+                                    if (calamus189::MatchesClass(ftn.c_str(), "net/minecraft/entity/player/InventoryPlayer")
+                                            || ftn.find("InventoryPlayer") != std::string::npos) {
                                         g_inventoryField = env->FromReflectedField(f);
                                         Log("Late-bound inventory field");
                                         break;
@@ -4877,9 +4884,16 @@ static bool KillAuraHoldingWeaponLegacy(JNIEnv* env, jobject player) {
                 jclass itemCls = env->GetObjectClass(item);
                 std::string cn = itemCls ? GetClassNameFromClass(env, itemCls) : "";
                 if (itemCls) env->DeleteLocalRef(itemCls);
+                // ItemSword and ItemAxe are C_<hash> on a gen2 client, where the
+                // lowercased simple-name test below finds neither word. MatchesClass runs
+                // on the name as read back, because it compares case-sensitively.
+                const bool calamusSwordOrAxe =
+                    calamus189::MatchesClass(cn.c_str(), "net/minecraft/item/ItemSword")
+                    || calamus189::MatchesClass(cn.c_str(), "net/minecraft/item/ItemAxe");
                 for (size_t i = 0; i < cn.size(); i++)
                     cn[i] = (char)std::tolower((unsigned char)cn[i]);
-                ok = cn.find("sword") != std::string::npos || cn.find("axe") != std::string::npos;
+                ok = calamusSwordOrAxe
+                    || cn.find("sword") != std::string::npos || cn.find("axe") != std::string::npos;
             }
             env->DeleteLocalRef(item);
         } else {
@@ -9030,7 +9044,8 @@ static bool IsLegacyChestScreen(JNIEnv* env, jobject currentScreen) {
     std::string name = GetClassNameFromClass(env, cls);
     env->DeleteLocalRef(cls);
     if (env->ExceptionCheck()) env->ExceptionClear();
-    return name.find("GuiChest") != std::string::npos;
+    return calamus189::MatchesClass(name.c_str(), "net/minecraft/client/gui/inventory/GuiChest")
+        || name.find("GuiChest") != std::string::npos;
 }
 
 static bool EnsureLegacyChatTextMethod(JNIEnv* env) {
@@ -9109,7 +9124,8 @@ static std::string GetLegacyChestScreenTitle(JNIEnv* env, jobject currentScreen)
                 std::string typeName = fieldType ? GetClassNameFromClass(env, fieldType) : "";
                 if (fieldType) env->DeleteLocalRef(fieldType);
 
-                if (typeName.find("IInventory") != std::string::npos) {
+                if (calamus189::MatchesClass(typeName.c_str(), "net/minecraft/inventory/IInventory")
+                        || typeName.find("IInventory") != std::string::npos) {
                     jfieldID fid = env->FromReflectedField(field);
                     if (fid) {
                         jobject inv = env->GetObjectField(currentScreen, fid);
@@ -9148,7 +9164,9 @@ static bool IsChestTileEntityLegacy(JNIEnv* env, jobject te) {
     std::string clsName = GetClassNameFromClass(env, teClass);
     env->DeleteLocalRef(teClass);
     if (env->ExceptionCheck()) env->ExceptionClear();
-    return clsName.find("Chest") != std::string::npos;
+    return calamus189::MatchesClass(clsName.c_str(), "net/minecraft/tileentity/TileEntityChest")
+        || calamus189::MatchesClass(clsName.c_str(), "net/minecraft/tileentity/TileEntityEnderChest")
+        || clsName.find("Chest") != std::string::npos;
 }
 
 static bool HasPhysicalChestNearPlayer(JNIEnv* env, jobject player) {
@@ -10685,7 +10703,11 @@ GameState ReadGameState(JNIEnv* env) {
                                         jclass ic = env->GetObjectClass(item);
                                         std::string inm = GetClassNameFromClass(env, ic);
                                         
-                                        if (inm.find("ItemBlock") != std::string::npos || 
+                                        if (calamus189::MatchesClass(inm.c_str(), "net/minecraft/item/ItemBlock") ||
+                                            calamus189::MatchesClass(inm.c_str(), "net/minecraft/item/ItemReed") ||
+                                            calamus189::MatchesClass(inm.c_str(), "net/minecraft/item/ItemRedstone") ||
+                                            calamus189::MatchesClass(inm.c_str(), "net/minecraft/item/ItemSkull") ||
+                                            inm.find("ItemBlock") != std::string::npos || 
                                             inm.find("Block") != std::string::npos ||
                                             inm.find("ItemReed") != std::string::npos || // Sugar Cane
                                             inm.find("ItemRedstone") != std::string::npos || // Redstone Dust
@@ -12329,7 +12351,8 @@ std::string RelativeDirectionText(float localYawDeg, double toX, double toZ) {
 
 static bool IsChatScreenName(const std::string& screenName) {
     if (screenName.empty()) return false;
-    return screenName.find("GuiChat") != std::string::npos
+    return calamus189::MatchesClass(screenName.c_str(), "net/minecraft/client/gui/GuiChat")
+        || screenName.find("GuiChat") != std::string::npos
         || screenName.find("ChatScreen") != std::string::npos
         || screenName.find("class_408") != std::string::npos;
 }
@@ -14031,7 +14054,9 @@ static void UpdateChestListLegacy(JNIEnv* env, const Config& config) {
             jclass teClass = env->GetObjectClass(te);
             if (teClass) {
                 std::string clsName = GetClassNameFromClass(env, teClass);
-                if (clsName.find("Chest") != std::string::npos) isChest = true;
+                if (calamus189::MatchesClass(clsName.c_str(), "net/minecraft/tileentity/TileEntityChest")
+                        || calamus189::MatchesClass(clsName.c_str(), "net/minecraft/tileentity/TileEntityEnderChest")
+                        || clsName.find("Chest") != std::string::npos) isChest = true;
                 env->DeleteLocalRef(teClass);
             }
         }

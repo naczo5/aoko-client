@@ -475,6 +475,31 @@ static void TestReflectionNameChecks() {
     ExpectTrue(!calamus189::MatchesClass("net.minecraft.unmapped.C_91543234",
                                          "net/minecraft/client/entity/EntityPlayerSP"),
                "MatchesClass rejects another class");
+
+    // The class names bridge.cpp recognises through MatchesClass instead of a
+    // substring on the reflected name. A row that goes missing leaves each of these
+    // checks silently false on a gen2 client, which is what these pairs rule out:
+    // the field/type scans for the inventory, the world, the held item and the
+    // chest/chat screens all compare a name read back against one of these literals.
+    const char* byName[][2] = {
+        {"net.minecraft.unmapped.C_87542771", "net/minecraft/entity/player/InventoryPlayer"},
+        {"net.minecraft.unmapped.C_34399650", "net/minecraft/client/multiplayer/WorldClient"},
+        {"net.minecraft.unmapped.C_64104387", "net/minecraft/item/ItemSword"},
+        {"net.minecraft.unmapped.C_85721786", "net/minecraft/item/ItemAxe"},
+        {"net.minecraft.unmapped.C_71827890", "net/minecraft/item/ItemBlock"},
+        {"net.minecraft.unmapped.C_92325241", "net/minecraft/item/ItemReed"},
+        {"net.minecraft.unmapped.C_48314562", "net/minecraft/item/ItemRedstone"},
+        {"net.minecraft.unmapped.C_87525310", "net/minecraft/item/ItemSkull"},
+        {"net.minecraft.unmapped.C_43616774", "net/minecraft/inventory/IInventory"},
+        {"net.minecraft.unmapped.C_80147496", "net/minecraft/client/gui/inventory/GuiChest"},
+        {"net.minecraft.unmapped.C_63704535", "net/minecraft/client/gui/GuiChat"},
+        {"net.minecraft.unmapped.C_51369719", "net/minecraft/tileentity/TileEntityChest"},
+        {"net.minecraft.unmapped.C_85546361", "net/minecraft/tileentity/TileEntityEnderChest"},
+    };
+    for (std::size_t i = 0; i < sizeof(byName) / sizeof(byName[0]); ++i) {
+        const std::string message = std::string("MatchesClass recognises ") + byName[i][1];
+        ExpectTrue(calamus189::MatchesClass(byName[i][0], byName[i][1]), message.c_str());
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -19,7 +19,7 @@
 // state on Vanilla Notch, Forge/MCP, Lunar, Badlion and on every 26.x client:
 // bridge_261.cpp never sets it and pays one predictable branch.
 //
-// 120 classes, 567 fields, 464 methods.
+// 124 classes, 567 fields, 464 methods.
 
 #include <algorithm>
 #include <atomic>
@@ -42,7 +42,7 @@ struct MemberRow {
     const char* owner;  // Calamus class that declares it, "" when rows disagree
 };
 
-// 120 classes: MCP or Notch spelling -> Calamus gen2 class.
+// 124 classes: MCP or Notch spelling -> Calamus gen2 class.
 static const ClassRow kClassRows[] = {
     {"auh", "net/minecraft/unmapped/C_24654288"},
     {"aul", "net/minecraft/unmapped/C_97595263"},
@@ -114,6 +114,7 @@ static const ClassRow kClassRows[] = {
     {"net/minecraft/entity/player/EntityPlayer", "net/minecraft/unmapped/C_40996800"},
     {"net/minecraft/entity/player/InventoryPlayer", "net/minecraft/unmapped/C_87542771"},
     {"net/minecraft/inventory/Container", "net/minecraft/unmapped/C_46053237"},
+    {"net/minecraft/inventory/IInventory", "net/minecraft/unmapped/C_43616774"},
     {"net/minecraft/inventory/Slot", "net/minecraft/unmapped/C_12356698"},
     {"net/minecraft/item/Item", "net/minecraft/unmapped/C_98888256"},
     {"net/minecraft/item/ItemAppleGold", "net/minecraft/unmapped/C_71678438"},
@@ -125,6 +126,9 @@ static const ClassRow kClassRows[] = {
     {"net/minecraft/item/ItemExpBottle", "net/minecraft/unmapped/C_59001570"},
     {"net/minecraft/item/ItemFishingRod", "net/minecraft/unmapped/C_90405103"},
     {"net/minecraft/item/ItemPotion", "net/minecraft/unmapped/C_92086655"},
+    {"net/minecraft/item/ItemRedstone", "net/minecraft/unmapped/C_48314562"},
+    {"net/minecraft/item/ItemReed", "net/minecraft/unmapped/C_92325241"},
+    {"net/minecraft/item/ItemSkull", "net/minecraft/unmapped/C_87525310"},
     {"net/minecraft/item/ItemSnowball", "net/minecraft/unmapped/C_87686542"},
     {"net/minecraft/item/ItemStack", "net/minecraft/unmapped/C_88708284"},
     {"net/minecraft/item/ItemSword", "net/minecraft/unmapped/C_64104387"},
