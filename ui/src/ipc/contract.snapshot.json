@@ -350,6 +350,7 @@
       "atMs",
       "bridgeUsable",
       "canClick",
+      "capabilitiesRevision",
       "capture",
       "captureTarget",
       "clicking",

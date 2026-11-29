@@ -194,6 +194,7 @@ export interface StateEvent {
   connected: boolean;
   injected: boolean;
   version: string | null;
+  capabilitiesRevision: number;
   stateAgeMs: number | null;
   guiOpen: boolean;
   screenName: string | null;

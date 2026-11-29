@@ -181,6 +181,11 @@ impl Runtime {
             .store()
             .set_version(version.map(str::to_owned));
         *advertised_write(&self.advertised) = BridgeCapabilities::for_version_fallback(version);
+        // The table this just seeded is what every capability-gated control reads, so it is a
+        // change the window has to notice: `bootstrap` built before the injection carries the
+        // unresolvable-target surface, and `Triggerbot`/`AutoTotem` stay disabled until something
+        // else refetches. See `StateStore::capabilities_revision`.
+        self.controller.store().bump_capabilities_revision();
     }
 
     /// Why the link is down, or `None` while it is up or still being dialled.

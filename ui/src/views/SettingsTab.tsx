@@ -25,6 +25,11 @@ export function SettingsTab() {
 
   useEffect(() => {
     setNames(configs?.names ?? []);
+    // The selection follows the list: it keeps a name the list still has and falls back to the
+    // first one otherwise. The case this closes is the first save — the row refreshed its options
+    // and left `selected` empty, so the native `<select>` displayed its only option without ever
+    // firing `onChange`, and Load and Delete stayed disabled until Settings was left and reopened.
+    setSelected((current) => keepListed(configs?.names ?? [], current));
   }, [configs?.names]);
 
   // Discord's switch lives on the Utility tab, next to the other modules; showing it twice would
@@ -57,7 +62,17 @@ export function SettingsTab() {
       (sanitised) => {
         setStatus(`Saved ${sanitised}.`);
         setSaveName('');
-        void host.run(() => host.api.profileList(), setNames);
+        // The store's own name, not the one that was typed: `profileSave` sanitises it, and the
+        // row has to select the entry the refreshed list will carry. Load and Delete are then
+        // usable on the config that was just written, without leaving the tab.
+        setSelected(sanitised);
+        void host.run(
+          () => host.api.profileList(),
+          (listed) => {
+            setNames(listed);
+            setSelected((current) => keepListed(listed, current));
+          },
+        );
       },
     );
   };
@@ -68,7 +83,7 @@ export function SettingsTab() {
       (remaining) => {
         setStatus(`Deleted ${selected}.`);
         setNames(remaining);
-        setSelected(remaining[0] ?? '');
+        setSelected((current) => keepListed(remaining, current));
       },
     );
   };
@@ -163,4 +178,16 @@ export function SettingsTab() {
       <p className="version">aoko {host.bootstrap?.host.version ?? ''}</p>
     </>
   );
+}
+
+/**
+ * The selection to hold, given the names the store lists.
+ *
+ * A name the list no longer carries cannot stay selected: a native `<select>` whose `value` has no
+ * matching option renders as if nothing were chosen, while the state still holds the stale string,
+ * so Load and Delete would act on a config that is gone. The first entry is what the row shows, so
+ * it is what the state has to hold — and `''` is the only answer for an empty list.
+ */
+function keepListed(listed: string[], selected: string): string {
+  return listed.includes(selected) ? selected : (listed[0] ?? '');
 }

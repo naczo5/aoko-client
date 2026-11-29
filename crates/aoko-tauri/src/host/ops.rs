@@ -5,7 +5,9 @@
 //! Tauri command under the playbook's 40-line limit: the command function is the type
 //! conversion, this is the operation.
 
+use aoko_core::runtime::commands::{CommandReplyError, CommandWaiter, COMMAND_REPLY_TIMEOUT};
 use aoko_core::runtime::KeyCapture;
+use aoko_protocol::command_result::{failure_message, BridgeCommandResult};
 use aoko_protocol::module_catalog;
 use aoko_protocol::palettes;
 use aoko_protocol::profile::apply_patch;
@@ -188,12 +190,15 @@ impl Core {
 
     /// Sends `account.getSession`, which asks the bridge for the live session.
     ///
+    /// The waiter is registered before the line is written and the caller waits off this mutex
+    /// (`finish_command`), so the answer is the bridge's rather than "the frame went out".
+    ///
     /// # Errors
     /// [`CommandError::UNAVAILABLE`] when no link is up, because a command with no reader to
     /// send it is dropped rather than queued.
-    pub fn get_session(&self) -> Result<i32, CommandError> {
+    pub fn get_session(&self) -> Result<CommandWaiter, CommandError> {
         self.runtime()
-            .send_account_command(&aoko_protocol::commands::AccountCommand::get_session())
+            .request_account_command(&aoko_protocol::commands::AccountCommand::get_session())
             .ok_or_else(no_link)
     }
 
@@ -201,9 +206,9 @@ impl Core {
     ///
     /// # Errors
     /// As [`Self::get_session`].
-    pub fn restore_session(&self) -> Result<i32, CommandError> {
+    pub fn restore_session(&self) -> Result<CommandWaiter, CommandError> {
         self.runtime()
-            .send_account_command(&aoko_protocol::commands::AccountCommand::restore_session())
+            .request_account_command(&aoko_protocol::commands::AccountCommand::restore_session())
             .ok_or_else(no_link)
     }
 
@@ -216,7 +221,7 @@ impl Core {
     /// # Errors
     /// [`CommandError::INVALID`] when the host or port is not usable, or
     /// [`CommandError::UNAVAILABLE`] when no link is up.
-    pub fn join_server(&self, host: &str, port: u16) -> Result<i32, CommandError> {
+    pub fn join_server(&self, host: &str, port: u16) -> Result<CommandWaiter, CommandError> {
         let address = aoko_protocol::servers::ServerAddress::try_parse_parts(Some(host), port)
             .ok_or_else(|| {
                 CommandError::invalid(format!(
@@ -228,7 +233,7 @@ impl Core {
         let (host, port) = aoko_protocol::servers::try_build_join_request(&address)
             .ok_or_else(|| CommandError::invalid("that address cannot be joined"))?;
         self.runtime()
-            .send_server_command(&host, port)
+            .request_server_command(&host, port)
             .ok_or_else(no_link)
     }
 
@@ -276,6 +281,37 @@ impl Core {
             )));
         }
         Ok(())
+    }
+}
+
+/// Waits for the bridge's answer to a command and turns it into the sentence the UI shows.
+///
+/// This runs off the host's mutex, deliberately: the command registered its waiter under the lock
+/// and the wait itself is up to [`COMMAND_REPLY_TIMEOUT`], which a tick thread, the panic key and
+/// every synchronous command would otherwise queue behind. The caller — an `async` command on
+/// Tauri's blocking pool — owns the wait instead.
+///
+/// The two answers a caller can get that used to be indistinguishable:
+///
+/// * `ok: true` — the bridge started the work, and its own success sentence is what the panel
+///   shows ("Join started. The client is connecting to the server.").
+/// * `ok: false` — the bridge refused (`in_world`, `no_session`, `helper_not_ready`). The sentence
+///   is [`failure_message`]'s mapping of the bridge's code, never the raw reason, because that
+///   reason can carry Java exception text.
+///
+/// # Errors
+/// [`CommandError::UNAVAILABLE`] for a refusal, a timeout, or a link that dropped first: all three
+/// mean "the bridge did not do it", and the message says which.
+pub fn finish_command(waiter: CommandWaiter) -> Result<String, CommandError> {
+    answer(waiter.wait(COMMAND_REPLY_TIMEOUT))
+}
+
+/// The reply-to-answer mapping, split out so a test can drive every branch without waiting.
+fn answer(reply: Result<BridgeCommandResult, CommandReplyError>) -> Result<String, CommandError> {
+    match reply {
+        Ok(result) if result.ok => Ok(result.message()),
+        Ok(result) => Err(CommandError::unavailable(failure_message(&result.error))),
+        Err(error) => Err(CommandError::unavailable(error.message())),
     }
 }
 

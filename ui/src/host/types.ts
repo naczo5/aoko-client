@@ -50,13 +50,13 @@ export interface HostApi {
   listTargets(): Promise<Target[]>;
   injectTarget(pid: number, version: string | null): Promise<Injection>;
   reloadMappings(): Promise<number>;
-  accountGetSession(): Promise<number>;
-  accountRestoreSession(): Promise<number>;
+  accountGetSession(): Promise<string>;
+  accountRestoreSession(): Promise<string>;
   accountList(): Promise<unknown[]>;
   accountSave(row: Record<string, unknown>): Promise<unknown[]>;
   accountRemove(id: string): Promise<unknown[]>;
   accountUse(id: string): Promise<number>;
-  serverJoin(hostName: string, port: number): Promise<number>;
+  serverJoin(hostName: string, port: number): Promise<string>;
   serverList(): Promise<unknown[]>;
   serverSave(row: Record<string, unknown>): Promise<unknown[]>;
   serverRemove(id: string): Promise<unknown[]>;

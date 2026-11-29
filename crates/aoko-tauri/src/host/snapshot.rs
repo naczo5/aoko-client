@@ -92,6 +92,7 @@ impl Core {
             connected: snapshot.connected,
             injected: snapshot.injected,
             version: snapshot.version,
+            capabilities_revision: self.runtime().controller().store().capabilities_revision(),
             state_age_ms: snapshot.state_age_ms,
             gui_open: snapshot.gui_open,
             screen_name: snapshot.screen_name,

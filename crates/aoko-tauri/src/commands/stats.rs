@@ -43,6 +43,7 @@ fn unreachable_state() -> StateEventDto {
         connected: false,
         injected: false,
         version: None,
+        capabilities_revision: 0,
         state_age_ms: None,
         gui_open: false,
         screen_name: None,

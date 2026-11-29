@@ -126,14 +126,14 @@ export const injectTarget = (pid: number, version: string | null): Promise<Injec
 
 export const reloadMappings = (): Promise<number> => invoke(COMMANDS.reloadMappings);
 
-export const accountGetSession = (): Promise<number> => invoke(COMMANDS.accountGetSession);
+export const accountGetSession = (): Promise<string> => invoke(COMMANDS.accountGetSession);
 
-export const accountRestoreSession = (): Promise<number> =>
+export const accountRestoreSession = (): Promise<string> =>
   invoke(COMMANDS.accountRestoreSession);
 
 export const accountList = (): Promise<unknown[]> => invoke(COMMANDS.accountList);
 
-export const serverJoin = (hostName: string, port: number): Promise<number> =>
+export const serverJoin = (hostName: string, port: number): Promise<string> =>
   invoke(COMMANDS.serverJoin, { hostName, port });
 
 export const serverList = (): Promise<unknown[]> => invoke(COMMANDS.serverList);

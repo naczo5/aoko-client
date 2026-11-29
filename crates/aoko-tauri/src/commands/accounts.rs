@@ -5,27 +5,62 @@
 //! `views::file_store` inside `crates/aoko-app` — a crate the Tauri migration deleted. Nothing
 //! writes that file in this build, so those four refuse by name and the UI renders the reason.
 
-use tauri::State;
+use tauri::{AppHandle, Manager};
 
+use crate::host::ops::finish_command;
 use crate::host::Host;
 use crate::ipc::errors::CommandError;
 
-/// Asks the bridge for the live session: `account.getSession`.
+/// Runs one blocking call on the async runtime's blocking pool.
+///
+/// The two session commands wait on the bridge for its correlated `commandResult`, and that wait
+/// must not happen on the main thread or with `Host`'s mutex in hand: the tick thread and every
+/// synchronous command share that mutex, and a bridge that never answers would freeze them. The
+/// `AppHandle` travels into the closure because the `State<'_, Host>` borrows from the command's
+/// arguments and cannot outlive the call.
 ///
 /// # Errors
-/// [`CommandError::UNAVAILABLE`] when no link is up.
+/// [`CommandError::UNAVAILABLE`] when the pool itself failed the task, else whatever the call
+/// refused with.
+async fn offload<T, F>(app: AppHandle, call: F) -> Result<T, CommandError>
+where
+    F: FnOnce(&Host) -> Result<T, CommandError> + Send + 'static,
+    T: Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(move || {
+        let host = app.state::<Host>();
+        call(&host)
+    })
+    .await
+    .map_err(|error| {
+        CommandError::unavailable(format!("the blocking task did not finish: {error}"))
+    })?
+}
+
+/// Asks the bridge for the live session: `account.getSession`.
+///
+/// The reply is awaited, so a refusal (`in_world`, `not_ready`) reaches the caller as the sentence
+/// it is instead of "the frame went out"; the answer's own success sentence — "Signed in as X." —
+/// is what the panel shows.
+///
+/// # Errors
+/// [`CommandError::UNAVAILABLE`] when no link is up, the bridge refused, or it did not answer in
+/// time.
 #[tauri::command]
-pub fn account_get_session(host: State<'_, Host>) -> Result<i32, CommandError> {
-    host.read(|core| core.get_session())
+pub async fn account_get_session(app: AppHandle) -> Result<String, CommandError> {
+    let waiter = offload(app.clone(), |host| host.read(|core| core.get_session())).await?;
+    // No lock is taken while waiting: see this module's `offload`.
+    offload(app, move |_host| finish_command(waiter)).await
 }
 
 /// Restores the account the game launched with: `account.restoreSession`.
 ///
 /// # Errors
-/// [`CommandError::UNAVAILABLE`] when no link is up.
+/// As [`account_get_session`].
 #[tauri::command]
-pub fn account_restore_session(host: State<'_, Host>) -> Result<i32, CommandError> {
-    host.read(|core| core.restore_session())
+pub async fn account_restore_session(app: AppHandle) -> Result<String, CommandError> {
+    let waiter = offload(app.clone(), |host| host.read(|core| core.restore_session())).await?;
+    offload(app, move |_host| finish_command(waiter)).await
 }
 
 /// The saved accounts.

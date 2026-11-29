@@ -149,6 +149,13 @@ export function HostProvider({
   const [error, setError] = useState<CommandError | null>(null);
   const [capturing, setCapturing] = useState<string | null>(null);
   const mounted = useRef(true);
+  // The capability revision the held `bootstrap` document was built from.
+  //
+  // Only that document knows which modules the attached bridge advertises, so a handshake that
+  // lands after it was fetched leaves `Triggerbot` and `AutoTotem` disabled — and `Reload
+  // Mappings` hidden — until something unrelated refetches. The event carries the revision, so
+  // the listener below can refetch the moment it moves.
+  const capabilitiesRevision = useRef<number | null>(null);
 
   const adoptProfile = useCallback((document: ProfileDocument) => {
     setBootstrap((current) => (current === null ? current : { ...current, profile: document }));
@@ -186,6 +193,7 @@ export function HostProvider({
     await run(
       api.bootstrap,
       (value) => {
+        capabilitiesRevision.current = value.state.capabilitiesRevision;
         setBootstrap(value);
         setState(value.state);
       },
@@ -250,6 +258,15 @@ export function HostProvider({
         return;
       }
       setState(event);
+      // A handshake that outran the window's `bootstrap` is the one thing a tick cannot fix on
+      // its own: the support flags live in that document, not in the event, so a modern bridge
+      // that arrived late left `Triggerbot`, `AutoTotem` and `Reload Mappings` disabled for the
+      // session. The revision is the notice — refetch once per advance, never per tick.
+      const seen = capabilitiesRevision.current;
+      if (seen !== null && event.capabilitiesRevision !== seen) {
+        capabilitiesRevision.current = event.capabilitiesRevision;
+        void reload();
+      }
       setBootstrap((current) => {
         if (current === null) {
           return current;

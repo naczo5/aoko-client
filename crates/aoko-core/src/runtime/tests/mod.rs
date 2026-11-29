@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 mod actions;
+mod commands;
 mod state;
 
 mod link;

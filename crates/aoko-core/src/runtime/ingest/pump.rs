@@ -271,9 +271,12 @@ pub(super) fn pump<T: Transport>(
     let mut sent: Option<ConfigFrame> = None;
 
     // The codec's own table, published once on entry: a window that opens before the handshake
-    // asks the same question the decoder would answer, rather than reading an empty list.
+    // asks the same question the decoder would answer, rather than reading an empty list. The
+    // revision moves with every write to this cell, because the flags a `bootstrap` payload
+    // carries are only as current as the moment it was built.
     let capabilities = client.decoder().capabilities().clone();
     *advertised_write(advertised) = capabilities;
+    store.bump_capabilities_revision();
 
     loop {
         // Commands the runtime queued on a transport that cannot be cloned. Drained before the
@@ -330,13 +333,28 @@ pub(super) fn pump<T: Transport>(
                 // `RecordStateNotification` counted.
                 client.diagnostics().record_state_notification();
             }
-            // Command results are decoded and dropped; the command request queue is a later
-            // slice. A capability frame is not: the codec has already applied it to its own
-            // table, so the shared cell is one clone away from being current, and the overlay's
-            // `supported` column reads it through `Runtime::module_supported`.
+            // The answer to one of the runtime's own commands. Correlated by `requestId` through
+            // the store's waiter map, which is the only way a refusal (`in_world`, `no_session`,
+            // `helper_not_ready`) reaches the caller: without it a command could only report that
+            // the line went out, and the Servers tab said `Join sent.` for a refused join.
+            Ok(Pump::Frame(Inbound::CommandResult { request_id, result })) => {
+                let answered = store.pending_commands().resolve(request_id, result);
+                if !answered {
+                    tracing::debug!(
+                        request_id,
+                        "a command result arrived with no waiter; the caller is gone"
+                    );
+                }
+            }
+            // Command results are correlated above, and a capability frame is not dropped either:
+            // the codec has already applied it to its own table, so the shared cell is one clone
+            // away from being current, and the overlay's `supported` column reads it through
+            // `Runtime::module_supported`. The revision moves with it so a window that built its
+            // `bootstrap` before the handshake refetches instead of keeping the legacy flags.
             Ok(Pump::Frame(Inbound::Capabilities(_))) => {
                 let capabilities = client.decoder().capabilities().clone();
                 *advertised_write(advertised) = capabilities;
+                store.bump_capabilities_revision();
             }
             Ok(Pump::Frame(_)) => {}
             Ok(Pump::TooLong) => {
@@ -389,6 +407,7 @@ pub(super) fn pump<T: Transport>(
     // rest of the session (`Runtime::set_client_version`).
     let version = store.version();
     *advertised_write(advertised) = BridgeCapabilities::for_version_fallback(version.as_deref());
+    store.bump_capabilities_revision();
 }
 
 /// Stores an inbound `hudLayout` into the active profile, unless it is the echo of what is there.

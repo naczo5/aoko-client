@@ -21,7 +21,7 @@
 //! measured from the snapshot's own arrival instant, so a clock that jumps cannot
 //! make a stale state look fresh.
 
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -36,6 +36,7 @@ use parking_lot::{MappedRwLockReadGuard, RwLock, RwLockReadGuard, RwLockWriteGua
 
 use crate::clicker::toggles;
 use crate::discord::{self, PresenceInputs, PresenceSnapshot};
+use crate::runtime::commands::PendingCommands;
 
 /// A published state plus the moment it arrived.
 #[derive(Debug, Clone)]
@@ -53,6 +54,21 @@ pub struct StateStore {
     connected: AtomicBool,
     injected: AtomicBool,
     version: RwLock<Option<String>>,
+    /// How many times the advertised capability set has changed.
+    ///
+    /// The bridge's `capabilities` handshake can land after the window's `bootstrap` snapshot was
+    /// built, so a payload that carries the flags without a revision gives the UI no way to notice
+    /// the newer answer: the tab kept the legacy support flags — `Triggerbot` and `AutoTotem`
+    /// disabled — until some unrelated reload. The counter is the notice: every write to what the
+    /// bridge advertises (a `capabilities` frame, the resolved-version fallback, the link's own
+    /// entry and exit) moves it, and the state event carries it so the window can refetch.
+    capabilities_revision: AtomicU64,
+    /// The `requestId`s waiting for a correlated `commandResult`.
+    ///
+    /// Lives here rather than on the runtime because the two halves are on different threads: the
+    /// caller registers and waits, and the bridge reader — which reads the reply — has the
+    /// controller, not the runtime. See [`crate::runtime::commands::PendingCommands`].
+    pending_commands: PendingCommands,
 }
 
 impl StateStore {
@@ -97,8 +113,16 @@ impl StateStore {
     }
 
     /// Whether the bridge link is up.
+    ///
+    /// Clearing it also fails every command waiting for a correlated reply: a link that is gone
+    /// cannot answer, and a waiter that sat out its full timeout would report "the game did not
+    /// answer in time" for a request nobody was ever going to read (see
+    /// [`PendingCommands::fail_all`]).
     pub fn set_connected(&self, connected: bool) {
         self.connected.store(connected, Ordering::Release);
+        if !connected {
+            self.pending_commands.fail_all();
+        }
     }
 
     /// Records that a bridge is attached to the game, which is `GameStateClient.IsInjected`.
@@ -125,6 +149,30 @@ impl StateStore {
     /// Records the injected client version, as the bridge reports it.
     pub fn set_version(&self, version: Option<String>) {
         *self.version.write() = version;
+    }
+
+    /// How many times the advertised capability set has changed, from zero at startup.
+    ///
+    /// Monotonic, and the only comparison the window needs: a value that moved since its
+    /// `bootstrap` document means at least one capability-gated flag in that document is stale.
+    #[must_use]
+    pub fn capabilities_revision(&self) -> u64 {
+        self.capabilities_revision.load(Ordering::Acquire)
+    }
+
+    /// Marks what the bridge advertises as changed, returning the new revision.
+    ///
+    /// Called by every writer of the advertised cell — the bridge reader
+    /// (`crate::runtime::ingest::pump`) and [`crate::runtime::Runtime::set_client_version`] — so the
+    /// count is one per change rather than one per frame.
+    pub fn bump_capabilities_revision(&self) -> u64 {
+        self.capabilities_revision.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    /// The requests waiting for a correlated `commandResult`.
+    #[must_use]
+    pub fn pending_commands(&self) -> &PendingCommands {
+        &self.pending_commands
     }
 
     /// Bridge link state.

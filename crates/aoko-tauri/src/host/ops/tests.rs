@@ -298,3 +298,136 @@ fn a_bare_ipv6_host_and_a_custom_port_are_joined_as_two_fields() {
     let error = core.join_server("::1", 25_566).expect_err("no link");
     assert_eq!(error.code, CommandError::UNAVAILABLE, "{}", error.message);
 }
+
+/// An `ok: true` reply is the panel's sentence, not "sent".
+///
+/// `finish_command` is the half of the join that used to be missing: the waiter is registered
+/// before the line is written, the reader resolves it off the `requestId`, and this is the mapping
+/// from that result to what the tab shows.
+#[test]
+fn an_answered_command_reports_the_bridges_own_sentence() {
+    let accepted = BridgeCommandResult::new(true, Some("join"), None, None, false, false, None);
+    assert_eq!(
+        answer(Ok(accepted)).expect("accepted"),
+        "Join started. The client is connecting to the server."
+    );
+}
+
+/// An `ok: false` reply is `unavailable`, carrying the mapped reason rather than the wire code.
+///
+/// The three refusals a join can hit are all one shape on the wire, and each has its own sentence:
+/// `in_world` means the user has to disconnect first, `no_session` means they have to sign in.
+#[test]
+fn a_refused_command_is_unavailable_with_the_mapped_reason() {
+    for (code, expected) in [
+        (
+            "in_world",
+            "Return to the main menu before switching accounts.",
+        ),
+        (
+            "no_session",
+            "The game has no active session to connect with. Sign in to an account, then retry \
+             the join.",
+        ),
+    ] {
+        let refused =
+            BridgeCommandResult::new(false, Some("join"), None, None, true, true, Some(code));
+        let error = answer(Ok(refused)).expect_err("refused");
+        assert_eq!(error.code, CommandError::UNAVAILABLE, "{code}");
+        assert_eq!(error.message, expected, "{code}");
+        assert_eq!(
+            error.message,
+            failure_message(code),
+            "the protocol's own mapping, not a second copy of the sentences"
+        );
+    }
+}
+
+/// A reply that never came says why, and neither reason is a success.
+#[test]
+fn a_command_without_a_reply_reports_the_protocols_reason() {
+    let timeout = answer(Err(CommandReplyError::Timeout)).expect_err("no answer");
+    assert_eq!(timeout.code, CommandError::UNAVAILABLE);
+    assert_eq!(
+        timeout.message,
+        failure_message(aoko_protocol::command_result::error::TIMEOUT)
+    );
+    assert!(
+        timeout.message.contains("did not answer"),
+        "{}",
+        timeout.message
+    );
+
+    let dropped = answer(Err(CommandReplyError::Disconnected)).expect_err("link gone");
+    assert_eq!(dropped.code, CommandError::UNAVAILABLE);
+    assert_eq!(
+        dropped.message,
+        failure_message(aoko_protocol::command_result::error::CONNECTION_LOST)
+    );
+}
+
+/// The store's registry is what `finish_command` waits on, proved on the real waiter.
+///
+/// The reply is resolved before the wait starts, which is the ordering a loopback bridge can
+/// produce: the answer may already be waiting in the channel when the caller gets to it.
+#[test]
+fn finish_command_returns_what_the_reader_resolved() {
+    let core = Core::headless();
+    let pending = core.runtime().controller().store().pending_commands();
+
+    let waiter = pending.register(11);
+    assert!(pending.resolve(
+        11,
+        BridgeCommandResult::new(
+            true,
+            Some("getSession"),
+            Some("Notch"),
+            None,
+            false,
+            true,
+            None
+        ),
+    ));
+    assert_eq!(
+        finish_command(waiter).expect("answered"),
+        "Signed in as Notch."
+    );
+
+    let waiter = pending.register(12);
+    assert!(pending.resolve(
+        12,
+        BridgeCommandResult::new(
+            false,
+            Some("getSession"),
+            None,
+            None,
+            true,
+            true,
+            Some("in_world")
+        ),
+    ));
+    let error = finish_command(waiter).expect_err("refused");
+    assert_eq!(error.code, CommandError::UNAVAILABLE);
+    assert_eq!(error.message, failure_message("in_world"));
+}
+
+/// A state event carries the capability revision of the payload it describes.
+///
+/// The window refetches `bootstrap` when that number moves, because the module support flags live
+/// there and not in the event: without it, a handshake that landed after the window opened left
+/// `Triggerbot` and `AutoTotem` disabled for the session.
+#[test]
+fn a_state_event_carries_the_capability_revision() {
+    let mut core = Core::headless();
+    let before = core.state(std::time::Instant::now()).capabilities_revision;
+
+    core.runtime_mut().set_client_version(Some("26.1"));
+
+    let after = core.state(std::time::Instant::now()).capabilities_revision;
+    assert_eq!(
+        after,
+        before + 1,
+        "the table the version seeds is a change the event reports"
+    );
+    assert!(core.runtime().module_supported("autototem"));
+}

@@ -97,6 +97,7 @@ export function createMockHost(paletteName = 'Frost Night'): HostApi {
     connected: true,
     injected: true,
     version: '1.21.4',
+    capabilitiesRevision: 1,
     stateAgeMs: 18,
     guiOpen: false,
     screenName: 'Hypixel — Bedwars',
@@ -317,10 +318,10 @@ export function createMockHost(paletteName = 'Frost Night'): HostApi {
       return 1;
     },
     async accountGetSession() {
-      return 41;
+      return 'Signed in as Notch.';
     },
     async accountRestoreSession() {
-      return 42;
+      return 'Restored Notch.';
     },
     async accountList() {
       throw notWired('listing the accounts', STORE_WHY_ACCOUNTS);
@@ -335,7 +336,7 @@ export function createMockHost(paletteName = 'Frost Night'): HostApi {
       throw notWired('switching to the account', STORE_WHY_ACCOUNTS);
     },
     async serverJoin() {
-      return 43;
+      return 'Join started. The client is connecting to the server.';
     },
     async serverList() {
       throw notWired('listing the servers', STORE_WHY_SERVERS);

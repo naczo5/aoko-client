@@ -21,6 +21,14 @@ pub struct StateEventDto {
     pub injected: bool,
     /// The injected client version the bridge reported.
     pub version: Option<String>,
+    /// How many times the advertised capability set has changed.
+    ///
+    /// The bridge's `capabilities` handshake can land after the window's `bootstrap` payload was
+    /// built, and that payload is the only thing that knows which modules the bridge supports: a
+    /// captured `bootstrap.modules` therefore holds the legacy flags — `Triggerbot` and `AutoTotem`
+    /// disabled — until something unrelated refetches it. This counter is the notice that it must:
+    /// the window compares it with the one its payload carries and reloads when it moved.
+    pub capabilities_revision: u64,
     /// Age of the newest state frame; `None` before the first.
     pub state_age_ms: Option<u64>,
     /// A GUI screen is open in the game.
@@ -132,6 +140,7 @@ mod tests {
             connected: true,
             injected: false,
             version: Some("1.8.9".to_owned()),
+            capabilities_revision: 3,
             state_age_ms: Some(12),
             gui_open: false,
             screen_name: None,
@@ -185,6 +194,7 @@ mod tests {
         for key in [
             "atMs",
             "stateAgeMs",
+            "capabilitiesRevision",
             "guiOpen",
             "screenName",
             "modulesOn",
