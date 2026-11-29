@@ -71,6 +71,7 @@
 #include "jni_core/account_command_router.h"
 #include "jni_core/class_hints.h"
 #include "jni_core/text.h"
+#include "jni_core/lookup.h"
 #include "render_backend.h"
 #include "kill_aura_core.h"
 #include "bridge_config.h"
@@ -2144,11 +2145,7 @@ static void EnsureGameProfileCaches(JNIEnv* env, jobject anyPlayerObj) {
     }
 
     if (g_gameProfileClass_121 && !g_gameProfileNameField_121) {
-        const char* fieldNames[] = { "name", nullptr };
-        for (int i = 0; fieldNames[i] && !g_gameProfileNameField_121; ++i) {
-            g_gameProfileNameField_121 = env->GetFieldID(g_gameProfileClass_121, fieldNames[i], "Ljava/lang/String;");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_gameProfileNameField_121 = nullptr; }
-        }
+        lc::EnsureFieldID(env, g_gameProfileClass_121, &g_gameProfileNameField_121, {"name"}, "Ljava/lang/String;");
         if (!g_gameProfileNameField_121) {
             // Last resort: first declared non-static String field on GameProfile.
             jclass cClass = env->FindClass("java/lang/Class");
@@ -2205,12 +2202,7 @@ static void EnsureGameProfileCaches(JNIEnv* env, jobject anyPlayerObj) {
     if (!g_getGameProfile_121 && anyPlayerObj) {
         jclass pCls = env->GetObjectClass(anyPlayerObj);
         if (pCls && !env->ExceptionCheck()) {
-            const char* methodNames[] = { "getGameProfile", "method_7334", "m_36316_", nullptr };
-            for (int i = 0; methodNames[i] && !g_getGameProfile_121; ++i) {
-                g_getGameProfile_121 = env->GetMethodID(pCls, methodNames[i],
-                    "()Lcom/mojang/authlib/GameProfile;");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getGameProfile_121 = nullptr; }
-            }
+            lc::EnsureMethodID(env, pCls, &g_getGameProfile_121, {"getGameProfile", "method_7334", "m_36316_"}, "()Lcom/mojang/authlib/GameProfile;");
 
             if (!g_getGameProfile_121) {
                 jclass cClass = env->FindClass("java/lang/Class");
@@ -2309,30 +2301,11 @@ static void EnsureModernNickHiderConnectionCaches(JNIEnv* env, jobject connectio
     jclass connClass = env->GetObjectClass(connection);
     if (!connClass || env->ExceptionCheck()) { env->ExceptionClear(); return; }
 
-    if (!g_connGetLocalGameProfile_121) {
-        const char* names[] = { "getLocalGameProfile", "getProfile", "method_2879", "m_105144_", nullptr };
-        for (int i = 0; names[i] && !g_connGetLocalGameProfile_121; ++i) {
-            g_connGetLocalGameProfile_121 = env->GetMethodID(connClass, names[i],
-                "()Lcom/mojang/authlib/GameProfile;");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_connGetLocalGameProfile_121 = nullptr; }
-        }
-    }
+    lc::EnsureMethodID(env, connClass, &g_connGetLocalGameProfile_121,
+        {"getLocalGameProfile", "getProfile", "method_2879", "m_105144_"}, "()Lcom/mojang/authlib/GameProfile;");
 
-    if (!g_connGetPlayerInfoByName_121) {
-        const char* names[] = { "getPlayerInfo", "getPlayerListEntry", "method_2874", "m_104949_", nullptr };
-        const char* sigs[] = {
-            "(Ljava/lang/String;)Lnet/minecraft/client/multiplayer/PlayerInfo;",
-            "(Ljava/lang/String;)Lnet/minecraft/client/network/PlayerListEntry;",
-            "(Ljava/lang/String;)Lnet/minecraft/class_640;",
-            nullptr
-        };
-        for (int i = 0; names[i] && !g_connGetPlayerInfoByName_121; ++i) {
-            for (int s = 0; sigs[s] && !g_connGetPlayerInfoByName_121; ++s) {
-                g_connGetPlayerInfoByName_121 = env->GetMethodID(connClass, names[i], sigs[s]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_connGetPlayerInfoByName_121 = nullptr; }
-            }
-        }
-    }
+    lc::EnsureMethodIDAnySig(env, connClass, &g_connGetPlayerInfoByName_121,
+        {"getPlayerInfo", "getPlayerListEntry", "method_2874", "m_104949_"}, {"(Ljava/lang/String;)Lnet/minecraft/client/multiplayer/PlayerInfo;", "(Ljava/lang/String;)Lnet/minecraft/client/network/PlayerListEntry;", "(Ljava/lang/String;)Lnet/minecraft/class_640;"});
     env->DeleteLocalRef(connClass);
 }
 
@@ -2386,12 +2359,8 @@ static jobject GetModernNickHiderTabProfile(JNIEnv* env, const std::string& orig
     if (info) {
         jclass infoClass = env->GetObjectClass(info);
         if (infoClass && !g_playerInfoGetProfile_121) {
-            const char* names[] = { "getProfile", "method_2966", "m_105312_", nullptr };
-            for (int i = 0; names[i] && !g_playerInfoGetProfile_121; ++i) {
-                g_playerInfoGetProfile_121 = env->GetMethodID(infoClass, names[i],
-                    "()Lcom/mojang/authlib/GameProfile;");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_playerInfoGetProfile_121 = nullptr; }
-            }
+            lc::EnsureMethodID(env, infoClass, &g_playerInfoGetProfile_121,
+                {"getProfile", "method_2966", "m_105312_"}, "()Lcom/mojang/authlib/GameProfile;");
         }
         if (g_playerInfoGetProfile_121) {
             tabProfile = env->CallObjectMethod(info, g_playerInfoGetProfile_121);
@@ -2640,21 +2609,8 @@ static int UpdateOverlayPing121(JNIEnv* env) {
     if (!g_getConnectionMethod_121) {
         jclass mcCls = env->GetObjectClass(g_mcInstance);
         if (mcCls) {
-            const char* names[] = { "getConnection", "method_1558", nullptr };
-            const char* sigs[] = {
-                "()Lnet/minecraft/client/multiplayer/ClientPacketListener;",
-                "()Lnet/minecraft/class_634;",
-                nullptr
-            };
-            for (int i = 0; names[i] && !g_getConnectionMethod_121; ++i) {
-                for (int k = 0; sigs[k] && !g_getConnectionMethod_121; ++k) {
-                    g_getConnectionMethod_121 = env->GetMethodID(mcCls, names[i], sigs[k]);
-                    if (env->ExceptionCheck()) {
-                        env->ExceptionClear();
-                        g_getConnectionMethod_121 = nullptr;
-                    }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, mcCls, &g_getConnectionMethod_121,
+                {"getConnection", "method_1558"}, {"()Lnet/minecraft/client/multiplayer/ClientPacketListener;", "()Lnet/minecraft/class_634;"});
             env->DeleteLocalRef(mcCls);
         }
     }
@@ -2719,14 +2675,7 @@ static int UpdateOverlayPing121(JNIEnv* env) {
 
     jclass infoCls = env->GetObjectClass(info);
     if (infoCls && !g_playerInfoGetLatency_121) {
-        const char* names[] = { "getLatency", "method_2959", "m_105295_", nullptr };
-        for (int i = 0; names[i] && !g_playerInfoGetLatency_121; ++i) {
-            g_playerInfoGetLatency_121 = env->GetMethodID(infoCls, names[i], "()I");
-            if (env->ExceptionCheck()) {
-                env->ExceptionClear();
-                g_playerInfoGetLatency_121 = nullptr;
-            }
-        }
+        lc::EnsureMethodID(env, infoCls, &g_playerInfoGetLatency_121, {"getLatency", "method_2959", "m_105295_"}, "()I");
     }
     if (infoCls) env->DeleteLocalRef(infoCls);
 
@@ -3126,19 +3075,8 @@ static void EnsureChestStateDetectionCaches(JNIEnv* env, jobject be) {
     if (be && !g_beGetCachedState_121) {
         jclass beCls = env->GetObjectClass(be);
         if (beCls) {
-            const char* names[] = { "getCachedState", "method_11010", nullptr };
-            const char* sigs[] = {
-                "()Lnet/minecraft/class_2680;",
-                "()Lnet/minecraft/world/level/block/state/BlockState;",
-                "()Lnet/minecraft/block/BlockState;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_beGetCachedState_121; ni++) {
-                for (int si = 0; sigs[si] && !g_beGetCachedState_121; si++) {
-                    g_beGetCachedState_121 = env->GetMethodID(beCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_beGetCachedState_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, beCls, &g_beGetCachedState_121,
+                {"getCachedState", "method_11010"}, {"()Lnet/minecraft/class_2680;", "()Lnet/minecraft/world/level/block/state/BlockState;", "()Lnet/minecraft/block/BlockState;"});
             if (!g_beGetCachedState_121 && g_blockStateClass_121) {
                 g_beGetCachedState_121 = FindZeroArgMethodReturningClass(env, beCls, g_blockStateClass_121, nullptr, nullptr, "()Ljava/lang/Object;");
             }
@@ -3147,30 +3085,16 @@ static void EnsureChestStateDetectionCaches(JNIEnv* env, jobject be) {
     }
 
     if (!g_stateGetBlock_121 && g_blockStateClass_121) {
-        const char* names[] = { "getBlock", "method_26204", nullptr };
-        const char* sigs[] = {
-            "()Lnet/minecraft/class_2248;",
-            "()Lnet/minecraft/world/level/block/Block;",
-            "()Lnet/minecraft/block/Block;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_stateGetBlock_121; ni++) {
-            for (int si = 0; sigs[si] && !g_stateGetBlock_121; si++) {
-                g_stateGetBlock_121 = env->GetMethodID(g_blockStateClass_121, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_stateGetBlock_121 = nullptr; }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, g_blockStateClass_121, &g_stateGetBlock_121,
+            {"getBlock", "method_26204"}, {"()Lnet/minecraft/class_2248;", "()Lnet/minecraft/world/level/block/Block;", "()Lnet/minecraft/block/Block;"});
         if (!g_stateGetBlock_121 && g_blockClass_121) {
             g_stateGetBlock_121 = FindZeroArgMethodReturningClass(env, g_blockStateClass_121, g_blockClass_121, nullptr, nullptr, "()Ljava/lang/Object;");
         }
     }
 
     if (!g_blockGetTranslationKey_121 && g_blockClass_121) {
-        const char* names[] = { "getTranslationKey", "getDescriptionId", "method_9518", nullptr };
-        for (int i = 0; names[i] && !g_blockGetTranslationKey_121; i++) {
-            g_blockGetTranslationKey_121 = env->GetMethodID(g_blockClass_121, names[i], "()Ljava/lang/String;");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockGetTranslationKey_121 = nullptr; }
-        }
+        lc::EnsureMethodID(env, g_blockClass_121, &g_blockGetTranslationKey_121,
+            {"getTranslationKey", "getDescriptionId", "method_9518"}, "()Ljava/lang/String;");
     }
 }
 
@@ -3860,18 +3784,8 @@ static void EnsureReachJni(JNIEnv* env) {
         if (env->ExceptionCheck()) { env->ExceptionClear(); livingEntCls = nullptr; }
     }
     if (livingEntCls) {
-        const char* gaNames[] = { "getAttributes", "method_26827", nullptr };
-        const char* gaSigs[] = {
-            "()Lnet/minecraft/world/entity/ai/attributes/AttributeMap;",
-            "()Lnet/minecraft/class_5131;",
-            nullptr
-        };
-        for (int ni = 0; gaNames[ni] && !g_dynGetAttributes; ni++) {
-            for (int si = 0; gaSigs[si] && !g_dynGetAttributes; si++) {
-                g_dynGetAttributes = env->GetMethodID(livingEntCls, gaNames[ni], gaSigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_dynGetAttributes = nullptr; }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, livingEntCls, &g_dynGetAttributes,
+            {"getAttributes", "method_26827"}, {"()Lnet/minecraft/world/entity/ai/attributes/AttributeMap;", "()Lnet/minecraft/class_5131;"});
         if (!g_dynGetAttributes) g_dynGetAttributes = FindMethodBySignature(env, livingEntCls, "net.minecraft.world.entity.ai.attributes.AttributeMap", 0);
         if (!g_dynGetAttributes) g_dynGetAttributes = FindMethodBySignature(env, livingEntCls, "net.minecraft.class_5131", 0);
         env->DeleteLocalRef(livingEntCls);
@@ -3916,11 +3830,7 @@ static void EnsureReachJni(JNIEnv* env) {
         if (env->ExceptionCheck()) { env->ExceptionClear(); attrInstCls = nullptr; }
     }
     if (attrInstCls) {
-        const char* sbvNames[] = { "setBaseValue", "method_6192", nullptr };
-        for (int ni = 0; sbvNames[ni] && !g_dynSetBaseValue; ni++) {
-            g_dynSetBaseValue = env->GetMethodID(attrInstCls, sbvNames[ni], "(D)V");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_dynSetBaseValue = nullptr; }
-        }
+        lc::EnsureMethodID(env, attrInstCls, &g_dynSetBaseValue, {"setBaseValue", "method_6192"}, "(D)V");
         if (!g_dynSetBaseValue) g_dynSetBaseValue = FindMethodBySignature(env, attrInstCls, "V", 1, "D");
         env->DeleteLocalRef(attrInstCls);
     }
@@ -3932,11 +3842,7 @@ static void EnsureReachJni(JNIEnv* env) {
         if (env->ExceptionCheck()) { env->ExceptionClear(); regEntryCls = nullptr; }
     }
     if (regEntryCls) {
-        const char* toStrNames[] = { "toString", nullptr };
-        for (int ni = 0; toStrNames[ni] && !g_dynRegistryEntryToString; ni++) {
-            g_dynRegistryEntryToString = env->GetMethodID(regEntryCls, toStrNames[ni], "()Ljava/lang/String;");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_dynRegistryEntryToString = nullptr; }
-        }
+        lc::EnsureMethodID(env, regEntryCls, &g_dynRegistryEntryToString, {"toString"}, "()Ljava/lang/String;");
         if (!g_dynRegistryEntryToString) g_dynRegistryEntryToString = FindMethodBySignature(env, regEntryCls, "java.lang.String", 0);
 
         g_dynRegistryEntryMatchesIdentifier = env->GetMethodID(regEntryCls, "is", "(Lnet/minecraft/resources/ResourceLocation;)Z");
@@ -4061,35 +3967,13 @@ static void EnsureVelocityJni(JNIEnv* env, jobject selfObj) {
     jclass playerCls = env->GetObjectClass(selfObj);
     if (!playerCls) return;
 
-    if (!g_getVelocity_121) {
-        const char* names[] = { "getDeltaMovement", "getVelocity", "method_18798", nullptr };
-        const char* sigs[] = { "()Lnet/minecraft/world/phys/Vec3;", "()Lnet/minecraft/class_243;", nullptr };
-        for (int ni = 0; names[ni] && !g_getVelocity_121; ni++) {
-            for (int si = 0; sigs[si] && !g_getVelocity_121; si++) {
-                g_getVelocity_121 = env->GetMethodID(playerCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getVelocity_121 = nullptr; }
-            }
-        }
-    }
+    lc::EnsureMethodIDAnySig(env, playerCls, &g_getVelocity_121,
+        {"getDeltaMovement", "getVelocity", "method_18798"}, {"()Lnet/minecraft/world/phys/Vec3;", "()Lnet/minecraft/class_243;"});
 
-    if (!g_setVelocityVec_121) {
-        const char* names[] = { "setDeltaMovement", "setVelocity", "method_18799", nullptr };
-        const char* sigs[] = { "(Lnet/minecraft/world/phys/Vec3;)V", "(Lnet/minecraft/class_243;)V", nullptr };
-        for (int ni = 0; names[ni] && !g_setVelocityVec_121; ni++) {
-            for (int si = 0; sigs[si] && !g_setVelocityVec_121; si++) {
-                g_setVelocityVec_121 = env->GetMethodID(playerCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_setVelocityVec_121 = nullptr; }
-            }
-        }
-    }
+    lc::EnsureMethodIDAnySig(env, playerCls, &g_setVelocityVec_121,
+        {"setDeltaMovement", "setVelocity", "method_18799"}, {"(Lnet/minecraft/world/phys/Vec3;)V", "(Lnet/minecraft/class_243;)V"});
 
-    if (!g_setVelocityXYZ_121) {
-        const char* names[] = { "setDeltaMovement", "setVelocity", "method_18800", nullptr };
-        for (int ni = 0; names[ni] && !g_setVelocityXYZ_121; ni++) {
-            g_setVelocityXYZ_121 = env->GetMethodID(playerCls, names[ni], "(DDD)V");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_setVelocityXYZ_121 = nullptr; }
-        }
-    }
+    lc::EnsureMethodID(env, playerCls, &g_setVelocityXYZ_121, {"setDeltaMovement", "setVelocity", "method_18800"}, "(DDD)V");
 
     if (!g_hurtTimeField_121) {
         const char* leNames[] = { "net.minecraft.world.entity.LivingEntity", "net.minecraft.class_1309", nullptr };
@@ -4100,11 +3984,7 @@ static void EnsureVelocityJni(JNIEnv* env, jobject selfObj) {
         }
         if (!livingCls) livingCls = playerCls;
 
-        const char* htNames[] = { "hurtTime", "field_6235", "f_20916_", nullptr };
-        for (int i = 0; htNames[i] && !g_hurtTimeField_121; i++) {
-            g_hurtTimeField_121 = env->GetFieldID(livingCls, htNames[i], "I");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_hurtTimeField_121 = nullptr; }
-        }
+        lc::EnsureFieldID(env, livingCls, &g_hurtTimeField_121, {"hurtTime", "field_6235", "f_20916_"}, "I");
 
         if (livingCls != playerCls) env->DeleteLocalRef(livingCls);
     }
@@ -4294,37 +4174,12 @@ static void EnsureSpeedBridgeKeyMethods(JNIEnv* env, jobject key) {
         return;
     }
 
-    if (!g_speedBridgeKeySetPressed_121) {
-        const char* names[] = { "setDown", "setPressed", "method_23481", nullptr };
-        for (int i = 0; names[i] && !g_speedBridgeKeySetPressed_121; i++) {
-            g_speedBridgeKeySetPressed_121 = env->GetMethodID(keyCls, names[i], "(Z)V");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_speedBridgeKeySetPressed_121 = nullptr; }
-        }
-    }
+    lc::EnsureMethodID(env, keyCls, &g_speedBridgeKeySetPressed_121, {"setDown", "setPressed", "method_23481"}, "(Z)V");
 
-    if (!g_speedBridgeKeyIsPressed_121) {
-        const char* names[] = { "isDown", "isPressed", "method_1434", nullptr };
-        for (int i = 0; names[i] && !g_speedBridgeKeyIsPressed_121; i++) {
-            g_speedBridgeKeyIsPressed_121 = env->GetMethodID(keyCls, names[i], "()Z");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_speedBridgeKeyIsPressed_121 = nullptr; }
-        }
-    }
+    lc::EnsureMethodID(env, keyCls, &g_speedBridgeKeyIsPressed_121, {"isDown", "isPressed", "method_1434"}, "()Z");
 
-    if (!g_speedBridgeKeyGetBoundKey_121) {
-        const char* names[] = { "getKey", "getBoundKey", "method_1429", nullptr };
-        const char* sigs[] = {
-            "()Lcom/mojang/blaze3d/platform/InputConstants$Key;",
-            "()Lnet/minecraft/client/util/InputUtil$Key;",
-            "()Lnet/minecraft/class_3675$class_306;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_speedBridgeKeyGetBoundKey_121; ni++) {
-            for (int si = 0; sigs[si] && !g_speedBridgeKeyGetBoundKey_121; si++) {
-                g_speedBridgeKeyGetBoundKey_121 = env->GetMethodID(keyCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_speedBridgeKeyGetBoundKey_121 = nullptr; }
-            }
-        }
-    }
+    lc::EnsureMethodIDAnySig(env, keyCls, &g_speedBridgeKeyGetBoundKey_121,
+        {"getKey", "getBoundKey", "method_1429"}, {"()Lcom/mojang/blaze3d/platform/InputConstants$Key;", "()Lnet/minecraft/client/util/InputUtil$Key;", "()Lnet/minecraft/class_3675$class_306;"});
 
     if (g_speedBridgeKeyGetBoundKey_121 && !g_speedBridgeInputKeyGetCode_121) {
         jobject inputKey = env->CallObjectMethod(key, g_speedBridgeKeyGetBoundKey_121);
@@ -4332,11 +4187,7 @@ static void EnsureSpeedBridgeKeyMethods(JNIEnv* env, jobject key) {
         if (inputKey) {
             jclass inputCls = env->GetObjectClass(inputKey);
             if (inputCls) {
-                const char* names[] = { "getValue", "getCode", "method_1444", nullptr };
-                for (int i = 0; names[i] && !g_speedBridgeInputKeyGetCode_121; i++) {
-                    g_speedBridgeInputKeyGetCode_121 = env->GetMethodID(inputCls, names[i], "()I");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_speedBridgeInputKeyGetCode_121 = nullptr; }
-                }
+                lc::EnsureMethodID(env, inputCls, &g_speedBridgeInputKeyGetCode_121, {"getValue", "getCode", "method_1444"}, "()I");
                 env->DeleteLocalRef(inputCls);
             } else if (env->ExceptionCheck()) {
                 env->ExceptionClear();
@@ -4545,19 +4396,8 @@ static void EnsureSpeedBridgeBlockProbeJni(JNIEnv* env, jobject worldObj, jobjec
     if (worldObj && !g_speedBridgeWorldGetBlockState_121) {
         jclass worldCls = env->GetObjectClass(worldObj);
         if (worldCls) {
-            const char* names[] = { "getBlockState", "method_8320", nullptr };
-            const char* sigs[] = {
-                "(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;",
-                "(Lnet/minecraft/class_2338;)Lnet/minecraft/class_2680;",
-                "(Lnet/minecraft/util/math/BlockPos;)Lnet/minecraft/block/BlockState;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_speedBridgeWorldGetBlockState_121; ni++) {
-                for (int si = 0; sigs[si] && !g_speedBridgeWorldGetBlockState_121; si++) {
-                    g_speedBridgeWorldGetBlockState_121 = env->GetMethodID(worldCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_speedBridgeWorldGetBlockState_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, worldCls, &g_speedBridgeWorldGetBlockState_121,
+                {"getBlockState", "method_8320"}, {"(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;", "(Lnet/minecraft/class_2338;)Lnet/minecraft/class_2680;", "(Lnet/minecraft/util/math/BlockPos;)Lnet/minecraft/block/BlockState;"});
             env->DeleteLocalRef(worldCls);
         } else if (env->ExceptionCheck()) {
             env->ExceptionClear();
@@ -4567,11 +4407,7 @@ static void EnsureSpeedBridgeBlockProbeJni(JNIEnv* env, jobject worldObj, jobjec
     if (stateObj && !g_speedBridgeBlockStateIsAir_121) {
         jclass stateCls = env->GetObjectClass(stateObj);
         if (stateCls) {
-            const char* names[] = { "isAir", "method_26215", nullptr };
-            for (int i = 0; names[i] && !g_speedBridgeBlockStateIsAir_121; i++) {
-                g_speedBridgeBlockStateIsAir_121 = env->GetMethodID(stateCls, names[i], "()Z");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_speedBridgeBlockStateIsAir_121 = nullptr; }
-            }
+            lc::EnsureMethodID(env, stateCls, &g_speedBridgeBlockStateIsAir_121, {"isAir", "method_26215"}, "()Z");
             env->DeleteLocalRef(stateCls);
         } else if (env->ExceptionCheck()) {
             env->ExceptionClear();
@@ -4735,19 +4571,8 @@ static void EnsurePixelPartyJni(JNIEnv* env) {
         }
     }
     if (g_blockItemClass_121 && !g_blockItemGetBlock_121) {
-        const char* names[] = { "getBlock", "method_7711", nullptr };
-        const char* sigs[] = {
-            "()Lnet/minecraft/world/level/block/Block;",
-            "()Lnet/minecraft/class_2248;",
-            "()Lnet/minecraft/block/Block;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_blockItemGetBlock_121; ni++) {
-            for (int si = 0; sigs[si] && !g_blockItemGetBlock_121; si++) {
-                g_blockItemGetBlock_121 = env->GetMethodID(g_blockItemClass_121, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockItemGetBlock_121 = nullptr; }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, g_blockItemClass_121, &g_blockItemGetBlock_121,
+            {"getBlock", "method_7711"}, {"()Lnet/minecraft/world/level/block/Block;", "()Lnet/minecraft/class_2248;", "()Lnet/minecraft/block/Block;"});
         if (!g_blockItemGetBlock_121 && g_blockClass_121) {
             g_blockItemGetBlock_121 = FindZeroArgMethodReturningClass(env, g_blockItemClass_121, g_blockClass_121, nullptr, nullptr, "()Ljava/lang/Object;");
         }
@@ -4775,16 +4600,8 @@ static bool ResolveHeldTerracottaBlock(JNIEnv* env, jobject player,
     static jmethodID s_getMainHand = nullptr;
     jclass plCls = env->GetObjectClass(player);
     if (!plCls) return false;
-    if (!s_getMainHand) {
-        const char* names[] = { "getMainHandItem", "getMainHandStack", "method_6047", nullptr };
-        const char* sigs[] = { "()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;", nullptr };
-        for (int ni = 0; names[ni] && !s_getMainHand; ni++) {
-            for (int si = 0; sigs[si] && !s_getMainHand; si++) {
-                s_getMainHand = env->GetMethodID(plCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); s_getMainHand = nullptr; }
-            }
-        }
-    }
+    lc::EnsureMethodIDAnySig(env, plCls, &s_getMainHand,
+        {"getMainHandItem", "getMainHandStack", "method_6047"}, {"()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;"});
     env->DeleteLocalRef(plCls);
     if (!s_getMainHand) return false;
 
@@ -4797,20 +4614,8 @@ static bool ResolveHeldTerracottaBlock(JNIEnv* env, jobject player,
     static jmethodID s_getItem = nullptr;
     jclass stCls = env->GetObjectClass(stackObj);
     if (stCls) {
-        if (!s_getItem) {
-            const char* names[] = { "getItem", "method_7909", nullptr };
-            const char* sigs[] = {
-                "()Lnet/minecraft/world/item/Item;",
-                "()Lnet/minecraft/class_1792;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !s_getItem; ni++) {
-                for (int si = 0; sigs[si] && !s_getItem; si++) {
-                    s_getItem = env->GetMethodID(stCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); s_getItem = nullptr; }
-                }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, stCls, &s_getItem,
+            {"getItem", "method_7909"}, {"()Lnet/minecraft/world/item/Item;", "()Lnet/minecraft/class_1792;"});
         env->DeleteLocalRef(stCls);
     }
     if (!s_getItem) { env->DeleteLocalRef(stackObj); return false; }
@@ -5246,24 +5051,8 @@ static void EnsureAutoTotemJni(JNIEnv* env) {
                 if (env->ExceptionCheck()) { env->ExceptionClear(); modeCls = nullptr; }
             }
             if (modeCls) {
-                const char* methodNames[] = {
-                    "handleContainerClick", "handleContainerInput",
-                    "method_2906", "method_2907", "handleClick", nullptr
-                };
-                const char* clickSigs[] = {
-                    "(IIILnet/minecraft/world/inventory/ContainerInput;Lnet/minecraft/world/entity/player/Player;)V",
-                    "(IIILnet/minecraft/world/inventory/ClickAction;Lnet/minecraft/world/entity/player/Player;)V",
-                    "(IIILnet/minecraft/world/inventory/ClickType;Lnet/minecraft/world/entity/player/Player;)V",
-                    "(IIILnet/minecraft/class_1713;Lnet/minecraft/class_1657;)V",
-                    "(IIILnet/minecraft/class_1713;Lnet/minecraft/class_1309;)V",
-                    nullptr
-                };
-                for (int ni = 0; methodNames[ni] && !g_handleContainerInput_121; ni++) {
-                    for (int si = 0; clickSigs[si] && !g_handleContainerInput_121; si++) {
-                        g_handleContainerInput_121 = env->GetMethodID(modeCls, methodNames[ni], clickSigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_handleContainerInput_121 = nullptr; }
-                    }
-                }
+                lc::EnsureMethodIDAnySig(env, modeCls, &g_handleContainerInput_121,
+                    {"handleContainerClick", "handleContainerInput", "method_2906", "method_2907", "handleClick"}, {"(IIILnet/minecraft/world/inventory/ContainerInput;Lnet/minecraft/world/entity/player/Player;)V", "(IIILnet/minecraft/world/inventory/ClickAction;Lnet/minecraft/world/entity/player/Player;)V", "(IIILnet/minecraft/world/inventory/ClickType;Lnet/minecraft/world/entity/player/Player;)V", "(IIILnet/minecraft/class_1713;Lnet/minecraft/class_1657;)V", "(IIILnet/minecraft/class_1713;Lnet/minecraft/class_1309;)V"});
                 env->DeleteLocalRef(modeCls);
             }
         }
@@ -5271,18 +5060,8 @@ static void EnsureAutoTotemJni(JNIEnv* env) {
 
     // Resolve Player.getInventory() -> Inventory
     if (!g_getInventory_121 && g_playerEntityClass_121) {
-        const char* names[] = { "getInventory", "method_31548", nullptr };
-        const char* sigs[] = {
-            "()Lnet/minecraft/class_1661;",
-            "()Lnet/minecraft/world/entity/player/Inventory;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_getInventory_121; ni++) {
-            for (int si = 0; sigs[si] && !g_getInventory_121; si++) {
-                g_getInventory_121 = env->GetMethodID(g_playerEntityClass_121, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getInventory_121 = nullptr; }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, g_playerEntityClass_121, &g_getInventory_121,
+            {"getInventory", "method_31548"}, {"()Lnet/minecraft/class_1661;", "()Lnet/minecraft/world/entity/player/Inventory;"});
     }
 
     // Resolve Inventory methods
@@ -5299,23 +5078,9 @@ static void EnsureAutoTotemJni(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); invCls = nullptr; }
         }
         if (invCls) {
-            if (!g_inventoryGetItem_121) {
-                const char* names[] = { "getItem", "method_5438", nullptr };
-                const char* sigs[] = { "(I)Lnet/minecraft/class_1799;", "(I)Lnet/minecraft/world/item/ItemStack;", nullptr };
-                for (int ni = 0; names[ni] && !g_inventoryGetItem_121; ni++) {
-                    for (int si = 0; sigs[si] && !g_inventoryGetItem_121; si++) {
-                        g_inventoryGetItem_121 = env->GetMethodID(invCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_inventoryGetItem_121 = nullptr; }
-                    }
-                }
-            }
-            if (!g_inventoryGetContainerSize_121) {
-                const char* names[] = { "getContainerSize", "method_5439", nullptr };
-                for (int i = 0; names[i] && !g_inventoryGetContainerSize_121; i++) {
-                    g_inventoryGetContainerSize_121 = env->GetMethodID(invCls, names[i], "()I");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_inventoryGetContainerSize_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, invCls, &g_inventoryGetItem_121,
+                {"getItem", "method_5438"}, {"(I)Lnet/minecraft/class_1799;", "(I)Lnet/minecraft/world/item/ItemStack;"});
+            lc::EnsureMethodID(env, invCls, &g_inventoryGetContainerSize_121, {"getContainerSize", "method_5439"}, "()I");
             env->DeleteLocalRef(invCls);
         }
     }
@@ -5333,18 +5098,8 @@ static void EnsureAutoTotemJni(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); stackCls = nullptr; }
         }
         if (stackCls) {
-            const char* names[] = { "getItem", "method_7909", nullptr };
-            const char* sigs[] = {
-                "()Lnet/minecraft/class_1792;",
-                "()Lnet/minecraft/world/item/Item;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_itemStackGetItem_121; ni++) {
-                for (int si = 0; sigs[si] && !g_itemStackGetItem_121; si++) {
-                    g_itemStackGetItem_121 = env->GetMethodID(stackCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetItem_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, stackCls, &g_itemStackGetItem_121,
+                {"getItem", "method_7909"}, {"()Lnet/minecraft/class_1792;", "()Lnet/minecraft/world/item/Item;"});
             env->DeleteLocalRef(stackCls);
         }
     }
@@ -5422,34 +5177,10 @@ static void EnsureAutoTotemJni(JNIEnv* env) {
             if (p) { playerCls = env->GetObjectClass(p); env->DeleteLocalRef(p); }
         }
         if (playerCls) {
-            if (!g_getOffhandItem_121) {
-                const char* names[] = { "getOffhandItem", "method_6079", nullptr };
-                const char* sigs[] = {
-                    "()Lnet/minecraft/class_1799;",
-                    "()Lnet/minecraft/world/item/ItemStack;",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_getOffhandItem_121; ni++) {
-                    for (int si = 0; sigs[si] && !g_getOffhandItem_121; si++) {
-                        g_getOffhandItem_121 = env->GetMethodID(playerCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_getOffhandItem_121 = nullptr; }
-                    }
-                }
-            }
-            if (!g_getItemBySlot_121) {
-                const char* names[] = { "getItemBySlot", "method_6112", nullptr };
-                const char* sigs[] = {
-                    "(Lnet/minecraft/class_1304;)Lnet/minecraft/class_1799;",
-                    "(Lnet/minecraft/world/entity/EquipmentSlot;)Lnet/minecraft/world/item/ItemStack;",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_getItemBySlot_121; ni++) {
-                    for (int si = 0; sigs[si] && !g_getItemBySlot_121; si++) {
-                        g_getItemBySlot_121 = env->GetMethodID(playerCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_getItemBySlot_121 = nullptr; }
-                    }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, playerCls, &g_getOffhandItem_121,
+                {"getOffhandItem", "method_6079"}, {"()Lnet/minecraft/class_1799;", "()Lnet/minecraft/world/item/ItemStack;"});
+            lc::EnsureMethodIDAnySig(env, playerCls, &g_getItemBySlot_121,
+                {"getItemBySlot", "method_6112"}, {"(Lnet/minecraft/class_1304;)Lnet/minecraft/class_1799;", "(Lnet/minecraft/world/entity/EquipmentSlot;)Lnet/minecraft/world/item/ItemStack;"});
             if (!g_isFallFlying_121) {
                 const char* names[] = { "isFallFlying", "method_7325", nullptr };
                 g_isFallFlying_121 = env->GetMethodID(playerCls, names[0], "()Z");
@@ -5668,18 +5399,8 @@ static void EnsureAntiDebuffJni(JNIEnv* env) {
         }
         if (leCls) {
             // Yarn intermediary first, then Mojmap.
-            const char* mNames[] = { "method_6016", "removeEffect", nullptr };
-            const char* mSigs[]  = {
-                "(Lnet/minecraft/class_6880;)Z",   // Yarn RegistryEntry<StatusEffect>
-                "(Lnet/minecraft/core/Holder;)Z",  // Mojmap Holder<MobEffect>
-                nullptr
-            };
-            for (int ni = 0; mNames[ni] && !g_removeEffect_121; ni++) {
-                for (int si = 0; mSigs[si] && !g_removeEffect_121; si++) {
-                    g_removeEffect_121 = env->GetMethodID(leCls, mNames[ni], mSigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_removeEffect_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, leCls, &g_removeEffect_121,
+                {"method_6016", "removeEffect"}, {"(Lnet/minecraft/class_6880;)Z", "(Lnet/minecraft/core/Holder;)Z"});
             env->DeleteLocalRef(leCls);
         }
     }
@@ -5698,20 +5419,8 @@ static void EnsureAntiDebuffJni(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); leCls = nullptr; }
         }
         if (leCls) {
-            const char* names[] = {
-                "method_6059", "hasEffect", "hasStatusEffect", "m_21023_", nullptr
-            };
-            const char* sigs[] = {
-                "(Lnet/minecraft/class_6880;)Z",
-                "(Lnet/minecraft/core/Holder;)Z",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_hasEffect_121; ni++) {
-                for (int si = 0; sigs[si] && !g_hasEffect_121; si++) {
-                    g_hasEffect_121 = env->GetMethodID(leCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_hasEffect_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, leCls, &g_hasEffect_121,
+                {"method_6059", "hasEffect", "hasStatusEffect", "m_21023_"}, {"(Lnet/minecraft/class_6880;)Z", "(Lnet/minecraft/core/Holder;)Z"});
             env->DeleteLocalRef(leCls);
         }
     }
@@ -6705,18 +6414,10 @@ static void EnsureModernTntClass(JNIEnv* env) {
         }
     }
     if (g_tntClass_121 && !g_tntGetFuse_121) {
-        const char* mNames[] = { "method_6938", "getFuse", "m_32067_", nullptr };
-        for (int i = 0; mNames[i] && !g_tntGetFuse_121; ++i) {
-            g_tntGetFuse_121 = env->GetMethodID(g_tntClass_121, mNames[i], "()I");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_tntGetFuse_121 = nullptr; }
-        }
+        lc::EnsureMethodID(env, g_tntClass_121, &g_tntGetFuse_121, {"method_6938", "getFuse", "m_32067_"}, "()I");
     }
     if (g_tntClass_121 && !g_tntFuseField_121) {
-        const char* fNames[] = { "field_7218", "fuse", "f_32048_", nullptr };
-        for (int i = 0; fNames[i] && !g_tntFuseField_121; ++i) {
-            g_tntFuseField_121 = env->GetFieldID(g_tntClass_121, fNames[i], "I");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_tntFuseField_121 = nullptr; }
-        }
+        lc::EnsureFieldID(env, g_tntClass_121, &g_tntFuseField_121, {"field_7218", "fuse", "f_32048_"}, "I");
     }
 }
 
@@ -6735,11 +6436,8 @@ static void UpdateTntScan121(JNIEnv* env, const Config& cfg) {
     if (!g_clientWorldGetEntities_121) {
         jclass worldCls = env->GetObjectClass(world);
         if (worldCls) {
-            const char* names[] = { "method_18112", "getEntities", "entitiesForRendering", "m_104812_", nullptr };
-            for (int i = 0; names[i] && !g_clientWorldGetEntities_121; ++i) {
-                g_clientWorldGetEntities_121 = env->GetMethodID(worldCls, names[i], "()Ljava/lang/Iterable;");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_clientWorldGetEntities_121 = nullptr; }
-            }
+            lc::EnsureMethodID(env, worldCls, &g_clientWorldGetEntities_121,
+                {"method_18112", "getEntities", "entitiesForRendering", "m_104812_"}, "()Ljava/lang/Iterable;");
             env->DeleteLocalRef(worldCls);
         }
     }
@@ -7220,15 +6918,8 @@ static void EnsureBlockPosCache(JNIEnv* env, jobject beObj) {
         jclass beCls = env->GetObjectClass(beObj);
         if (beCls) {
             // Mojmap: getBlockPos, Yarn: getPos/method_11014
-            const char* mNames[] = { "getBlockPos", "getPos", "method_11014", "f_58858_", nullptr };
-            for (int i = 0; mNames[i] && !g_beGetPos_121; i++) {
-                g_beGetPos_121 = env->GetMethodID(beCls, mNames[i], "()Lnet/minecraft/core/BlockPos;");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_beGetPos_121 = nullptr; }
-                if (!g_beGetPos_121) {
-                    g_beGetPos_121 = env->GetMethodID(beCls, mNames[i], "()Lnet/minecraft/class_2338;");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_beGetPos_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, beCls, &g_beGetPos_121,
+                {"getBlockPos", "getPos", "method_11014", "f_58858_"}, {"()Lnet/minecraft/core/BlockPos;", "()Lnet/minecraft/class_2338;"});
             env->DeleteLocalRef(beCls);
         }
     }
@@ -7248,22 +6939,9 @@ static void EnsureBlockPosCache(JNIEnv* env, jobject beObj) {
             g_blockPosClass_121 = (jclass)env->NewGlobalRef(bp);
             env->DeleteLocalRef(bp);
             
-            const char* xNames[] = { "x", "field_11175", "field_13358", "f_123290_", nullptr };
-            const char* yNames[] = { "y", "field_11174", "field_13357", "f_123291_", nullptr };
-            const char* zNames[] = { "z", "field_11173", "field_11172", "field_13359", "f_123292_", nullptr };
-
-            for (int i = 0; xNames[i] && !g_blockPosX_121; i++) {
-                g_blockPosX_121 = env->GetFieldID(g_blockPosClass_121, xNames[i], "I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockPosX_121 = nullptr; }
-            }
-            for (int i = 0; yNames[i] && !g_blockPosY_121; i++) {
-                g_blockPosY_121 = env->GetFieldID(g_blockPosClass_121, yNames[i], "I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockPosY_121 = nullptr; }
-            }
-            for (int i = 0; zNames[i] && !g_blockPosZ_121; i++) {
-                g_blockPosZ_121 = env->GetFieldID(g_blockPosClass_121, zNames[i], "I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockPosZ_121 = nullptr; }
-            }
+            lc::EnsureFieldID(env, g_blockPosClass_121, &g_blockPosX_121, {"x", "field_11175", "field_13358", "f_123290_"}, "I");
+            lc::EnsureFieldID(env, g_blockPosClass_121, &g_blockPosY_121, {"y", "field_11174", "field_13357", "f_123291_"}, "I");
+            lc::EnsureFieldID(env, g_blockPosClass_121, &g_blockPosZ_121, {"z", "field_11173", "field_11172", "field_13359", "f_123292_"}, "I");
 
             if (!g_blockPosX_121 || !g_blockPosY_121 || !g_blockPosZ_121) {
                 const char* v3iNames[] = { "net.minecraft.core.Vec3i", "net.minecraft.class_2382", "net.minecraft.util.math.Vec3i", nullptr };
@@ -7277,18 +6955,9 @@ static void EnsureBlockPosCache(JNIEnv* env, jobject beObj) {
                     }
                 }
                 if (vec3iCls) {
-                    for (int i = 0; xNames[i] && !g_blockPosX_121; i++) {
-                        g_blockPosX_121 = env->GetFieldID(vec3iCls, xNames[i], "I");
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockPosX_121 = nullptr; }
-                    }
-                    for (int i = 0; yNames[i] && !g_blockPosY_121; i++) {
-                        g_blockPosY_121 = env->GetFieldID(vec3iCls, yNames[i], "I");
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockPosY_121 = nullptr; }
-                    }
-                    for (int i = 0; zNames[i] && !g_blockPosZ_121; i++) {
-                        g_blockPosZ_121 = env->GetFieldID(vec3iCls, zNames[i], "I");
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockPosZ_121 = nullptr; }
-                    }
+                    lc::EnsureFieldID(env, vec3iCls, &g_blockPosX_121, {"x", "field_11175", "field_13358", "f_123290_"}, "I");
+                    lc::EnsureFieldID(env, vec3iCls, &g_blockPosY_121, {"y", "field_11174", "field_13357", "f_123291_"}, "I");
+                    lc::EnsureFieldID(env, vec3iCls, &g_blockPosZ_121, {"z", "field_11173", "field_11172", "field_13359", "f_123292_"}, "I");
                     env->DeleteLocalRef(vec3iCls);
                 }
             }
@@ -7360,27 +7029,9 @@ static void EnsureBlockPosCache(JNIEnv* env, jobject beObj) {
 
     // BlockPos coordinate methods fallback
     if (g_blockPosClass_121) {
-        if (!g_blockPosGetX_121) {
-            const char* names[] = { "getX", "method_4900", nullptr };
-            for (int i = 0; names[i] && !g_blockPosGetX_121; i++) {
-                g_blockPosGetX_121 = env->GetMethodID(g_blockPosClass_121, names[i], "()I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockPosGetX_121 = nullptr; }
-            }
-        }
-        if (!g_blockPosGetY_121) {
-            const char* names[] = { "getY", "method_4898", nullptr };
-            for (int i = 0; names[i] && !g_blockPosGetY_121; i++) {
-                g_blockPosGetY_121 = env->GetMethodID(g_blockPosClass_121, names[i], "()I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockPosGetY_121 = nullptr; }
-            }
-        }
-        if (!g_blockPosGetZ_121) {
-            const char* names[] = { "getZ", "method_4896", nullptr };
-            for (int i = 0; names[i] && !g_blockPosGetZ_121; i++) {
-                g_blockPosGetZ_121 = env->GetMethodID(g_blockPosClass_121, names[i], "()I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockPosGetZ_121 = nullptr; }
-            }
-        }
+        lc::EnsureMethodID(env, g_blockPosClass_121, &g_blockPosGetX_121, {"getX", "method_4900"}, "()I");
+        lc::EnsureMethodID(env, g_blockPosClass_121, &g_blockPosGetY_121, {"getY", "method_4898"}, "()I");
+        lc::EnsureMethodID(env, g_blockPosClass_121, &g_blockPosGetZ_121, {"getZ", "method_4896"}, "()I");
     }
 
     static bool s_bpDiag = false;
@@ -7622,28 +7273,9 @@ static bool ResolveModernChestStealerSlotMappings(JNIEnv* env, jobject slotObj) 
         const char* names[] = { "y", "yDisplayPosition", "field_7872", "f_40222_", nullptr };
         g_chestStealerSlotYField_121 = TryGetFieldAny121(env, slotCls, names, intSigs);
     }
-    if (!g_chestStealerSlotHasStackMethod_121) {
-        const char* names[] = { "hasStack", "hasItem", "method_7681", "m_6657_", nullptr };
-        for (int i = 0; names[i] && !g_chestStealerSlotHasStackMethod_121; i++) {
-            g_chestStealerSlotHasStackMethod_121 = env->GetMethodID(slotCls, names[i], "()Z");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_chestStealerSlotHasStackMethod_121 = nullptr; }
-        }
-    }
-    if (!g_chestStealerSlotGetStackMethod_121) {
-        const char* names[] = { "getItem", "getStack", "method_7677", "m_7993_", nullptr };
-        const char* sigs[] = {
-            "()Lnet/minecraft/world/item/ItemStack;",
-            "()Lnet/minecraft/class_1799;",
-            "()Lnet/minecraft/item/ItemStack;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_chestStealerSlotGetStackMethod_121; ni++) {
-            for (int si = 0; sigs[si] && !g_chestStealerSlotGetStackMethod_121; si++) {
-                g_chestStealerSlotGetStackMethod_121 = env->GetMethodID(slotCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_chestStealerSlotGetStackMethod_121 = nullptr; }
-            }
-        }
-    }
+    lc::EnsureMethodID(env, slotCls, &g_chestStealerSlotHasStackMethod_121, {"hasStack", "hasItem", "method_7681", "m_6657_"}, "()Z");
+    lc::EnsureMethodIDAnySig(env, slotCls, &g_chestStealerSlotGetStackMethod_121,
+        {"getItem", "getStack", "method_7677", "m_7993_"}, {"()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;", "()Lnet/minecraft/item/ItemStack;"});
     env->DeleteLocalRef(slotCls);
     return g_chestStealerSlotIdField_121 && g_chestStealerSlotXField_121 &&
         g_chestStealerSlotYField_121 && g_chestStealerSlotHasStackMethod_121;
@@ -7655,23 +7287,11 @@ static bool ResolveModernItemStackCustomNameMappings(JNIEnv* env, jclass stackCl
 
     // 26.x removed ItemStack.hasCustomName(); getCustomName() returns a nullable
     // Component instead. Try that accessor first so 26.1+ keeps the custom-item check.
-    const char* getSigs[] = {
-        "()Lnet/minecraft/network/chat/Component;",
-        "()Lnet/minecraft/text/Text;",
-        "()Lnet/minecraft/class_2561;",
-        nullptr
-    };
-    for (int i = 0; getSigs[i] && !g_itemStackGetCustomName_121; i++) {
-        g_itemStackGetCustomName_121 = env->GetMethodID(stackCls, "getCustomName", getSigs[i]);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetCustomName_121 = nullptr; }
-    }
+    lc::EnsureMethodIDAnySig(env, stackCls, &g_itemStackGetCustomName_121,
+        {"getCustomName"}, {"()Lnet/minecraft/network/chat/Component;", "()Lnet/minecraft/text/Text;", "()Lnet/minecraft/class_2561;"});
 
     if (!g_itemStackGetCustomName_121) {
-        const char* names[] = { "hasCustomName", "method_7986", "m_41784_", nullptr };
-        for (int i = 0; names[i] && !g_itemStackHasCustomName_121; i++) {
-            g_itemStackHasCustomName_121 = env->GetMethodID(stackCls, names[i], "()Z");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackHasCustomName_121 = nullptr; }
-        }
+        lc::EnsureMethodID(env, stackCls, &g_itemStackHasCustomName_121, {"hasCustomName", "method_7986", "m_41784_"}, "()Z");
     }
 
     return g_itemStackGetCustomName_121 || g_itemStackHasCustomName_121;
@@ -8028,19 +7648,8 @@ static bool EnsureRefillItemMappings121(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); stackCls = nullptr; }
         }
         if (stackCls) {
-            const char* names[] = { "getItem", "method_7909", "m_41720_", nullptr };
-            const char* sigs[] = {
-                "()Lnet/minecraft/class_1792;",
-                "()Lnet/minecraft/world/item/Item;",
-                "()Lnet/minecraft/item/Item;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_itemStackGetItem_121; ni++) {
-                for (int si = 0; si < 3 && sigs[si] && !g_itemStackGetItem_121; si++) {
-                    g_itemStackGetItem_121 = env->GetMethodID(stackCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetItem_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, stackCls, &g_itemStackGetItem_121,
+                {"getItem", "method_7909", "m_41720_"}, {"()Lnet/minecraft/class_1792;", "()Lnet/minecraft/world/item/Item;", "()Lnet/minecraft/item/Item;"});
             env->DeleteLocalRef(stackCls);
         }
     }
@@ -8080,19 +7689,8 @@ static bool EnsureRefillItemMappings121(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); itemCls = nullptr; }
         }
         if (itemCls) {
-            const char* names[] = { "getDescriptionId", "getTranslationKey", "method_7876", "m_5671_", nullptr };
-            const char* sigs[] = {
-                "(Lnet/minecraft/class_1799;)Ljava/lang/String;",
-                "(Lnet/minecraft/world/item/ItemStack;)Ljava/lang/String;",
-                "(Lnet/minecraft/item/ItemStack;)Ljava/lang/String;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_itemGetDescriptionIdWithStack_121; ni++) {
-                for (int si = 0; sigs[si] && !g_itemGetDescriptionIdWithStack_121; si++) {
-                    g_itemGetDescriptionIdWithStack_121 = env->GetMethodID(itemCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemGetDescriptionIdWithStack_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, itemCls, &g_itemGetDescriptionIdWithStack_121,
+                {"getDescriptionId", "getTranslationKey", "method_7876", "m_5671_"}, {"(Lnet/minecraft/class_1799;)Ljava/lang/String;", "(Lnet/minecraft/world/item/ItemStack;)Ljava/lang/String;", "(Lnet/minecraft/item/ItemStack;)Ljava/lang/String;"});
             env->DeleteLocalRef(itemCls);
         }
     }
@@ -8140,19 +7738,8 @@ static bool EnsureRefillItemMappings121(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); stackCls = nullptr; }
         }
         if (stackCls) {
-            const char* names[] = { "get", "method_57353", "m_323215_", nullptr };
-            const char* sigs[] = {
-                "(Lnet/minecraft/class_9331;)Ljava/lang/Object;",
-                "(Lnet/minecraft/core/component/DataComponentType;)Ljava/lang/Object;",
-                "(Lnet/minecraft/component/ComponentType;)Ljava/lang/Object;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_itemStackGetComponent_121; ni++) {
-                for (int si = 0; si < 3 && sigs[si] && !g_itemStackGetComponent_121; si++) {
-                    g_itemStackGetComponent_121 = env->GetMethodID(stackCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetComponent_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, stackCls, &g_itemStackGetComponent_121,
+                {"get", "method_57353", "m_323215_"}, {"(Lnet/minecraft/class_9331;)Ljava/lang/Object;", "(Lnet/minecraft/core/component/DataComponentType;)Ljava/lang/Object;", "(Lnet/minecraft/component/ComponentType;)Ljava/lang/Object;"});
             env->DeleteLocalRef(stackCls);
         }
     }
@@ -8171,19 +7758,8 @@ static bool EnsureRefillItemMappings121(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); stackCls = nullptr; }
         }
         if (stackCls) {
-            const char* names[] = { "getHoverName", "getName", "method_7864", "m_41786_", nullptr };
-            const char* sigs[] = {
-                "()Lnet/minecraft/class_2561;",
-                "()Lnet/minecraft/network/chat/Component;",
-                "()Lnet/minecraft/text/Text;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_itemStackGetHoverName_121; ni++) {
-                for (int si = 0; sigs[si] && !g_itemStackGetHoverName_121; si++) {
-                    g_itemStackGetHoverName_121 = env->GetMethodID(stackCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetHoverName_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, stackCls, &g_itemStackGetHoverName_121,
+                {"getHoverName", "getName", "method_7864", "m_41786_"}, {"()Lnet/minecraft/class_2561;", "()Lnet/minecraft/network/chat/Component;", "()Lnet/minecraft/text/Text;"});
             env->DeleteLocalRef(stackCls);
         }
     }
@@ -8200,12 +7776,7 @@ static bool EnsureRefillItemMappings121(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); compCls = nullptr; }
         }
         if (compCls) {
-            const char* names[] = { "getString", "method_10851", "m_130675_", nullptr };
-            const char* sigs[] = { "()Ljava/lang/String;", nullptr };
-            for (int ni = 0; names[ni] && !g_componentGetString_121; ni++) {
-                g_componentGetString_121 = env->GetMethodID(compCls, names[ni], sigs[0]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_componentGetString_121 = nullptr; }
-            }
+            lc::EnsureMethodIDAnySig(env, compCls, &g_componentGetString_121, {"getString", "method_10851", "m_130675_"}, {"()Ljava/lang/String;"});
             env->DeleteLocalRef(compCls);
         }
     }
@@ -8224,12 +7795,8 @@ static bool EnsureRefillItemMappings121(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); stackCls = nullptr; }
         }
         if (stackCls) {
-            const char* names[] = { "getTranslationKey", "getDescriptionId", "method_7866", "m_41603_", nullptr };
-            const char* sigs[] = { "()Ljava/lang/String;", nullptr };
-            for (int ni = 0; names[ni] && !g_itemStackGetTranslationKey_121; ni++) {
-                g_itemStackGetTranslationKey_121 = env->GetMethodID(stackCls, names[ni], sigs[0]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetTranslationKey_121 = nullptr; }
-            }
+            lc::EnsureMethodIDAnySig(env, stackCls, &g_itemStackGetTranslationKey_121,
+                {"getTranslationKey", "getDescriptionId", "method_7866", "m_41603_"}, {"()Ljava/lang/String;"});
             env->DeleteLocalRef(stackCls);
         }
     }
@@ -9032,34 +8599,16 @@ static void EnsureBlockEspSectionMappings(JNIEnv* env, jobject chunkObj, jobject
         }
     }
     if (g_chunkSectionClass_121 && !g_sectionGetBlockState_121) {
-        const char* names[] = { "getBlockState", "method_12254", nullptr };
-        const char* sigs[]  = {
-            "(III)Lnet/minecraft/class_2680;",
-            "(III)Lnet/minecraft/world/level/block/state/BlockState;",
-            "(III)Lnet/minecraft/block/BlockState;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_sectionGetBlockState_121; ni++)
-            for (int si = 0; sigs[si] && !g_sectionGetBlockState_121; si++) {
-                g_sectionGetBlockState_121 = env->GetMethodID(g_chunkSectionClass_121, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_sectionGetBlockState_121 = nullptr; }
-            }
+        lc::EnsureMethodIDAnySig(env, g_chunkSectionClass_121, &g_sectionGetBlockState_121,
+            {"getBlockState", "method_12254"}, {"(III)Lnet/minecraft/class_2680;", "(III)Lnet/minecraft/world/level/block/state/BlockState;", "(III)Lnet/minecraft/block/BlockState;"});
     }
     if (g_chunkSectionClass_121 && !g_sectionIsEmpty_121) {
-        const char* names[] = { "isEmpty", "hasOnlyAir", "method_18077", nullptr };
-        for (int i = 0; names[i] && !g_sectionIsEmpty_121; i++) {
-            g_sectionIsEmpty_121 = env->GetMethodID(g_chunkSectionClass_121, names[i], "()Z");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_sectionIsEmpty_121 = nullptr; }
-        }
+        lc::EnsureMethodID(env, g_chunkSectionClass_121, &g_sectionIsEmpty_121, {"isEmpty", "hasOnlyAir", "method_18077"}, "()Z");
     }
     if (worldObj && !g_worldGetBottomY_121) {
         jclass wcls = env->GetObjectClass(worldObj);
         if (wcls) {
-            const char* names[] = { "getBottomY", "getMinY", "getMinBuildHeight", "method_31607", nullptr };
-            for (int i = 0; names[i] && !g_worldGetBottomY_121; i++) {
-                g_worldGetBottomY_121 = env->GetMethodID(wcls, names[i], "()I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_worldGetBottomY_121 = nullptr; }
-            }
+            lc::EnsureMethodID(env, wcls, &g_worldGetBottomY_121, {"getBottomY", "getMinY", "getMinBuildHeight", "method_31607"}, "()I");
             env->DeleteLocalRef(wcls);
         }
     }
@@ -9550,11 +9099,7 @@ static std::string CallTextToString(JNIEnv* env, jobject textObj) {
     if (!textCls) return "";
 
     if (!g_textGetString_121) {
-        const char* getStringNames[] = { "getString", "method_10851", "f_130669_", nullptr };
-        for (int i = 0; getStringNames[i] && !g_textGetString_121; i++) {
-            g_textGetString_121 = env->GetMethodID(textCls, getStringNames[i], "()Ljava/lang/String;");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_textGetString_121 = nullptr; }
-        }
+        lc::EnsureMethodID(env, textCls, &g_textGetString_121, {"getString", "method_10851", "f_130669_"}, "()Ljava/lang/String;");
 
         // Last resort: some clients rename this method differently.
 
@@ -9773,59 +9318,14 @@ static void EnsureSilentAuraJni(JNIEnv* env) {
             }
         }
         if (modeCls) {
-            const char* methodNames[] = { "attack", "attackEntity", "method_2918", nullptr };
-            const char* methodSigs[] = {
-                "(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/entity/Entity;)V",
-                "(Lnet/minecraft/class_1657;Lnet/minecraft/class_1297;)V",
-                "(Lnet/minecraft/entity/player/PlayerEntity;Lnet/minecraft/entity/Entity;)V",
-                nullptr
-            };
-            for (int ni = 0; methodNames[ni] && !g_silentAuraAttackMethod_121; ni++) {
-                for (int si = 0; methodSigs[si] && !g_silentAuraAttackMethod_121; si++) {
-                    g_silentAuraAttackMethod_121 = env->GetMethodID(modeCls, methodNames[ni], methodSigs[si]);
-                    if (env->ExceptionCheck()) {
-                        env->ExceptionClear();
-                        g_silentAuraAttackMethod_121 = nullptr;
-                    }
-                }
-            }
-            if (!g_killAuraSyncHeldItemMethod_121) {
-                const char* syncNames[] = { "ensureHasSentCarriedItem", "syncSelectedSlot", "method_2911", nullptr };
-                for (int i = 0; syncNames[i] && !g_killAuraSyncHeldItemMethod_121; ++i) {
-                    g_killAuraSyncHeldItemMethod_121 = env->GetMethodID(modeCls, syncNames[i], "()V");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraSyncHeldItemMethod_121 = nullptr; }
-                }
-            }
-            if (!g_killAuraUseItemMethod_121) {
-                const char* names[] = { "useItem", "interactItem", "method_2919", nullptr };
-                const char* sigs[] = {
-                    "(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/InteractionHand;)Lnet/minecraft/world/InteractionResult;",
-                    "(Lnet/minecraft/class_1657;Lnet/minecraft/class_1268;)Lnet/minecraft/class_1269;",
-                    "(Lnet/minecraft/entity/player/PlayerEntity;Lnet/minecraft/util/Hand;)Lnet/minecraft/util/ActionResult;",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_killAuraUseItemMethod_121; ++ni) {
-                    for (int si = 0; sigs[si] && !g_killAuraUseItemMethod_121; ++si) {
-                        g_killAuraUseItemMethod_121 = env->GetMethodID(modeCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraUseItemMethod_121 = nullptr; }
-                    }
-                }
-            }
-            if (!g_killAuraReleaseItemMethod_121) {
-                const char* names[] = { "releaseUsingItem", "stopUsingItem", "method_2925", nullptr };
-                const char* sigs[] = {
-                    "(Lnet/minecraft/world/entity/player/Player;)V",
-                    "(Lnet/minecraft/class_1657;)V",
-                    "(Lnet/minecraft/entity/player/PlayerEntity;)V",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_killAuraReleaseItemMethod_121; ++ni) {
-                    for (int si = 0; sigs[si] && !g_killAuraReleaseItemMethod_121; ++si) {
-                        g_killAuraReleaseItemMethod_121 = env->GetMethodID(modeCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraReleaseItemMethod_121 = nullptr; }
-                    }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, modeCls, &g_silentAuraAttackMethod_121,
+                {"attack", "attackEntity", "method_2918"}, {"(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/entity/Entity;)V", "(Lnet/minecraft/class_1657;Lnet/minecraft/class_1297;)V", "(Lnet/minecraft/entity/player/PlayerEntity;Lnet/minecraft/entity/Entity;)V"});
+            lc::EnsureMethodID(env, modeCls, &g_killAuraSyncHeldItemMethod_121,
+                {"ensureHasSentCarriedItem", "syncSelectedSlot", "method_2911"}, "()V");
+            lc::EnsureMethodIDAnySig(env, modeCls, &g_killAuraUseItemMethod_121,
+                {"useItem", "interactItem", "method_2919"}, {"(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/InteractionHand;)Lnet/minecraft/world/InteractionResult;", "(Lnet/minecraft/class_1657;Lnet/minecraft/class_1268;)Lnet/minecraft/class_1269;", "(Lnet/minecraft/entity/player/PlayerEntity;Lnet/minecraft/util/Hand;)Lnet/minecraft/util/ActionResult;"});
+            lc::EnsureMethodIDAnySig(env, modeCls, &g_killAuraReleaseItemMethod_121,
+                {"releaseUsingItem", "stopUsingItem", "method_2925"}, {"(Lnet/minecraft/world/entity/player/Player;)V", "(Lnet/minecraft/class_1657;)V", "(Lnet/minecraft/entity/player/PlayerEntity;)V"});
             env->DeleteLocalRef(modeCls);
         }
     }
@@ -9843,40 +9343,10 @@ static void EnsureSilentAuraJni(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); livingCls = nullptr; }
         }
         if (livingCls) {
-            if (!g_silentAuraSwingMethod_121) {
-                const char* swingNames[] = { "swing", "method_6104", nullptr };
-                const char* swingSigs[] = {
-                    "(Lnet/minecraft/world/InteractionHand;)V",
-                    "(Lnet/minecraft/class_1268;)V",
-                    nullptr
-                };
-                for (int ni = 0; swingNames[ni] && !g_silentAuraSwingMethod_121; ni++) {
-                    for (int si = 0; swingSigs[si] && !g_silentAuraSwingMethod_121; si++) {
-                        g_silentAuraSwingMethod_121 = env->GetMethodID(livingCls, swingNames[ni], swingSigs[si]);
-                        if (env->ExceptionCheck()) {
-                            env->ExceptionClear();
-                            g_silentAuraSwingMethod_121 = nullptr;
-                        }
-                    }
-                }
-            }
-            if (!g_killAuraIsUsingItemMethod_121) {
-                const char* names[] = { "isUsingItem", "method_6115", nullptr };
-                for (int i = 0; names[i] && !g_killAuraIsUsingItemMethod_121; ++i) {
-                    g_killAuraIsUsingItemMethod_121 = env->GetMethodID(livingCls, names[i], "()Z");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraIsUsingItemMethod_121 = nullptr; }
-                }
-            }
-            if (!g_silentAuraSetBodyYawMethod_121) {
-                const char* bodyYawNames[] = { "setYBodyRot", "method_21701", nullptr };
-                for (int i = 0; bodyYawNames[i] && !g_silentAuraSetBodyYawMethod_121; i++) {
-                    g_silentAuraSetBodyYawMethod_121 = env->GetMethodID(livingCls, bodyYawNames[i], "(F)V");
-                    if (env->ExceptionCheck()) {
-                        env->ExceptionClear();
-                        g_silentAuraSetBodyYawMethod_121 = nullptr;
-                    }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, livingCls, &g_silentAuraSwingMethod_121,
+                {"swing", "method_6104"}, {"(Lnet/minecraft/world/InteractionHand;)V", "(Lnet/minecraft/class_1268;)V"});
+            lc::EnsureMethodID(env, livingCls, &g_killAuraIsUsingItemMethod_121, {"isUsingItem", "method_6115"}, "()Z");
+            lc::EnsureMethodID(env, livingCls, &g_silentAuraSetBodyYawMethod_121, {"setYBodyRot", "method_21701"}, "(F)V");
             env->DeleteLocalRef(livingCls);
         }
 
@@ -9892,26 +9362,8 @@ static void EnsureSilentAuraJni(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); entityCls = nullptr; }
         }
         if (entityCls) {
-            if (!g_silentAuraSetYawMethod_121) {
-                const char* yawNames[] = { "setYRot", "method_36456", "setYaw", nullptr };
-                for (int i = 0; yawNames[i] && !g_silentAuraSetYawMethod_121; i++) {
-                    g_silentAuraSetYawMethod_121 = env->GetMethodID(entityCls, yawNames[i], "(F)V");
-                    if (env->ExceptionCheck()) {
-                        env->ExceptionClear();
-                        g_silentAuraSetYawMethod_121 = nullptr;
-                    }
-                }
-            }
-            if (!g_silentAuraSetPitchMethod_121) {
-                const char* pitchNames[] = { "setXRot", "method_36457", "setPitch", nullptr };
-                for (int i = 0; pitchNames[i] && !g_silentAuraSetPitchMethod_121; i++) {
-                    g_silentAuraSetPitchMethod_121 = env->GetMethodID(entityCls, pitchNames[i], "(F)V");
-                    if (env->ExceptionCheck()) {
-                        env->ExceptionClear();
-                        g_silentAuraSetPitchMethod_121 = nullptr;
-                    }
-                }
-            }
+            lc::EnsureMethodID(env, entityCls, &g_silentAuraSetYawMethod_121, {"setYRot", "method_36456", "setYaw"}, "(F)V");
+            lc::EnsureMethodID(env, entityCls, &g_silentAuraSetPitchMethod_121, {"setXRot", "method_36457", "setPitch"}, "(F)V");
             env->DeleteLocalRef(entityCls);
         }
     }
@@ -10398,11 +9850,7 @@ static bool KillAuraReadKey121(JNIEnv* env, bool useKey, bool* mapped) {
     if (!key) return false;
     jclass keyCls = env->GetObjectClass(key);
     if (keyCls && !g_killAuraKeyIsDown_121) {
-        const char* names[] = { "isDown", "isPressed", "method_1434", nullptr };
-        for (int i = 0; names[i] && !g_killAuraKeyIsDown_121; ++i) {
-            g_killAuraKeyIsDown_121 = env->GetMethodID(keyCls, names[i], "()Z");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraKeyIsDown_121 = nullptr; }
-        }
+        lc::EnsureMethodID(env, keyCls, &g_killAuraKeyIsDown_121, {"isDown", "isPressed", "method_1434"}, "()Z");
     }
     bool down = false;
     if (g_killAuraKeyIsDown_121) {
@@ -10417,28 +9865,12 @@ static bool KillAuraReadKey121(JNIEnv* env, bool useKey, bool* mapped) {
 
 static void ResolveKillAuraCandidateFilters121(JNIEnv* env, jobject selfObj) {
     if (!env || !selfObj || (g_killAuraCanSeeEntity_121 && g_killAuraIsSameTeam_121)) return;
-    const char* visibilityNames[] = { "hasLineOfSight", "canSee", "method_6057", nullptr };
-    const char* teamNames[] = { "isAlliedTo", "isTeammate", "method_5737", nullptr };
-    const char* entitySigs[] = {
-        "(Lnet/minecraft/world/entity/Entity;)Z",
-        "(Lnet/minecraft/entity/Entity;)Z",
-        "(Lnet/minecraft/class_1297;)Z",
-        nullptr
-    };
     jclass walk = env->GetObjectClass(selfObj);
     for (int depth = 0; walk && depth < 12; ++depth) {
-        for (int ni = 0; visibilityNames[ni] && !g_killAuraCanSeeEntity_121; ++ni) {
-            for (int si = 0; entitySigs[si] && !g_killAuraCanSeeEntity_121; ++si) {
-                g_killAuraCanSeeEntity_121 = env->GetMethodID(walk, visibilityNames[ni], entitySigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraCanSeeEntity_121 = nullptr; }
-            }
-        }
-        for (int ni = 0; teamNames[ni] && !g_killAuraIsSameTeam_121; ++ni) {
-            for (int si = 0; entitySigs[si] && !g_killAuraIsSameTeam_121; ++si) {
-                g_killAuraIsSameTeam_121 = env->GetMethodID(walk, teamNames[ni], entitySigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraIsSameTeam_121 = nullptr; }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, walk, &g_killAuraCanSeeEntity_121,
+            {"hasLineOfSight", "canSee", "method_6057"}, {"(Lnet/minecraft/world/entity/Entity;)Z", "(Lnet/minecraft/entity/Entity;)Z", "(Lnet/minecraft/class_1297;)Z"});
+        lc::EnsureMethodIDAnySig(env, walk, &g_killAuraIsSameTeam_121,
+            {"isAlliedTo", "isTeammate", "method_5737"}, {"(Lnet/minecraft/world/entity/Entity;)Z", "(Lnet/minecraft/entity/Entity;)Z", "(Lnet/minecraft/class_1297;)Z"});
         jclass parent = (jclass)env->GetSuperclass(walk);
         env->DeleteLocalRef(walk);
         walk = parent;
@@ -10466,16 +9898,8 @@ static KillAuraHeldItemStatus InspectKillAuraHeldItem(JNIEnv* env, jobject playe
         status.reason = "Missing player class for held-stack lookup.";
         return status;
     }
-    if (!s_getMainHand) {
-        const char* names[] = { "getMainHandItem", "getMainHandStack", "method_6047", nullptr };
-        const char* sigs[] = { "()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;", nullptr };
-        for (int ni = 0; names[ni] && !s_getMainHand; ni++) {
-            for (int si = 0; sigs[si] && !s_getMainHand; si++) {
-                s_getMainHand = env->GetMethodID(plCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); s_getMainHand = nullptr; }
-            }
-        }
-    }
+    lc::EnsureMethodIDAnySig(env, plCls, &s_getMainHand,
+        {"getMainHandItem", "getMainHandStack", "method_6047"}, {"()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;"});
     env->DeleteLocalRef(plCls);
     if (!s_getMainHand) {
         status.reason = "Missing Player.getMainHandItem/getMainHandStack mapping.";
@@ -10633,19 +10057,8 @@ static KillAuraHeldItemStatus InspectKillAuraHeldItem(JNIEnv* env, jobject playe
     if (s_blocksAttacksType) {
         jclass stackCls = env->GetObjectClass(stack);
         if (stackCls && !s_containsComponent) {
-            const char* names[] = { "has", "contains", "method_57826", nullptr };
-            const char* sigs[] = {
-                "(Lnet/minecraft/core/component/DataComponentType;)Z",
-                "(Lnet/minecraft/component/ComponentType;)Z",
-                "(Lnet/minecraft/class_9331;)Z",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !s_containsComponent; ++ni) {
-                for (int si = 0; sigs[si] && !s_containsComponent; ++si) {
-                    s_containsComponent = env->GetMethodID(stackCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); s_containsComponent = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, stackCls, &s_containsComponent,
+                {"has", "contains", "method_57826"}, {"(Lnet/minecraft/core/component/DataComponentType;)Z", "(Lnet/minecraft/component/ComponentType;)Z", "(Lnet/minecraft/class_9331;)Z"});
         }
         if (stackCls) env->DeleteLocalRef(stackCls);
         if (s_containsComponent) {
@@ -10667,22 +10080,8 @@ static KillAuraHeldItemStatus InspectKillAuraHeldItem(JNIEnv* env, jobject playe
     static jmethodID s_getUseAnimation = nullptr;
     jclass stUseCls = env->GetObjectClass(stack);
     if (stUseCls && !s_getUseAnimation) {
-        const char* names[] = { "getUseAnimation", "getUseAction", "method_7976", nullptr };
-        const char* sigs[] = {
-            "()Lnet/minecraft/world/item/UseAnim;",
-            "()Lnet/minecraft/world/item/ItemUseAnimation;",
-            "()Lnet/minecraft/world/item/consume/UseAnim;",
-            "()Lnet/minecraft/util/UseAction;",
-            "()Lnet/minecraft/item/consume/UseAction;",
-            "()Lnet/minecraft/class_1839;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !s_getUseAnimation; ++ni) {
-            for (int si = 0; sigs[si] && !s_getUseAnimation; ++si) {
-                s_getUseAnimation = env->GetMethodID(stUseCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); s_getUseAnimation = nullptr; }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, stUseCls, &s_getUseAnimation,
+            {"getUseAnimation", "getUseAction", "method_7976"}, {"()Lnet/minecraft/world/item/UseAnim;", "()Lnet/minecraft/world/item/ItemUseAnimation;", "()Lnet/minecraft/world/item/consume/UseAnim;", "()Lnet/minecraft/util/UseAction;", "()Lnet/minecraft/item/consume/UseAction;", "()Lnet/minecraft/class_1839;"});
     }
     if (stUseCls) env->DeleteLocalRef(stUseCls);
     if (!s_getUseAnimation) {
@@ -10815,21 +10214,9 @@ static void EnsureKillAuraPremotion121(JNIEnv* env) {
 
     if (!g_killAuraMoveYaw_121 || !g_killAuraMovePitch_121) {
         jclass cls = g_killAuraMovePacketClass_121;
-        const char* yawNames[] = { "yaw", "field_12887", "yRot", "f_133808_", nullptr };
-        const char* pitchNames[] = { "pitch", "field_12885", "xRot", "f_133809_", nullptr };
-        const char* lookNames[] = { "changeLook", "looks", "field_12891", "hasRot", "f_133811_", nullptr };
-        for (int i = 0; yawNames[i] && !g_killAuraMoveYaw_121; i++) {
-            g_killAuraMoveYaw_121 = env->GetFieldID(cls, yawNames[i], "F");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraMoveYaw_121 = nullptr; }
-        }
-        for (int i = 0; pitchNames[i] && !g_killAuraMovePitch_121; i++) {
-            g_killAuraMovePitch_121 = env->GetFieldID(cls, pitchNames[i], "F");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraMovePitch_121 = nullptr; }
-        }
-        for (int i = 0; lookNames[i] && !g_killAuraMoveChangeLook_121; i++) {
-            g_killAuraMoveChangeLook_121 = env->GetFieldID(cls, lookNames[i], "Z");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraMoveChangeLook_121 = nullptr; }
-        }
+        lc::EnsureFieldID(env, cls, &g_killAuraMoveYaw_121, {"yaw", "field_12887", "yRot", "f_133808_"}, "F");
+        lc::EnsureFieldID(env, cls, &g_killAuraMovePitch_121, {"pitch", "field_12885", "xRot", "f_133809_"}, "F");
+        lc::EnsureFieldID(env, cls, &g_killAuraMoveChangeLook_121, {"changeLook", "looks", "field_12891", "hasRot", "f_133811_"}, "Z");
         // Reflection scan for float yaw/pitch if named lookup failed.
         if (!g_killAuraMoveYaw_121 || !g_killAuraMovePitch_121) {
             jclass cCls = env->FindClass("java/lang/Class");
@@ -11336,11 +10723,7 @@ static void UpdateKillAura(JNIEnv* env, const Config& cfg) {
         static jfieldID s_hurtTime = nullptr;
         if (!s_hurtTime) {
             jclass candidateCls = env->GetObjectClass(candidate);
-            const char* names[] = { "hurtTime", "field_6235", "f_20916_", nullptr };
-            for (int hi = 0; candidateCls && names[hi] && !s_hurtTime; ++hi) {
-                s_hurtTime = env->GetFieldID(candidateCls, names[hi], "I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); s_hurtTime = nullptr; }
-            }
+            lc::EnsureFieldID(env, candidateCls, &s_hurtTime, {"hurtTime", "field_6235", "f_20916_"}, "I");
             if (candidateCls) env->DeleteLocalRef(candidateCls);
         }
         if (s_hurtTime) {
@@ -11350,11 +10733,7 @@ static void UpdateKillAura(JNIEnv* env, const Config& cfg) {
         int armor = 0;
         if (!g_getArmor_121) {
             jclass candidateCls = env->GetObjectClass(candidate);
-            const char* names[] = { "getArmorValue", "getArmor", "method_6096", nullptr };
-            for (int ai = 0; candidateCls && names[ai] && !g_getArmor_121; ++ai) {
-                g_getArmor_121 = env->GetMethodID(candidateCls, names[ai], "()I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getArmor_121 = nullptr; }
-            }
+            lc::EnsureMethodID(env, candidateCls, &g_getArmor_121, {"getArmorValue", "getArmor", "method_6096"}, "()I");
             if (candidateCls) env->DeleteLocalRef(candidateCls);
         }
         if (g_getArmor_121) {
@@ -11922,86 +11301,18 @@ static void EnsureEntityMethods(JNIEnv* env, jobject entObj) {
                 if (env->ExceptionCheck()) { env->ExceptionClear(); g_getZ_121 = nullptr; }
             }
         }
-        if (!g_getYaw_121) {
-            const char* names[] = { "getYRot", "getYaw", "method_36454", "method_5669", nullptr };
-            for (int i = 0; names[i] && !g_getYaw_121; i++) {
-                g_getYaw_121 = env->GetMethodID(entCls, names[i], "()F");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getYaw_121 = nullptr; }
-            }
-        }
-        if (!g_getPitch_121) {
-            const char* names[] = { "getXRot", "getPitch", "method_36455", "method_5667", nullptr };
-            for (int i = 0; names[i] && !g_getPitch_121; i++) {
-                g_getPitch_121 = env->GetMethodID(entCls, names[i], "()F");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getPitch_121 = nullptr; }
-            }
-        }
-        if (!g_getHealth_121) {
-            const char* names[] = { "method_6032", "getHealth", nullptr };
-            for (int i = 0; names[i] && !g_getHealth_121; i++) {
-                g_getHealth_121 = env->GetMethodID(entCls, names[i], "()F");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getHealth_121 = nullptr; }
-            }
-        }
-        if (!g_isOnGround_121) {
-            const char* names[] = { "onGround", "isOnGround", "method_24828", nullptr };
-            for (int i = 0; names[i] && !g_isOnGround_121; i++) {
-                g_isOnGround_121 = env->GetMethodID(entCls, names[i], "()Z");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_isOnGround_121 = nullptr; }
-            }
-        }
-        if (!g_getAbsorptionAmount_121) {
-            const char* names[] = { "method_6067", "getAbsorptionAmount", nullptr };
-            for (int i = 0; names[i] && !g_getAbsorptionAmount_121; i++) {
-                g_getAbsorptionAmount_121 = env->GetMethodID(entCls, names[i], "()F");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getAbsorptionAmount_121 = nullptr; }
-            }
-        }
-        if (!g_hurtTimeField_121) {
-            const char* names[] = { "field_6235", "hurtTime", "f_20916_", nullptr };
-            for (int i = 0; names[i] && !g_hurtTimeField_121; i++) {
-                g_hurtTimeField_121 = env->GetFieldID(entCls, names[i], "I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_hurtTimeField_121 = nullptr; }
-            }
-        }
-        if (!g_getName_121) {
-            const char* names[] = { "getName", "getDisplayName", "method_5477", nullptr };
-            const char* sigs[] = { "()Lnet/minecraft/network/chat/Component;", "()Lnet/minecraft/class_2561;", nullptr };
-            for (int ni = 0; names[ni] && !g_getName_121; ni++) {
-                for (int si = 0; sigs[si] && !g_getName_121; si++) {
-                    g_getName_121 = env->GetMethodID(entCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_getName_121 = nullptr; }
-                }
-            }
-        }
-        if (!g_setCustomNameVisible_121) {
-            const char* names[] = { "setCustomNameVisible", "method_5880", nullptr };
-            for (int i = 0; names[i] && !g_setCustomNameVisible_121; i++) {
-                g_setCustomNameVisible_121 = env->GetMethodID(entCls, names[i], "(Z)V");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_setCustomNameVisible_121 = nullptr; }
-            }
-        }
-        if (!g_isCustomNameVisible_121) {
-            const char* names[] = { "isCustomNameVisible", "method_5807", nullptr };
-            for (int i = 0; names[i] && !g_isCustomNameVisible_121; i++) {
-                g_isCustomNameVisible_121 = env->GetMethodID(entCls, names[i], "()Z");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_isCustomNameVisible_121 = nullptr; }
-            }
-        }
-        if (!g_shouldRenderName_121) {
-            const char* names[] = { "shouldRenderName", "method_5733", nullptr };
-            for (int i = 0; names[i] && !g_shouldRenderName_121; i++) {
-                g_shouldRenderName_121 = env->GetMethodID(entCls, names[i], "()Z");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_shouldRenderName_121 = nullptr; }
-            }
-        }
-        if (!g_getArmor_121) {
-            const char* names[] = { "getArmorValue", "getArmor", "method_6096", nullptr };
-            for (int i = 0; names[i] && !g_getArmor_121; i++) {
-                g_getArmor_121 = env->GetMethodID(entCls, names[i], "()I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getArmor_121 = nullptr; }
-            }
-        }
+        lc::EnsureMethodID(env, entCls, &g_getYaw_121, {"getYRot", "getYaw", "method_36454", "method_5669"}, "()F");
+        lc::EnsureMethodID(env, entCls, &g_getPitch_121, {"getXRot", "getPitch", "method_36455", "method_5667"}, "()F");
+        lc::EnsureMethodID(env, entCls, &g_getHealth_121, {"method_6032", "getHealth"}, "()F");
+        lc::EnsureMethodID(env, entCls, &g_isOnGround_121, {"onGround", "isOnGround", "method_24828"}, "()Z");
+        lc::EnsureMethodID(env, entCls, &g_getAbsorptionAmount_121, {"method_6067", "getAbsorptionAmount"}, "()F");
+        lc::EnsureFieldID(env, entCls, &g_hurtTimeField_121, {"field_6235", "hurtTime", "f_20916_"}, "I");
+        lc::EnsureMethodIDAnySig(env, entCls, &g_getName_121,
+            {"getName", "getDisplayName", "method_5477"}, {"()Lnet/minecraft/network/chat/Component;", "()Lnet/minecraft/class_2561;"});
+        lc::EnsureMethodID(env, entCls, &g_setCustomNameVisible_121, {"setCustomNameVisible", "method_5880"}, "(Z)V");
+        lc::EnsureMethodID(env, entCls, &g_isCustomNameVisible_121, {"isCustomNameVisible", "method_5807"}, "()Z");
+        lc::EnsureMethodID(env, entCls, &g_shouldRenderName_121, {"shouldRenderName", "method_5733"}, "()Z");
+        lc::EnsureMethodID(env, entCls, &g_getArmor_121, {"getArmorValue", "getArmor", "method_6096"}, "()I");
         if (!g_entityPosField_121) {
             // Mojmap: pos, Yarn: field_5979
             const char* posNames[] = { "pos", "position", "field_5979", "f_19854_", nullptr };
@@ -12013,16 +11324,8 @@ static void EnsureEntityMethods(JNIEnv* env, jobject entObj) {
                 }
             }
         }
-        if (!g_getMainHandStack_121) {
-            const char* names[] = { "getMainHandItem", "getMainHandStack", "method_6047", nullptr };
-            const char* sigs[] = { "()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;", nullptr };
-            for (int ni = 0; names[ni] && !g_getMainHandStack_121; ni++) {
-                for (int si = 0; sigs[si] && !g_getMainHandStack_121; si++) {
-                    g_getMainHandStack_121 = env->GetMethodID(entCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_getMainHandStack_121 = nullptr; }
-                }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, entCls, &g_getMainHandStack_121,
+            {"getMainHandItem", "getMainHandStack", "method_6047"}, {"()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;"});
         
         if (!g_itemStackClass_121) {
             const char* names[] = { "net.minecraft.world.item.ItemStack", "net.minecraft.class_1799", nullptr };
@@ -12039,27 +11342,12 @@ static void EnsureEntityMethods(JNIEnv* env, jobject entObj) {
                 g_itemStackClass_121 = (jclass)env->NewGlobalRef(c); 
                 env->DeleteLocalRef(c); 
                 
-                const char* nNames[] = { "getHoverName", "getName", "method_7964", nullptr };
-                for (int i = 0; nNames[i] && !g_itemStackGetName_121; i++) {
-                    g_itemStackGetName_121 = env->GetMethodID(g_itemStackClass_121, nNames[i], "()Lnet/minecraft/network/chat/Component;");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetName_121 = nullptr; }
-                    if (!g_itemStackGetName_121) {
-                        g_itemStackGetName_121 = env->GetMethodID(g_itemStackClass_121, nNames[i], "()Lnet/minecraft/class_2561;");
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetName_121 = nullptr; }
-                    }
-                }
+                lc::EnsureMethodIDAnySig(env, g_itemStackClass_121, &g_itemStackGetName_121,
+                    {"getHoverName", "getName", "method_7964"}, {"()Lnet/minecraft/network/chat/Component;", "()Lnet/minecraft/class_2561;"});
                 
-                const char* dNames[] = { "getDamageValue", "getDamage", "method_7919", nullptr };
-                for (int i = 0; dNames[i] && !g_itemStackGetDamage_121; i++) {
-                    g_itemStackGetDamage_121 = env->GetMethodID(g_itemStackClass_121, dNames[i], "()I");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetDamage_121 = nullptr; }
-                }
+                lc::EnsureMethodID(env, g_itemStackClass_121, &g_itemStackGetDamage_121, {"getDamageValue", "getDamage", "method_7919"}, "()I");
 
-                const char* mdNames[] = { "getMaxDamage", "method_7936", nullptr };
-                for (int i = 0; mdNames[i] && !g_itemStackGetMaxDamage_121; i++) {
-                    g_itemStackGetMaxDamage_121 = env->GetMethodID(g_itemStackClass_121, mdNames[i], "()I");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetMaxDamage_121 = nullptr; }
-                }
+                lc::EnsureMethodID(env, g_itemStackClass_121, &g_itemStackGetMaxDamage_121, {"getMaxDamage", "method_7936"}, "()I");
             }
         }
 
@@ -12291,19 +11579,8 @@ static bool EnsureNametagSuppressionTeamMappings121(JNIEnv* env, jobject worldOb
     if (!g_worldGetScoreboard_121) {
         jclass worldCls = env->GetObjectClass(worldObj);
         if (worldCls && !env->ExceptionCheck()) {
-            const char* names[] = { "getScoreboard", "method_8428", "M", nullptr };
-            const char* sigs[] = {
-                "()Lnet/minecraft/world/scores/Scoreboard;",
-                "()Lnet/minecraft/scoreboard/Scoreboard;",
-                "()Lnet/minecraft/class_269;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_worldGetScoreboard_121; ni++) {
-                for (int si = 0; sigs[si] && !g_worldGetScoreboard_121; si++) {
-                    g_worldGetScoreboard_121 = env->GetMethodID(worldCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_worldGetScoreboard_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, worldCls, &g_worldGetScoreboard_121,
+                {"getScoreboard", "method_8428", "M"}, {"()Lnet/minecraft/world/scores/Scoreboard;", "()Lnet/minecraft/scoreboard/Scoreboard;", "()Lnet/minecraft/class_269;"});
             env->DeleteLocalRef(worldCls);
         } else {
             env->ExceptionClear();
@@ -12311,136 +11588,32 @@ static bool EnsureNametagSuppressionTeamMappings121(JNIEnv* env, jobject worldOb
     }
 
     if (g_scoreboardClass_121) {
-        if (!g_scoreboardGetTeam_121) {
-            const char* names[] = { "getPlayerTeam", "getTeam", "method_1153", "b", nullptr };
-            const char* sigs[] = {
-                "(Ljava/lang/String;)Lnet/minecraft/world/scores/PlayerTeam;",
-                "(Ljava/lang/String;)Lnet/minecraft/world/scores/Team;",
-                "(Ljava/lang/String;)Lnet/minecraft/scoreboard/Team;",
-                "(Ljava/lang/String;)Lnet/minecraft/class_268;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_scoreboardGetTeam_121; ni++) {
-                for (int si = 0; sigs[si] && !g_scoreboardGetTeam_121; si++) {
-                    g_scoreboardGetTeam_121 = env->GetMethodID(g_scoreboardClass_121, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_scoreboardGetTeam_121 = nullptr; }
-                }
-            }
-        }
-        if (!g_scoreboardAddTeam_121) {
-            const char* names[] = { "addPlayerTeam", "addTeam", "method_1171", "c", nullptr };
-            const char* sigs[] = {
-                "(Ljava/lang/String;)Lnet/minecraft/world/scores/PlayerTeam;",
-                "(Ljava/lang/String;)Lnet/minecraft/world/scores/Team;",
-                "(Ljava/lang/String;)Lnet/minecraft/scoreboard/Team;",
-                "(Ljava/lang/String;)Lnet/minecraft/class_268;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_scoreboardAddTeam_121; ni++) {
-                for (int si = 0; sigs[si] && !g_scoreboardAddTeam_121; si++) {
-                    g_scoreboardAddTeam_121 = env->GetMethodID(g_scoreboardClass_121, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_scoreboardAddTeam_121 = nullptr; }
-                }
-            }
-        }
-        if (!g_scoreboardRemoveTeam_121) {
-            const char* names[] = { "removePlayerTeam", "removeTeam", "method_1191", "d", nullptr };
-            const char* sigs[] = {
-                "(Lnet/minecraft/world/scores/PlayerTeam;)V",
-                "(Lnet/minecraft/world/scores/Team;)V",
-                "(Lnet/minecraft/scoreboard/Team;)V",
-                "(Lnet/minecraft/class_268;)V",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_scoreboardRemoveTeam_121; ni++) {
-                for (int si = 0; sigs[si] && !g_scoreboardRemoveTeam_121; si++) {
-                    g_scoreboardRemoveTeam_121 = env->GetMethodID(g_scoreboardClass_121, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_scoreboardRemoveTeam_121 = nullptr; }
-                }
-            }
-        }
-        if (!g_scoreboardAddHolderToTeam_121) {
-            const char* names[] = { "addPlayerToTeam", "addScoreHolderToTeam", "method_1172", "a", nullptr };
-            const char* sigs[] = {
-                "(Ljava/lang/String;Lnet/minecraft/world/scores/PlayerTeam;)Z",
-                "(Ljava/lang/String;Lnet/minecraft/world/scores/Team;)Z",
-                "(Ljava/lang/String;Lnet/minecraft/scoreboard/Team;)Z",
-                "(Ljava/lang/String;Lnet/minecraft/class_268;)Z",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_scoreboardAddHolderToTeam_121; ni++) {
-                for (int si = 0; sigs[si] && !g_scoreboardAddHolderToTeam_121; si++) {
-                    g_scoreboardAddHolderToTeam_121 = env->GetMethodID(g_scoreboardClass_121, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_scoreboardAddHolderToTeam_121 = nullptr; }
-                }
-            }
-        }
-        if (!g_scoreboardGetHolderTeam_121) {
-            const char* names[] = { "getPlayersTeam", "getScoreHolderTeam", "method_1164", "e", nullptr };
-            const char* sigs[] = {
-                "(Ljava/lang/String;)Lnet/minecraft/world/scores/PlayerTeam;",
-                "(Ljava/lang/String;)Lnet/minecraft/world/scores/Team;",
-                "(Ljava/lang/String;)Lnet/minecraft/scoreboard/Team;",
-                "(Ljava/lang/String;)Lnet/minecraft/class_268;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_scoreboardGetHolderTeam_121; ni++) {
-                for (int si = 0; sigs[si] && !g_scoreboardGetHolderTeam_121; si++) {
-                    g_scoreboardGetHolderTeam_121 = env->GetMethodID(g_scoreboardClass_121, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_scoreboardGetHolderTeam_121 = nullptr; }
-                }
-            }
-        }
-        if (!g_scoreboardClearTeam_121) {
-            const char* names[] = { "removePlayerFromTeam", "clearTeam", "method_1195", "d", nullptr };
-            const char* sigs[] = { "(Ljava/lang/String;)Z", nullptr };
-            for (int ni = 0; names[ni] && !g_scoreboardClearTeam_121; ni++) {
-                for (int si = 0; sigs[si] && !g_scoreboardClearTeam_121; si++) {
-                    g_scoreboardClearTeam_121 = env->GetMethodID(g_scoreboardClass_121, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_scoreboardClearTeam_121 = nullptr; }
-                }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, g_scoreboardClass_121, &g_scoreboardGetTeam_121,
+            {"getPlayerTeam", "getTeam", "method_1153", "b"}, {"(Ljava/lang/String;)Lnet/minecraft/world/scores/PlayerTeam;", "(Ljava/lang/String;)Lnet/minecraft/world/scores/Team;", "(Ljava/lang/String;)Lnet/minecraft/scoreboard/Team;", "(Ljava/lang/String;)Lnet/minecraft/class_268;"});
+        lc::EnsureMethodIDAnySig(env, g_scoreboardClass_121, &g_scoreboardAddTeam_121,
+            {"addPlayerTeam", "addTeam", "method_1171", "c"}, {"(Ljava/lang/String;)Lnet/minecraft/world/scores/PlayerTeam;", "(Ljava/lang/String;)Lnet/minecraft/world/scores/Team;", "(Ljava/lang/String;)Lnet/minecraft/scoreboard/Team;", "(Ljava/lang/String;)Lnet/minecraft/class_268;"});
+        lc::EnsureMethodIDAnySig(env, g_scoreboardClass_121, &g_scoreboardRemoveTeam_121,
+            {"removePlayerTeam", "removeTeam", "method_1191", "d"}, {"(Lnet/minecraft/world/scores/PlayerTeam;)V", "(Lnet/minecraft/world/scores/Team;)V", "(Lnet/minecraft/scoreboard/Team;)V", "(Lnet/minecraft/class_268;)V"});
+        lc::EnsureMethodIDAnySig(env, g_scoreboardClass_121, &g_scoreboardAddHolderToTeam_121,
+            {"addPlayerToTeam", "addScoreHolderToTeam", "method_1172", "a"}, {"(Ljava/lang/String;Lnet/minecraft/world/scores/PlayerTeam;)Z", "(Ljava/lang/String;Lnet/minecraft/world/scores/Team;)Z", "(Ljava/lang/String;Lnet/minecraft/scoreboard/Team;)Z", "(Ljava/lang/String;Lnet/minecraft/class_268;)Z"});
+        lc::EnsureMethodIDAnySig(env, g_scoreboardClass_121, &g_scoreboardGetHolderTeam_121,
+            {"getPlayersTeam", "getScoreHolderTeam", "method_1164", "e"}, {"(Ljava/lang/String;)Lnet/minecraft/world/scores/PlayerTeam;", "(Ljava/lang/String;)Lnet/minecraft/world/scores/Team;", "(Ljava/lang/String;)Lnet/minecraft/scoreboard/Team;", "(Ljava/lang/String;)Lnet/minecraft/class_268;"});
+        lc::EnsureMethodIDAnySig(env, g_scoreboardClass_121, &g_scoreboardClearTeam_121,
+            {"removePlayerFromTeam", "clearTeam", "method_1195", "d"}, {"(Ljava/lang/String;)Z"});
     }
 
     if (g_abstractTeamClass_121 && !g_abstractTeamGetName_121) {
-        const char* names[] = { "getName", "method_1197", "b", nullptr };
-        for (int i = 0; names[i] && !g_abstractTeamGetName_121; i++) {
-            g_abstractTeamGetName_121 = env->GetMethodID(g_abstractTeamClass_121, names[i], "()Ljava/lang/String;");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_abstractTeamGetName_121 = nullptr; }
-        }
+        lc::EnsureMethodID(env, g_abstractTeamClass_121, &g_abstractTeamGetName_121, {"getName", "method_1197", "b"}, "()Ljava/lang/String;");
     }
 
     if (g_teamClass_121 && !g_teamSetNameTagVisibilityRule_121) {
-        const char* names[] = { "setNameTagVisibility", "setNameTagVisibilityRule", "method_1149", "a", nullptr };
-        const char* sigs[] = {
-            "(Lnet/minecraft/world/scores/Team$Visibility;)V",
-            "(Lnet/minecraft/scoreboard/AbstractTeam$VisibilityRule;)V",
-            "(Lnet/minecraft/class_270$class_272;)V",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_teamSetNameTagVisibilityRule_121; ni++) {
-            for (int si = 0; sigs[si] && !g_teamSetNameTagVisibilityRule_121; si++) {
-                g_teamSetNameTagVisibilityRule_121 = env->GetMethodID(g_teamClass_121, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_teamSetNameTagVisibilityRule_121 = nullptr; }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, g_teamClass_121, &g_teamSetNameTagVisibilityRule_121,
+            {"setNameTagVisibility", "setNameTagVisibilityRule", "method_1149", "a"}, {"(Lnet/minecraft/world/scores/Team$Visibility;)V", "(Lnet/minecraft/scoreboard/AbstractTeam$VisibilityRule;)V", "(Lnet/minecraft/class_270$class_272;)V"});
     }
 
     if (g_teamClass_121 && !g_teamGetNameTagVisibilityRule_121) {
-        const char* names[] = { "getNameTagVisibility", "getNameTagVisibilityRule", "method_1148", "b", nullptr };
-        const char* sigs[] = {
-            "()Lnet/minecraft/world/scores/Team$Visibility;",
-            "()Lnet/minecraft/scoreboard/AbstractTeam$VisibilityRule;",
-            "()Lnet/minecraft/class_270$class_272;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_teamGetNameTagVisibilityRule_121; ni++) {
-            for (int si = 0; sigs[si] && !g_teamGetNameTagVisibilityRule_121; si++) {
-                g_teamGetNameTagVisibilityRule_121 = env->GetMethodID(g_teamClass_121, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_teamGetNameTagVisibilityRule_121 = nullptr; }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, g_teamClass_121, &g_teamGetNameTagVisibilityRule_121,
+            {"getNameTagVisibility", "getNameTagVisibilityRule", "method_1148", "b"}, {"()Lnet/minecraft/world/scores/Team$Visibility;", "()Lnet/minecraft/scoreboard/AbstractTeam$VisibilityRule;", "()Lnet/minecraft/class_270$class_272;"});
     }
 
     if (g_visibilityRuleClass_121 && !g_visibilityRuleNever_121) {
@@ -14263,22 +13436,8 @@ static bool DiscoverJniMappings(JNIEnv* env) {
                 }
             }
             if (!g_gameRendererProjectPointToScreen_121) {
-                const char* pointSigs[] = {
-                    "(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;",
-                    "(Lnet/minecraft/class_243;)Lnet/minecraft/class_243;",
-                    nullptr
-                };
-                const char* pointNames[] = { "projectPointToScreen", "method_70778", nullptr };
-                for (int n = 0; pointNames[n] && !g_gameRendererProjectPointToScreen_121; ++n) {
-                    for (int i = 0; pointSigs[i] && !g_gameRendererProjectPointToScreen_121; i++) {
-                        g_gameRendererProjectPointToScreen_121 = env->GetMethodID(
-                            grCls, pointNames[n], pointSigs[i]);
-                        if (env->ExceptionCheck()) {
-                            env->ExceptionClear();
-                            g_gameRendererProjectPointToScreen_121 = nullptr;
-                        }
-                    }
-                }
+                lc::EnsureMethodIDAnySig(env, grCls, &g_gameRendererProjectPointToScreen_121,
+                    {"projectPointToScreen", "method_70778"}, {"(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;", "(Lnet/minecraft/class_243;)Lnet/minecraft/class_243;"});
                 if (g_gameRendererProjectPointToScreen_121) Log("Found GameRenderer point projection method");
             }
             const char* cameraFieldNames[] = { "field_18765", "camera", "mainCamera", "f_109099_", nullptr };
@@ -14906,20 +14065,8 @@ static void UpdateJniState() {
                     if (imCls) {
                         static jfieldID s_brkFld = nullptr;
                         static jfieldID s_progressFld = nullptr;
-                        if (!s_brkFld) {
-                            const char* bNames[] = { "field_3716", "isDestroying", "destroyingBlock", "f_105202_", nullptr };
-                            for (int i = 0; bNames[i] && !s_brkFld; ++i) {
-                                s_brkFld = env->GetFieldID(imCls, bNames[i], "Z");
-                                if (env->ExceptionCheck()) { env->ExceptionClear(); s_brkFld = nullptr; }
-                            }
-                        }
-                        if (!s_progressFld) {
-                            const char* pNames[] = { "field_3715", "currentBreakingProgress", "destroyProgress", "f_105203_", nullptr };
-                            for (int i = 0; pNames[i] && !s_progressFld; ++i) {
-                                s_progressFld = env->GetFieldID(imCls, pNames[i], "F");
-                                if (env->ExceptionCheck()) { env->ExceptionClear(); s_progressFld = nullptr; }
-                            }
-                        }
+                        lc::EnsureFieldID(env, imCls, &s_brkFld, {"field_3716", "isDestroying", "destroyingBlock", "f_105202_"}, "Z");
+                        lc::EnsureFieldID(env, imCls, &s_progressFld, {"field_3715", "currentBreakingProgress", "destroyProgress", "f_105203_"}, "F");
                         if (s_brkFld) {
                             breakingBlock = (env->GetBooleanField(imObj, s_brkFld) == JNI_TRUE);
                             if (env->ExceptionCheck()) { env->ExceptionClear(); breakingBlock = false; }
@@ -14972,13 +14119,7 @@ static void UpdateJniState() {
                 jclass plCls = env->GetObjectClass(plObj);
                 if (plCls) {
                     static jmethodID s_getHealthMethod = nullptr;
-                    if (!s_getHealthMethod) {
-                        const char* hNames[] = { "getHealth", "method_6032", "m_21223_", nullptr };
-                        for (int ni = 0; hNames[ni] && !s_getHealthMethod; ni++) {
-                            s_getHealthMethod = env->GetMethodID(plCls, hNames[ni], "()F");
-                            if (env->ExceptionCheck()) { env->ExceptionClear(); s_getHealthMethod = nullptr; }
-                        }
-                    }
+                    lc::EnsureMethodID(env, plCls, &s_getHealthMethod, {"getHealth", "method_6032", "m_21223_"}, "()F");
                     if (s_getHealthMethod) {
                         healthVal = env->CallFloatMethod(plObj, s_getHealthMethod);
                         if (env->ExceptionCheck()) { env->ExceptionClear(); healthVal = 20.0f; }
@@ -14986,16 +14127,8 @@ static void UpdateJniState() {
 
                     // Resolve getMainHandStack() lazily.
                     static jmethodID s_getMainHand = nullptr;
-                    if (!s_getMainHand) {
-                        const char* names[] = { "getMainHandItem", "getMainHandStack", "method_6047", "m_21205_", nullptr };
-                        const char* sigs[] = { "()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;", nullptr };
-                        for (int ni = 0; names[ni] && !s_getMainHand; ni++) {
-                            for (int si = 0; sigs[si] && !s_getMainHand; si++) {
-                                s_getMainHand = env->GetMethodID(plCls, names[ni], sigs[si]);
-                                if (env->ExceptionCheck()) { env->ExceptionClear(); s_getMainHand = nullptr; }
-                            }
-                        }
-                    }
+                    lc::EnsureMethodIDAnySig(env, plCls, &s_getMainHand,
+                        {"getMainHandItem", "getMainHandStack", "method_6047", "m_21205_"}, {"()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;"});
 
                     jobject stackObj = (s_getMainHand) ? env->CallObjectMethod(plObj, s_getMainHand) : nullptr;
                     if (env->ExceptionCheck()) { env->ExceptionClear(); stackObj = nullptr; }
@@ -15021,21 +14154,8 @@ static void UpdateJniState() {
                         jclass stCls = env->GetObjectClass(stackObj);
                         static jmethodID s_getItem = nullptr;
                         if (stCls) {
-                            if (!s_getItem) {
-                                const char* names[] = { "getItem", "method_7909", "m_41720_", nullptr };
-                                const char* sigs[] = {
-                                    "()Lnet/minecraft/world/item/Item;",
-                                    "()Lnet/minecraft/item/Item;",
-                                    "()Lnet/minecraft/class_1792;",
-                                    nullptr
-                                };
-                                for (int ni = 0; names[ni] && !s_getItem; ni++) {
-                                    for (int si = 0; sigs[si] && !s_getItem; si++) {
-                                        s_getItem = env->GetMethodID(stCls, names[ni], sigs[si]);
-                                        if (env->ExceptionCheck()) { env->ExceptionClear(); s_getItem = nullptr; }
-                                    }
-                                }
-                            }
+                            lc::EnsureMethodIDAnySig(env, stCls, &s_getItem,
+                                {"getItem", "method_7909", "m_41720_"}, {"()Lnet/minecraft/world/item/Item;", "()Lnet/minecraft/item/Item;", "()Lnet/minecraft/class_1792;"});
                             if (s_getItem) {
                                 jobject itemObj = env->CallObjectMethod(stackObj, s_getItem);
                                 if (env->ExceptionCheck()) { env->ExceptionClear(); itemObj = nullptr; }
@@ -15668,14 +14788,7 @@ static bool EnsureAutoRodPlayerTickMapping121(JNIEnv* env, jobject player) {
 
     // Entity.age is field_6012 at Fabric runtime; Mojmap exposes the same int as tickCount.
     // GetFieldID searches superclasses, so resolving from the concrete player class is valid.
-    const char* names[] = { "field_6012", "tickCount", nullptr };
-    for (int i = 0; names[i] && !g_autoRodPlayerTickCountField121; ++i) {
-        g_autoRodPlayerTickCountField121 = env->GetFieldID(playerCls, names[i], "I");
-        if (env->ExceptionCheck()) {
-            env->ExceptionClear();
-            g_autoRodPlayerTickCountField121 = nullptr;
-        }
-    }
+    lc::EnsureFieldID(env, playerCls, &g_autoRodPlayerTickCountField121, {"field_6012", "tickCount"}, "I");
     env->DeleteLocalRef(playerCls);
     return g_autoRodPlayerTickCountField121 != nullptr;
 }
@@ -15703,49 +14816,17 @@ static bool EnsureAutoRodModernMappings(JNIEnv* env, jobject player, bool needRo
 
     EnsureAutoRodPlayerTickMapping121(env, player);
 
-    if (!g_autoRodGetInventory121) {
-        const char* names[] = { "method_31548", "getInventory", "m_150109_", nullptr };
-        const char* sigs[] = {
-            "()Lnet/minecraft/class_1661;",
-            "()Lnet/minecraft/world/entity/player/Inventory;",
-            "()Lnet/minecraft/entity/player/PlayerInventory;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_autoRodGetInventory121; ++ni) {
-            for (int si = 0; sigs[si] && !g_autoRodGetInventory121; ++si) {
-                g_autoRodGetInventory121 = env->GetMethodID(playerCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodGetInventory121 = nullptr; }
-            }
-        }
-    }
+    lc::EnsureMethodIDAnySig(env, playerCls, &g_autoRodGetInventory121,
+        {"method_31548", "getInventory", "m_150109_"}, {"()Lnet/minecraft/class_1661;", "()Lnet/minecraft/world/entity/player/Inventory;", "()Lnet/minecraft/entity/player/PlayerInventory;"});
 
     jobject inventory = g_autoRodGetInventory121 ? env->CallObjectMethod(player, g_autoRodGetInventory121) : nullptr;
     if (env->ExceptionCheck()) { env->ExceptionClear(); inventory = nullptr; }
     if (inventory) {
         jclass invCls = env->GetObjectClass(inventory);
         if (invCls) {
-            if (!g_autoRodSelectedSlotField121) {
-                const char* names[] = { "field_7545", "selected", "selectedSlot", "f_35977_", nullptr };
-                for (int i = 0; names[i] && !g_autoRodSelectedSlotField121; ++i) {
-                    g_autoRodSelectedSlotField121 = env->GetFieldID(invCls, names[i], "I");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodSelectedSlotField121 = nullptr; }
-                }
-            }
-            if (!g_autoRodInventoryGetItem121) {
-                const char* names[] = { "method_5438", "getItem", "getStack", "m_8020_", "getStackInSlot", nullptr };
-                const char* sigs[] = {
-                    "(I)Lnet/minecraft/class_1799;",
-                    "(I)Lnet/minecraft/world/item/ItemStack;",
-                    "(I)Lnet/minecraft/item/ItemStack;",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_autoRodInventoryGetItem121; ++ni) {
-                    for (int si = 0; sigs[si] && !g_autoRodInventoryGetItem121; ++si) {
-                        g_autoRodInventoryGetItem121 = env->GetMethodID(invCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodInventoryGetItem121 = nullptr; }
-                    }
-                }
-            }
+            lc::EnsureFieldID(env, invCls, &g_autoRodSelectedSlotField121, {"field_7545", "selected", "selectedSlot", "f_35977_"}, "I");
+            lc::EnsureMethodIDAnySig(env, invCls, &g_autoRodInventoryGetItem121,
+                {"method_5438", "getItem", "getStack", "m_8020_", "getStackInSlot"}, {"(I)Lnet/minecraft/class_1799;", "(I)Lnet/minecraft/world/item/ItemStack;", "(I)Lnet/minecraft/item/ItemStack;"});
             env->DeleteLocalRef(invCls);
         }
     }
@@ -15771,28 +14852,9 @@ static bool EnsureAutoRodModernMappings(JNIEnv* env, jobject player, bool needRo
     if (gameMode) {
         jclass modeCls = env->GetObjectClass(gameMode);
         if (modeCls) {
-            if (!g_autoRodSyncSelectedSlot121) {
-                const char* names[] = { "method_2911", "syncSelectedSlot", "ensureHasSentCarriedItem", nullptr };
-                for (int i = 0; names[i] && !g_autoRodSyncSelectedSlot121; ++i) {
-                    g_autoRodSyncSelectedSlot121 = env->GetMethodID(modeCls, names[i], "()V");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodSyncSelectedSlot121 = nullptr; }
-                }
-            }
-            if (!g_autoRodUseItem121) {
-                const char* names[] = { "method_2919", "useItem", "interactItem", nullptr };
-                const char* sigs[] = {
-                    "(Lnet/minecraft/class_1657;Lnet/minecraft/class_1268;)Lnet/minecraft/class_1269;",
-                    "(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/InteractionHand;)Lnet/minecraft/world/InteractionResult;",
-                    "(Lnet/minecraft/entity/player/PlayerEntity;Lnet/minecraft/util/Hand;)Lnet/minecraft/util/ActionResult;",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_autoRodUseItem121; ++ni) {
-                    for (int si = 0; sigs[si] && !g_autoRodUseItem121; ++si) {
-                        g_autoRodUseItem121 = env->GetMethodID(modeCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodUseItem121 = nullptr; }
-                    }
-                }
-            }
+            lc::EnsureMethodID(env, modeCls, &g_autoRodSyncSelectedSlot121, {"method_2911", "syncSelectedSlot", "ensureHasSentCarriedItem"}, "()V");
+            lc::EnsureMethodIDAnySig(env, modeCls, &g_autoRodUseItem121,
+                {"method_2919", "useItem", "interactItem"}, {"(Lnet/minecraft/class_1657;Lnet/minecraft/class_1268;)Lnet/minecraft/class_1269;", "(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/InteractionHand;)Lnet/minecraft/world/InteractionResult;", "(Lnet/minecraft/entity/player/PlayerEntity;Lnet/minecraft/util/Hand;)Lnet/minecraft/util/ActionResult;"});
             env->DeleteLocalRef(modeCls);
         }
     }
@@ -15854,19 +14916,8 @@ static bool EnsureAutoRodModernMappings(JNIEnv* env, jobject player, bool needRo
         };
         jclass stackCls = LoadAutoRodClass121(env, stackClasses);
         if (stackCls) {
-            const char* names[] = { "method_7909", "getItem", "m_41720_", nullptr };
-            const char* sigs[] = {
-                "()Lnet/minecraft/class_1792;",
-                "()Lnet/minecraft/world/item/Item;",
-                "()Lnet/minecraft/item/Item;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_autoRodItemStackGetItem121; ++ni) {
-                for (int si = 0; sigs[si] && !g_autoRodItemStackGetItem121; ++si) {
-                    g_autoRodItemStackGetItem121 = env->GetMethodID(stackCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodItemStackGetItem121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, stackCls, &g_autoRodItemStackGetItem121,
+                {"method_7909", "getItem", "m_41720_"}, {"()Lnet/minecraft/class_1792;", "()Lnet/minecraft/world/item/Item;", "()Lnet/minecraft/item/Item;"});
             env->DeleteLocalRef(stackCls);
         }
     }
@@ -16359,11 +15410,7 @@ static bool EnsureAutoHealHealthMapping121(JNIEnv* env, jobject player) {
         if (env->ExceptionCheck()) { env->ExceptionClear(); leCls = nullptr; }
     }
     if (!leCls) return false;
-    const char* names[] = { "getHealth", "method_6032", nullptr };
-    for (int ni = 0; names[ni] && !g_autoHealGetHealthMethod121; ni++) {
-        g_autoHealGetHealthMethod121 = env->GetMethodID(leCls, names[ni], "()F");
-        if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoHealGetHealthMethod121 = nullptr; }
-    }
+    lc::EnsureMethodID(env, leCls, &g_autoHealGetHealthMethod121, {"getHealth", "method_6032"}, "()F");
     env->DeleteLocalRef(leCls);
     return g_autoHealGetHealthMethod121 != nullptr;
 }
@@ -16642,21 +15689,8 @@ static bool EnsureAutoToolModernMappings(JNIEnv* env, jobject player) {
         return false;
     }
 
-    if (!g_autoRodGetInventory121) {
-        const char* names[] = { "method_31548", "getInventory", "m_150109_", nullptr };
-        const char* sigs[] = {
-            "()Lnet/minecraft/class_1661;",
-            "()Lnet/minecraft/world/entity/player/Inventory;",
-            "()Lnet/minecraft/entity/player/PlayerInventory;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_autoRodGetInventory121; ++ni) {
-            for (int si = 0; sigs[si] && !g_autoRodGetInventory121; ++si) {
-                g_autoRodGetInventory121 = env->GetMethodID(playerCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodGetInventory121 = nullptr; }
-            }
-        }
-    }
+    lc::EnsureMethodIDAnySig(env, playerCls, &g_autoRodGetInventory121,
+        {"method_31548", "getInventory", "m_150109_"}, {"()Lnet/minecraft/class_1661;", "()Lnet/minecraft/world/entity/player/Inventory;", "()Lnet/minecraft/entity/player/PlayerInventory;"});
 
     jobject inventory = nullptr;
     if (g_autoRodGetInventory121) {
@@ -16689,28 +15723,9 @@ static bool EnsureAutoToolModernMappings(JNIEnv* env, jobject player) {
     if (inventory) {
         jclass invCls = env->GetObjectClass(inventory);
         if (invCls) {
-            if (!g_autoRodSelectedSlotField121) {
-                const char* names[] = { "field_7545", "selected", "selectedSlot", "f_35977_", nullptr };
-                for (int i = 0; names[i] && !g_autoRodSelectedSlotField121; ++i) {
-                    g_autoRodSelectedSlotField121 = env->GetFieldID(invCls, names[i], "I");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodSelectedSlotField121 = nullptr; }
-                }
-            }
-            if (!g_autoRodInventoryGetItem121) {
-                const char* names[] = { "method_5438", "getItem", "getStack", "m_8020_", "getStackInSlot", nullptr };
-                const char* sigs[] = {
-                    "(I)Lnet/minecraft/class_1799;",
-                    "(I)Lnet/minecraft/world/item/ItemStack;",
-                    "(I)Lnet/minecraft/item/ItemStack;",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_autoRodInventoryGetItem121; ++ni) {
-                    for (int si = 0; sigs[si] && !g_autoRodInventoryGetItem121; ++si) {
-                        g_autoRodInventoryGetItem121 = env->GetMethodID(invCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodInventoryGetItem121 = nullptr; }
-                    }
-                }
-            }
+            lc::EnsureFieldID(env, invCls, &g_autoRodSelectedSlotField121, {"field_7545", "selected", "selectedSlot", "f_35977_"}, "I");
+            lc::EnsureMethodIDAnySig(env, invCls, &g_autoRodInventoryGetItem121,
+                {"method_5438", "getItem", "getStack", "m_8020_", "getStackInSlot"}, {"(I)Lnet/minecraft/class_1799;", "(I)Lnet/minecraft/world/item/ItemStack;", "(I)Lnet/minecraft/item/ItemStack;"});
             env->DeleteLocalRef(invCls);
         }
         env->DeleteLocalRef(inventory);
@@ -16742,19 +15757,8 @@ static bool EnsureAutoToolModernMappings(JNIEnv* env, jobject player) {
         if (world) {
             jclass worldCls = env->GetObjectClass(world);
             if (worldCls) {
-                const char* names[] = { "getBlockState", "method_8320", "m_8055_", nullptr };
-                const char* sigs[] = {
-                    "(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;",
-                    "(Lnet/minecraft/class_2338;)Lnet/minecraft/class_2680;",
-                    "(Lnet/minecraft/util/math/BlockPos;)Lnet/minecraft/block/BlockState;",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_autoToolWorldGetBlockState121; ++ni) {
-                    for (int si = 0; sigs[si] && !g_autoToolWorldGetBlockState121; ++si) {
-                        g_autoToolWorldGetBlockState121 = env->GetMethodID(worldCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoToolWorldGetBlockState121 = nullptr; }
-                    }
-                }
+                lc::EnsureMethodIDAnySig(env, worldCls, &g_autoToolWorldGetBlockState121,
+                    {"getBlockState", "method_8320", "m_8055_"}, {"(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;", "(Lnet/minecraft/class_2338;)Lnet/minecraft/class_2680;", "(Lnet/minecraft/util/math/BlockPos;)Lnet/minecraft/block/BlockState;"});
                 env->DeleteLocalRef(worldCls);
             }
             env->DeleteLocalRef(world);
@@ -16814,44 +15818,11 @@ static bool EnsureAutoToolModernMappings(JNIEnv* env, jobject player) {
         };
         jclass stackCls = LoadAutoRodClass121(env, stackClasses);
         if (stackCls) {
-            if (!g_autoToolDestroySpeedMethod121) {
-                const char* names[] = { "getMiningSpeedMultiplier", "method_7924", "getDestroySpeed", "m_41671_", nullptr };
-                const char* sigs[] = {
-                    "(Lnet/minecraft/class_2680;)F",
-                    "(Lnet/minecraft/world/level/block/state/BlockState;)F",
-                    "(Lnet/minecraft/block/BlockState;)F",
-                    "(Lnet/minecraft/block/state/IBlockState;)F",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_autoToolDestroySpeedMethod121; ++ni) {
-                    for (int si = 0; sigs[si] && !g_autoToolDestroySpeedMethod121; ++si) {
-                        g_autoToolDestroySpeedMethod121 = env->GetMethodID(stackCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoToolDestroySpeedMethod121 = nullptr; }
-                    }
-                }
-            }
-            if (!g_autoToolItemStackGetItem121) {
-                const char* names[] = { "method_7909", "getItem", "m_41720_", nullptr };
-                const char* sigs[] = {
-                    "()Lnet/minecraft/class_1792;",
-                    "()Lnet/minecraft/world/item/Item;",
-                    "()Lnet/minecraft/item/Item;",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_autoToolItemStackGetItem121; ++ni) {
-                    for (int si = 0; sigs[si] && !g_autoToolItemStackGetItem121; ++si) {
-                        g_autoToolItemStackGetItem121 = env->GetMethodID(stackCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoToolItemStackGetItem121 = nullptr; }
-                    }
-                }
-            }
-            if (!g_autoToolItemStackIsEmpty121) {
-                const char* names[] = { "isEmpty", "method_7960", "m_41619_", nullptr };
-                for (int ni = 0; names[ni] && !g_autoToolItemStackIsEmpty121; ++ni) {
-                    g_autoToolItemStackIsEmpty121 = env->GetMethodID(stackCls, names[ni], "()Z");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoToolItemStackIsEmpty121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, stackCls, &g_autoToolDestroySpeedMethod121,
+                {"getMiningSpeedMultiplier", "method_7924", "getDestroySpeed", "m_41671_"}, {"(Lnet/minecraft/class_2680;)F", "(Lnet/minecraft/world/level/block/state/BlockState;)F", "(Lnet/minecraft/block/BlockState;)F", "(Lnet/minecraft/block/state/IBlockState;)F"});
+            lc::EnsureMethodIDAnySig(env, stackCls, &g_autoToolItemStackGetItem121,
+                {"method_7909", "getItem", "m_41720_"}, {"()Lnet/minecraft/class_1792;", "()Lnet/minecraft/world/item/Item;", "()Lnet/minecraft/item/Item;"});
+            lc::EnsureMethodID(env, stackCls, &g_autoToolItemStackIsEmpty121, {"isEmpty", "method_7960", "m_41619_"}, "()Z");
             env->DeleteLocalRef(stackCls);
         }
     }
@@ -16954,13 +15925,8 @@ static bool EnsureAutoToolModernMappings(JNIEnv* env, jobject player) {
         }
     }
 
-    if (!g_autoToolPlayerIsSneaking121) {
-        const char* names[] = { "isShiftKeyDown", "isSneaking", "isCrouching", "method_5715", "method_18276", "m_6144_", "m_6047_", nullptr };
-        for (int ni = 0; names[ni] && !g_autoToolPlayerIsSneaking121; ++ni) {
-            g_autoToolPlayerIsSneaking121 = env->GetMethodID(playerCls, names[ni], "()Z");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoToolPlayerIsSneaking121 = nullptr; }
-        }
-    }
+    lc::EnsureMethodID(env, playerCls, &g_autoToolPlayerIsSneaking121,
+        {"isShiftKeyDown", "isSneaking", "isCrouching", "method_5715", "method_18276", "m_6144_", "m_6047_"}, "()Z");
 
     if (g_autoRodGameModeField121 && !g_autoToolCarriedIndexField121) {
         jobject gm = env->GetObjectField(g_mcInstance, g_autoRodGameModeField121);
@@ -16968,11 +15934,7 @@ static bool EnsureAutoToolModernMappings(JNIEnv* env, jobject player) {
         if (gm) {
             jclass gmCls = env->GetObjectClass(gm);
             if (gmCls) {
-                const char* names[] = { "field_3712", "carriedIndex", "f_105200_", nullptr };
-                for (int i = 0; names[i] && !g_autoToolCarriedIndexField121; ++i) {
-                    g_autoToolCarriedIndexField121 = env->GetFieldID(gmCls, names[i], "I");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoToolCarriedIndexField121 = nullptr; }
-                }
+                lc::EnsureFieldID(env, gmCls, &g_autoToolCarriedIndexField121, {"field_3712", "carriedIndex", "f_105200_"}, "I");
                 env->DeleteLocalRef(gmCls);
             }
             env->DeleteLocalRef(gm);
@@ -17137,19 +16099,8 @@ static void UpdateAutoToolModern(JNIEnv* env, const Config& cfg) {
                 if (!g_autoToolBlockHitGetPosMethod121 && !g_autoToolBlockHitPosField121) {
                     jclass hitCls = env->GetObjectClass(hitObj);
                     if (hitCls) {
-                        const char* mNames[] = { "getBlockPos", "method_17777", "m_82425_", nullptr };
-                        const char* mSigs[] = {
-                            "()Lnet/minecraft/core/BlockPos;",
-                            "()Lnet/minecraft/class_2338;",
-                            "()Lnet/minecraft/util/math/BlockPos;",
-                            nullptr
-                        };
-                        for (int ni = 0; mNames[ni] && !g_autoToolBlockHitGetPosMethod121; ++ni) {
-                            for (int si = 0; mSigs[si] && !g_autoToolBlockHitGetPosMethod121; ++si) {
-                                g_autoToolBlockHitGetPosMethod121 = env->GetMethodID(hitCls, mNames[ni], mSigs[si]);
-                                if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoToolBlockHitGetPosMethod121 = nullptr; }
-                            }
-                        }
+                        lc::EnsureMethodIDAnySig(env, hitCls, &g_autoToolBlockHitGetPosMethod121,
+                            {"getBlockPos", "method_17777", "m_82425_"}, {"()Lnet/minecraft/core/BlockPos;", "()Lnet/minecraft/class_2338;", "()Lnet/minecraft/util/math/BlockPos;"});
                         if (!g_autoToolBlockHitGetPosMethod121) {
                             const char* fNames[] = { "blockPos", "field_17588", "f_82414_", nullptr };
                             const char* fSigs[] = {
@@ -17377,11 +16328,7 @@ static void UpdateFastPlace121(JNIEnv* env, bool enabled, bool guiOpen, bool inW
     { LockGuard lk(g_killAuraRenderMutex_121); kaBlocking = g_killAuraRenderSnapshot_121.blocking; }
     if (IsAutoRodTransactionActive121() || kaBlocking) return;
     if (!g_itemUseCooldownField_121 && mcCls) {
-        const char* names[] = { "itemUseCooldown", "field_1752", "rightClickDelay", "f_91071_", nullptr };
-        for (int i = 0; names[i] && !g_itemUseCooldownField_121; ++i) {
-            g_itemUseCooldownField_121 = env->GetFieldID(mcCls, names[i], "I");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemUseCooldownField_121 = nullptr; }
-        }
+        lc::EnsureFieldID(env, mcCls, &g_itemUseCooldownField_121, {"itemUseCooldown", "field_1752", "rightClickDelay", "f_91071_"}, "I");
     }
     if (g_itemUseCooldownField_121) {
         jint delay = env->GetIntField(g_mcInstance, g_itemUseCooldownField_121);
@@ -17400,11 +16347,7 @@ static void UpdateNoHurtCam121(JNIEnv* env, bool enabled, jobject selfObj) {
     if (!g_hurtTimeField_121) {
         jclass entCls = env->GetObjectClass(selfObj);
         if (entCls) {
-            const char* names[] = { "hurtTime", "field_6235", "f_20916_", nullptr };
-            for (int i = 0; names[i] && !g_hurtTimeField_121; i++) {
-                g_hurtTimeField_121 = env->GetFieldID(entCls, names[i], "I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_hurtTimeField_121 = nullptr; }
-            }
+            lc::EnsureFieldID(env, entCls, &g_hurtTimeField_121, {"hurtTime", "field_6235", "f_20916_"}, "I");
             env->DeleteLocalRef(entCls);
         }
     }
@@ -17426,11 +16369,7 @@ static void UpdateWTap121(JNIEnv* env, bool enabled, bool guiOpen, bool inWorld,
             if (!g_setSprintingMethod_121) {
                 jclass playerCls = env->GetObjectClass(selfObj);
                 if (playerCls) {
-                    const char* names[] = { "setSprinting", "method_5728", "m_6858_", nullptr };
-                    for (int i = 0; names[i] && !g_setSprintingMethod_121; ++i) {
-                        g_setSprintingMethod_121 = env->GetMethodID(playerCls, names[i], "(Z)V");
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_setSprintingMethod_121 = nullptr; }
-                    }
+                    lc::EnsureMethodID(env, playerCls, &g_setSprintingMethod_121, {"setSprinting", "method_5728", "m_6858_"}, "(Z)V");
                     env->DeleteLocalRef(playerCls);
                 }
             }
@@ -17453,11 +16392,7 @@ static void UpdateWTap121(JNIEnv* env, bool enabled, bool guiOpen, bool inWorld,
         if (!g_setSprintingMethod_121) {
             jclass playerCls = env->GetObjectClass(selfObj);
             if (playerCls) {
-                const char* names[] = { "setSprinting", "method_5728", "m_6858_", nullptr };
-                for (int i = 0; names[i] && !g_setSprintingMethod_121; ++i) {
-                    g_setSprintingMethod_121 = env->GetMethodID(playerCls, names[i], "(Z)V");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_setSprintingMethod_121 = nullptr; }
-                }
+                lc::EnsureMethodID(env, playerCls, &g_setSprintingMethod_121, {"setSprinting", "method_5728", "m_6858_"}, "(Z)V");
                 env->DeleteLocalRef(playerCls);
             }
         }
