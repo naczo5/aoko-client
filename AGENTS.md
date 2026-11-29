@@ -87,6 +87,10 @@ Run from repository root. Prefer PowerShell for compound commands.
   the supported versions.
 - CI: `.github/workflows/package-windows.yml` builds the bridges, the UI and the host, then runs the
   same script.
+- `node scripts/build-release.mjs` does it all in one step: builds both bridges (arguments parsed
+  from `McInjector/build.bat` / `build_261.bat`, translation units compiled in parallel), the UI and
+  the host concurrently, then stages and zips; on Linux it cross-compiles for Windows. `--dry-run`
+  prints the plan first.
 
 ### Native bridge builds
 - Build both bridges: `build_dll.bat`
