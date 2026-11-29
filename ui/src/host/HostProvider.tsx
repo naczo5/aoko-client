@@ -76,6 +76,13 @@ export interface HostView {
    * is the game, so a single window is joined without opening the picker.
    */
   readonly connect: () => Promise<ConnectOutcome>;
+  /**
+   * The panic card's manual trigger: every switch off, then the window closed.
+   *
+   * The host registers no `panic` command, so this is the two commands it does register, in the
+   * order panic needs them. Nothing is asked first: it is the kill switch.
+   */
+  readonly panic: () => Promise<void>;
   /** Arms a capture for `target` (a module id, or `action:autoRod`). */
   readonly capture: (target: string) => Promise<void>;
   /** Applies a profile document the host returned, so every reader sees the clamp. */
@@ -179,6 +186,36 @@ export function HostProvider({
     [api, run],
   );
 
+  // Panic is a composition, not a command: the host exposes one switch per module and the window
+  // controls, so the kill switch is those two in the order panic needs them — disarm through the
+  // same `set_module_enabled` the switches use (which is what stops the loops), then close the
+  // window the way the panic key's close sink does. A module that refuses does not hold the
+  // window open: a kill switch one refusal can block is not one.
+  const panic = useCallback(async (): Promise<void> => {
+    const modules = bootstrap?.modules ?? [];
+    const armed = modules.filter((row) => row.enabled);
+    const next = [...modules];
+    await run(async () => {
+      let refused: unknown = null;
+      for (const row of armed) {
+        try {
+          const state = await api.setModuleEnabled(row.id, false);
+          const at = next.findIndex((item) => item.id === state.id);
+          if (at !== -1) {
+            next[at] = state;
+          }
+        } catch (thrown) {
+          refused ??= thrown;
+        }
+      }
+      adoptModules(next);
+      await api.windowControl('close');
+      if (refused !== null) {
+        throw refused;
+      }
+    });
+  }, [adoptModules, api, bootstrap, run]);
+
   useEffect(() => {
     mounted.current = true;
     void reload();
@@ -243,11 +280,25 @@ export function HostProvider({
       dismiss: () => setError(null),
       reload,
       connect,
+      panic,
       capture,
       adoptProfile,
       adoptModules,
     }),
-    [api, bootstrap, state, error, capturing, run, reload, connect, capture, adoptProfile, adoptModules],
+    [
+      api,
+      bootstrap,
+      state,
+      error,
+      capturing,
+      run,
+      reload,
+      connect,
+      panic,
+      capture,
+      adoptProfile,
+      adoptModules,
+    ],
   );
 
   return <HostContext.Provider value={view}>{children}</HostContext.Provider>;

@@ -89,6 +89,7 @@ export function ModuleDetail({
       {spec.description === undefined ? null : <p className="detail__note">{spec.description}</p>}
 
       <div className="detail__body">
+        {spec.kind === 'panic' ? <PanicAction /> : null}
         {sliders.length > 0 ? <div className="settings">{sliders.map(row)}</div> : null}
         {picks.map(row)}
         {checks.length > 0 || spec.subModules !== undefined ? (
@@ -125,6 +126,33 @@ export function ModuleDetail({
         {spec.id === 'blockesp' ? <BlockList profile={profile} onPatch={onPatch} /> : null}
         {spec.id === 'autototem' ? <TotemWarning profile={profile} /> : null}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The panic card's manual trigger: the kill switch without a keybind.
+ *
+ * Panic is reachable from the input hook, so on a focused game the key is the fast path — but a
+ * key that is unbound, taken by another module, or blocked by the game's own keyboard leaves no
+ * way in at all. This press does not ask for one: it disarms every module and closes the window
+ * through the host, and says what it is about to do before it does it.
+ */
+function PanicAction() {
+  const host = useHost();
+  const on = (host.bootstrap?.modules ?? []).filter((row) => row.enabled).length;
+  return (
+    <div className="panic">
+      <Button variant="danger" onClick={() => void host.panic()}>
+        Trigger Panic
+      </Button>
+      <p className="panic__note">
+        One press disables every module and closes Aoko. Nothing is asked first: this is the kill
+        switch, not a setting, so it answers to the click and needs no bind.
+      </p>
+      <span className="panic__state">
+        {on === 0 ? 'No module is on right now.' : `${on} ${on === 1 ? 'module is' : 'modules are'} on right now.`}
+      </span>
     </div>
   );
 }

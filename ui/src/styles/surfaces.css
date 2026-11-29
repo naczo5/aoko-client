@@ -239,6 +239,39 @@
 
 /* ---------------------------------------------------------------- module extras */
 
+/* The panic card's manual trigger. It is the one action a module pane holds, and the only control
+ * in the window that ends the session, so it is the one block tinted at rest: the danger token is
+ * mixed into the panel exactly the way the message strip mixes it, which keeps the tint legible on
+ * both the dark and the light palette. */
+.panic {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 60ch;
+  padding: 18px 20px;
+  border: 1px solid color-mix(in srgb, var(--danger) 34%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--danger) 9%, var(--panel));
+}
+
+.panic .button {
+  padding: 9px 18px;
+  border: 1px solid color-mix(in srgb, var(--danger) 48%, transparent);
+  background: color-mix(in srgb, var(--danger) 16%, var(--inset));
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.panic__note {
+  color: var(--text);
+}
+
+.panic__state {
+  color: var(--dim-text);
+  font-size: 13px;
+}
+
 .readout {
   display: grid;
   grid-template-columns: auto 1fr;
