@@ -247,9 +247,8 @@ impl Core {
     pub fn custom_palette_refusal(action: &str) -> CommandError {
         CommandError::not_backed(
             action,
-            "user palettes have no store in this build: their only writer went with the GPUI \
-             host (crates/aoko-app) in the Tauri migration, so this host serves the 18 built-in \
-             palettes",
+            "user palettes have no store in this build: their only writer was removed in \
+             the Tauri migration, so this host serves the 20 built-in palettes",
         )
     }
 

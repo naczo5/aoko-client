@@ -29,9 +29,9 @@ use crate::ipc::state::{
 /// reason: the JSON file layer behind those tabs was `views::file_store` in `crates/aoko-app`,
 /// and the Tauri migration deleted that crate rather than copying it. Nothing writes
 /// `accounts.json` or `servers.json` here, and the row is read-only until a store lands.
-pub const UNBACKED_STORES: &str = "the accounts and servers file layer was deleted with the \
-     GPUI host (crates/aoko-app) in the Tauri migration, and this build has no replacement; it \
-     reads and writes neither accounts.json nor servers.json";
+pub const UNBACKED_STORES: &str = "the accounts and servers file layer was removed in the \
+     Tauri migration, and this build has no replacement; it reads and writes neither \
+     accounts.json nor servers.json";
 
 impl Core {
     /// The startup payload.

@@ -84,9 +84,9 @@ pub fn run() -> Result<(), tauri::Error> {
 
 /// Builds the runtime the window drives, with the auto-save slot loaded and the link dialling.
 ///
-/// The order is `Shell::from_system`'s (`crates/aoko-app/src/shell.rs:649-662`): adopt the
-/// saved profile, probe the machine once, dial the bridge, switch supervision on, then start
-/// the playtime session.
+/// The order is the one the GPUI shell's `Shell::from_system` established, kept through the
+/// migration: adopt the saved profile, probe the machine once, dial the bridge, switch
+/// supervision on, then start the playtime session.
 fn build_host(handle: tauri::AppHandle) -> Host {
     let capabilities = aoko_platform::probe_capabilities();
     let controller = Arc::new(AppController::new(capabilities));

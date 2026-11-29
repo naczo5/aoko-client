@@ -80,7 +80,7 @@ pub fn account_use(id: String) -> Result<i32, CommandError> {
 fn refusal(what: &str) -> CommandError {
     CommandError::not_backed(
         what,
-        "accounts.json has no store in this build: its only writer went with the GPUI host \
-         (crates/aoko-app) in the Tauri migration, so nothing here writes it",
+        "accounts.json has no store in this build: its only writer was removed in the \
+         Tauri migration, so nothing here writes it",
     )
 }

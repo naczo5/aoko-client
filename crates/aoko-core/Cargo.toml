@@ -8,7 +8,7 @@ repository.workspace = true
 description = "Automation state machines, scheduling and app coordination. Fully headless and clock-injectable."
 
 [features]
-# Exposes `aoko_core::testing` (virtual clock, manual scheduler) to a dependent
+# Exposes `aoko_core::testing` (virtual clock, input doubles) to a dependent
 # crate's tests. The module is always compiled for this crate's own tests.
 testing = []
 
@@ -22,6 +22,11 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 crossbeam-channel = { workspace = true }
 parking_lot = { workspace = true }
+
+[dev-dependencies]
+# The allocation harness (counting global allocator) lives in `aoko-protocol`:
+# a `#[global_allocator]` is per-binary, so the two crates share one.
+aoko-protocol = { workspace = true, features = ["perf-harness"] }
 
 [[bench]]
 # Hand-rolled timing loop, no framework: `harness = false` so `cargo bench` runs

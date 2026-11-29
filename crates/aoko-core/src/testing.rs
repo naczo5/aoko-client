@@ -3,8 +3,7 @@
 //!
 //! The rule the whole crate is built around: a test never reads the wall clock and
 //! never sleeps. [`VirtualClock`] moves only when something sleeps on it (or when a
-//! test advances it by hand), and [`ManualScheduler`] queues work that the test
-//! drains explicitly.
+//! test advances it by hand).
 //!
 //! Available under `cfg(test)` and under the `testing` feature, so a dependent
 //! crate's tests can wire the same doubles without duplicating them.
@@ -16,7 +15,6 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 
 use crate::clock::{Clock, Sleeper};
-use crate::concurrency::{ScheduledTask, Scheduler};
 
 /// A manually driven monotonic clock.
 ///
@@ -112,120 +110,6 @@ impl Sleeper for VirtualClock {
     }
 }
 
-/// A scheduler that only queues, so a test decides when work runs.
-pub struct ManualScheduler {
-    clock: Arc<dyn Clock>,
-    sequence: AtomicU64,
-    queued: Mutex<Vec<ManualEntry>>,
-}
-
-struct ManualEntry {
-    deadline: Instant,
-    sequence: u64,
-    task: ScheduledTask,
-}
-
-impl ManualScheduler {
-    /// Wires the scheduler to a clock. Time comes from the clock, so pairing this
-    /// with [`VirtualClock`] keeps due times deterministic.
-    #[must_use]
-    pub fn new(clock: Arc<dyn Clock>) -> Self {
-        Self {
-            clock,
-            sequence: AtomicU64::new(0),
-            queued: Mutex::new(Vec::new()),
-        }
-    }
-
-    /// Number of queued tasks.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.queued.lock().len()
-    }
-
-    /// Whether nothing is queued.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.queued.lock().is_empty()
-    }
-
-    /// Deadline of the earliest queued task.
-    #[must_use]
-    pub fn next_deadline(&self) -> Option<Instant> {
-        self.queued.lock().iter().map(|entry| entry.deadline).min()
-    }
-
-    /// Runs the earliest queued task regardless of its deadline. Returns whether
-    /// one ran.
-    pub fn run_next(&self) -> bool {
-        let task = {
-            let mut queued = self.queued.lock();
-            let index = queued
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, entry)| (entry.deadline, entry.sequence))
-                .map(|(index, _)| index);
-            index.map(|index| queued.remove(index).task)
-        };
-
-        match task {
-            Some(task) => {
-                task();
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// Runs the earliest task only if its deadline has been reached. Returns
-    /// whether one ran.
-    pub fn run_due(&self) -> bool {
-        let now = self.clock.now();
-        let is_due = self.queued.lock().iter().any(|entry| entry.deadline <= now);
-        if !is_due {
-            return false;
-        }
-        self.run_next()
-    }
-
-    /// Drains every queued task, including ones queued while draining. Returns how
-    /// many ran.
-    ///
-    /// A task that re-queues itself with a zero delay would loop forever; tests
-    /// that want that behaviour drive [`Self::run_next`] instead.
-    pub fn run_all(&self) -> usize {
-        let mut ran = 0;
-        while self.run_next() {
-            ran += 1;
-        }
-        ran
-    }
-}
-
-impl std::fmt::Debug for ManualScheduler {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ManualScheduler")
-            .field("queued", &self.len())
-            .finish_non_exhaustive()
-    }
-}
-
-impl Scheduler for ManualScheduler {
-    fn now(&self) -> Instant {
-        self.clock.now()
-    }
-
-    fn schedule_at(&self, deadline: Instant, task: ScheduledTask) -> bool {
-        let entry = ManualEntry {
-            deadline,
-            sequence: self.sequence.fetch_add(1, Ordering::Relaxed),
-            task,
-        };
-        self.queued.lock().push(entry);
-        true
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,54 +132,6 @@ mod tests {
         clock.sleep_until(start);
         assert_eq!(clock.now(), start + Duration::from_millis(100));
         assert_eq!(clock.sleep_calls(), 2);
-    }
-
-    #[test]
-    fn the_manual_scheduler_runs_the_earliest_task_first() {
-        let clock = Arc::new(VirtualClock::new());
-        let scheduler = ManualScheduler::new(Arc::clone(&clock) as Arc<dyn Clock>);
-        let order = Arc::new(Mutex::new(Vec::new()));
-        let start = scheduler.now();
-
-        for (delay_ms, label) in [(20_u64, 2_u8), (10, 1), (30, 3)] {
-            let order = Arc::clone(&order);
-            assert!(scheduler.schedule_at(
-                start + Duration::from_millis(delay_ms),
-                Box::new(move || order.lock().push(label)),
-            ));
-        }
-
-        assert_eq!(scheduler.len(), 3);
-        assert_eq!(
-            scheduler.next_deadline(),
-            Some(start + Duration::from_millis(10))
-        );
-
-        // Nothing is due at t=0.
-        assert!(!scheduler.run_due());
-        assert_eq!(scheduler.run_all(), 3);
-        assert_eq!(*order.lock(), vec![1, 2, 3]);
-        assert!(scheduler.is_empty());
-    }
-
-    #[test]
-    fn a_task_queued_while_draining_is_run_by_run_all() {
-        let clock = Arc::new(VirtualClock::new());
-        let scheduler = Arc::new(ManualScheduler::new(Arc::clone(&clock) as Arc<dyn Clock>));
-        let ran = Arc::new(AtomicU64::new(0));
-
-        let nested = Arc::clone(&scheduler);
-        let nested_ran = Arc::clone(&ran);
-        assert!(scheduler.schedule_at(
-            scheduler.now(),
-            Box::new(move || {
-                nested_ran.fetch_add(1, Ordering::AcqRel);
-                assert!(nested.schedule_at(nested.now(), Box::new(|| {})));
-            }),
-        ));
-
-        assert_eq!(scheduler.run_all(), 2);
-        assert_eq!(ran.load(Ordering::Acquire), 1);
     }
 }
 

@@ -21,8 +21,9 @@
 //! A `#[global_allocator]` is the only way to see allocations made by code that
 //! never names an allocator — `format!`, a `String` grown by `push`, `Vec`
 //! internal growth, `serde_json` building a document. It is installed in test
-//! builds only: this module is behind `#[cfg(test)]` in `lib.rs`, so the shipped
-//! library and every dependent crate link `System` unchanged.
+//! builds only: this module is behind `#[cfg(any(test, feature = "perf-harness"))]`
+//! in `lib.rs`, so the shipped library links `System` unchanged — the hook only
+//! exists in test binaries and in builds that opt into the feature.
 //!
 //! The counter is a `Cell` in a `const`-initialised thread-local. That matters:
 //! a lazily initialised thread-local would allocate on first touch, from inside
@@ -39,8 +40,8 @@
 //! it is an allocation. Frees are not counted — a path that allocates and
 //! immediately drops is still a path that allocated.
 //!
-//! `aoko-core` carries its own copy of this module. A global allocator is
-//! per-binary, so the two crates cannot share one.
+//! `aoko-core` compiles this same module through the `perf-harness` feature for its
+//! own tests: a global allocator is per-binary, so the two crates share one.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

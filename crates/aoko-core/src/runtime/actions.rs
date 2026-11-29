@@ -59,8 +59,8 @@ pub fn throw_pot_message(request_id: u32) -> String {
 /// The three action binds' own state, one object.
 ///
 /// `AutoRodAction` owns the AutoRod press latch, `PressLatch` the two one-shot binds,
-/// `ActionTracker` the pending request id that a `lastActionId` observation answers, and
-/// `next_action_request` the single id sequence both sending binds draw from.
+/// `ActionTracker` the pending request id, and `next_action_request` the single id sequence
+/// both sending binds draw from.
 #[derive(Debug, Default)]
 pub(crate) struct ActionBinds {
     /// The AutoRod hold/release latch.
@@ -133,7 +133,7 @@ impl Runtime {
                 let line = crate::auto_rod::action_message(settings, request_id);
                 let sent = self.send_command(&line);
                 if sent {
-                    self.binds.tracker.note_sent(request_id, self.now_ms());
+                    self.binds.tracker.note_sent(request_id);
                     self.binds.sent += 1;
                 }
                 sent
@@ -174,7 +174,7 @@ impl Runtime {
         let line = throw_pot_message(request_id);
         let sent = self.send_command(&line);
         if sent {
-            self.binds.tracker.note_sent(request_id, self.now_ms());
+            self.binds.tracker.note_sent(request_id);
             self.binds.sent += 1;
         }
         sent

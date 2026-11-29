@@ -8,128 +8,10 @@
 //! Allocation counts are deterministic, so they are asserted here. Timings are
 //! noisy, so they live in `benches/core.rs` and are recorded, not asserted.
 //!
-//! # Why a global allocator
-//!
-//! A `#[global_allocator]` is the only way to see allocations made by code that
-//! never names an allocator — a `String` grown by `push`, `Vec` internal growth,
-//! `format!`, a `Box` handed to a trait object. It is installed in test builds
-//! only: this module is behind `#[cfg(test)]` in `lib.rs`, so the shipped library
-//! and every dependent crate link `System` unchanged.
-//!
-//! The counter is a `Cell` in a `const`-initialised thread-local. That matters: a
-//! lazily initialised thread-local would allocate on first touch, from inside the
-//! allocator, and an allocator that allocates while counting would not terminate.
-//! `const` initialisation registers no lazy slot and [`Allocations`] has no
-//! destructor, so `try_with` is pure arithmetic.
-//!
-//! # What a number means
-//!
-//! [`measure`] reports the allocations the **calling thread** made between two
-//! points, in both count and requested bytes, so a test is unaffected by the other
-//! tests `cargo test` runs on its own threads. `alloc`, `alloc_zeroed` and
-//! `realloc` each count once: a reallocation moves memory, so it is an allocation.
-//! Frees are not counted.
-//!
-//! `aoko-protocol` carries its own copy of this module. A global allocator is
-//! per-binary, so the two crates cannot share one.
-
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
-use std::fmt;
-
-/// One measurement: how many allocations, and how many bytes they asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Allocations {
-    /// Allocation calls (`alloc`, `alloc_zeroed`, `realloc`).
-    pub count: usize,
-    /// Sum of the sizes those calls requested.
-    pub bytes: usize,
-}
-
-impl Allocations {
-    /// The count a path that must not allocate reports.
-    pub const NONE: Self = Self { count: 0, bytes: 0 };
-
-    fn since(self, earlier: Self) -> Self {
-        Self {
-            count: self.count.saturating_sub(earlier.count),
-            bytes: self.bytes.saturating_sub(earlier.bytes),
-        }
-    }
-}
-
-impl fmt::Display for Allocations {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} allocation(s), {} byte(s)", self.count, self.bytes)
-    }
-}
-
-thread_local! {
-    /// Allocations made on this thread since it started.
-    static ALLOCATED: Cell<Allocations> = const { Cell::new(Allocations::NONE) };
-}
-
-/// Adds one allocation of `bytes` to this thread's total.
-fn record(bytes: usize) {
-    // `try_with` rather than `with`: during thread teardown the slot can already be
-    // gone, and an allocator that panics then would abort the whole test binary.
-    let _ = ALLOCATED.try_with(|total| {
-        let before = total.get();
-        total.set(Allocations {
-            count: before.count + 1,
-            bytes: before.bytes + bytes,
-        });
-    });
-}
-
-fn allocated() -> Allocations {
-    ALLOCATED.try_with(Cell::get).unwrap_or_default()
-}
-
-/// Runs `f` and returns its value with the allocations made on this thread while
-/// it ran.
-///
-/// `f` must not start a thread; anything it does on this thread is counted.
-pub fn measure<T>(f: impl FnOnce() -> T) -> (T, Allocations) {
-    let before = allocated();
-    let value = f();
-    (value, allocated().since(before))
-}
-
-/// Counts every allocation, then hands it to `System`.
-struct CountingAllocator;
-
-// SAFETY: every method forwards to `System` with the arguments it was given, so the
-// global allocator's contract is `System`'s contract. The added work is a
-// thread-local increment that neither allocates nor unwinds.
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        record(layout.size());
-        // SAFETY: `layout` is the caller's, forwarded unchanged.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        record(layout.size());
-        // SAFETY: `layout` is the caller's, forwarded unchanged.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        record(new_size);
-        // SAFETY: `ptr`, `layout` and `new_size` are the caller's, forwarded
-        // unchanged, so the caller's invariants still hold.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr` and `layout` are the caller's, forwarded unchanged.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
+//! The harness itself — the counting global allocator and `measure` — lives in
+//! `aoko-protocol` behind its `perf-harness` feature, which this crate enables as
+//! a dev-dependency: a `#[global_allocator]` is per-binary, so the two crates
+//! share one instead of each carrying a copy.
 
 #[cfg(test)]
 mod tests {
@@ -140,9 +22,9 @@ mod tests {
     use parking_lot::Mutex;
 
     use aoko_platform::{InputBackend, InputEvent, Key, MouseButton, MouseState, PlatformError};
+    use aoko_protocol::perf::{measure, Allocations};
     use aoko_protocol::state::GameState;
 
-    use super::*;
     use crate::app::{StateSnapshot, StateStore};
     use crate::clicker::AdvancedClickTimingState;
     use crate::clock::{Clock, Sleeper, SplitMix64};

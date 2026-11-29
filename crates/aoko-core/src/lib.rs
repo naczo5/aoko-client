@@ -6,7 +6,7 @@
 //! | Module | Ported from |
 //! | --- | --- |
 //! | [`clock`] | the determinism seams from section 3 (no C# counterpart) |
-//! | [`concurrency`] | the deferred-delivery and cancellation seams (no C# counterpart) |
+//! | [`concurrency`] | the cancellation seam (no C# counterpart) |
 //! | [`clicker`] | `ClickDeadlineScheduler.cs`, `ClickRandomizationMode.cs`, `AdvancedClickTimingState.cs` |
 //! | [`aim_assist`] | `AimAssistMotionController.cs` |
 //! | [`services::update`] | `UpdateService.cs` |
@@ -45,7 +45,7 @@ pub mod runtime;
 pub mod search;
 pub mod services;
 
-/// Deterministic test doubles (virtual clock, manual scheduler).
+/// Deterministic test doubles (virtual clock, input doubles).
 ///
 /// Compiled under `cfg(test)` and under the `testing` feature so dependent crates
 /// can wire the same doubles.

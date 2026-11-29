@@ -29,7 +29,7 @@ impl CommandError {
 
     /// The command is real and refused because this build cannot serve it. The account,
     /// server and custom-palette store commands answer this way: their file layer was deleted
-    /// with the GPUI host (`crates/aoko-app`) and nothing replaces it yet.
+    /// in the Tauri migration and nothing replaces it yet.
     pub const NOT_BACKED: &'static str = "notBacked";
 
     /// The platform cannot do it: no injector on this OS, no `xdg-open` on `PATH`, no

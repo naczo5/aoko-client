@@ -63,7 +63,7 @@ pub fn server_remove(id: String) -> Result<Vec<serde_json::Value>, CommandError>
 fn refusal(what: &str) -> CommandError {
     CommandError::not_backed(
         what,
-        "servers.json has no store in this build: its only writer went with the GPUI host \
-         (crates/aoko-app) in the Tauri migration, so nothing here writes it",
+        "servers.json has no store in this build: its only writer was removed in the \
+         Tauri migration, so nothing here writes it",
     )
 }

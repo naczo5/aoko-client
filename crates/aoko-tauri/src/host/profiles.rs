@@ -30,7 +30,7 @@ impl Configs {
     ///
     /// A store that cannot be opened is not fatal and is not replaced by a silent default:
     /// [`ConfigsDto::error`] carries the reason and every command answers with it, which is
-    /// what `Shell::from_system` does with `Profiles::store_error` in the GPUI build.
+    /// what the GPUI shell's `Shell::from_system` did with `Profiles::store_error`.
     #[must_use]
     pub fn from_system() -> Self {
         match ProfileStore::from_system() {

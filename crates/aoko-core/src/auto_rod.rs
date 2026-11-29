@@ -12,10 +12,7 @@
 //!    contract from `GameStateClient.cs:953-975`, including the newline terminator
 //!    that makes them line-delimited.
 //! 3. [`ActionTracker`] — the pending-request bookkeeping from
-//!    `GameStateClient.cs:111-139`: an action that the bridge never acknowledges
-//!    within [`ACK_TIMEOUT_MS`] is reported once, and results `received`, `queued`
-//!    and `started` count as acknowledgements while any other result is an error
-//!    worth logging.
+//!    `GameStateClient.cs:111-139`.
 //!
 //! The press latch and the six runtime gates are
 //! [`crate::clicker::latch::PressLatch`] and
@@ -29,8 +26,6 @@ use crate::clicker::guards::should_consume_auto_rod_action;
 pub const SLOT_MODE_RANGE: (i32, i32) = (0, 9);
 /// `AutoRodExtensionTicks` clamp (`Clicker.cs:1732`).
 pub const EXTENSION_TICKS_RANGE: (i32, i32) = (1, 40);
-/// How long the bridge has to acknowledge an action (`GameStateClient.cs:130`).
-pub const ACK_TIMEOUT_MS: i64 = 1_500;
 
 /// The rod settings the bridge receives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,34 +221,12 @@ impl AutoRodAction {
     }
 }
 
-/// Outcome of feeding the bridge's last-action report to [`ActionTracker`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AckOutcome {
-    /// Nothing was pending.
-    None,
-    /// Still waiting, and the timeout has not passed.
-    Pending,
-    /// Acknowledged by the bridge.
-    Acknowledged {
-        /// Request id that was acknowledged.
-        request_id: u32,
-        /// The bridge's result string, when it sent one that is not a bare
-        /// `received`/`queued`/`started`.
-        error: Option<&'static str>,
-    },
-    /// The bridge never answered within [`ACK_TIMEOUT_MS`]. Reported once.
-    TimedOut {
-        /// Request id that timed out.
-        request_id: u32,
-    },
-}
-
-/// `TrackActionAcknowledgement` (`GameStateClient.cs:111-139`).
+/// The pending-`moduleAction` id bookkeeping, ported from `TrackActionAcknowledgement`
+/// (`GameStateClient.cs:111-139`); with the acknowledgement observer gone it only
+/// remembers the id of the last sent action.
 #[derive(Debug, Default)]
 pub struct ActionTracker {
     pending_id: u32,
-    sent_at_ms: i64,
-    timeout_logged: bool,
 }
 
 impl ActionTracker {
@@ -264,13 +237,11 @@ impl ActionTracker {
     }
 
     /// Records a successfully sent action.
-    pub fn note_sent(&mut self, request_id: u32, now_ms: i64) {
+    pub fn note_sent(&mut self, request_id: u32) {
         if request_id == 0 {
             return;
         }
         self.pending_id = request_id;
-        self.sent_at_ms = now_ms;
-        self.timeout_logged = false;
     }
 
     /// Request id still waiting for an answer, `0` when idle.
@@ -279,49 +250,9 @@ impl ActionTracker {
         self.pending_id
     }
 
-    /// Forgets the pending action, e.g. after a reconnect (`GameStateClient.cs:451`).
+    /// Forgets the pending action, e.g. on the panic path (`GameStateClient.cs:451`).
     pub fn clear(&mut self) {
         self.pending_id = 0;
-        self.sent_at_ms = 0;
-        self.timeout_logged = false;
-    }
-
-    /// Feeds one `lastActionId`/`lastActionResult` observation.
-    ///
-    /// `bridge_result` is the raw string the bridge reported. The C# compares it
-    /// against three "acknowledged but not finished" values and logs anything else.
-    pub fn observe(
-        &mut self,
-        last_action_id: u32,
-        bridge_result: Option<&'static str>,
-        now_ms: i64,
-    ) -> AckOutcome {
-        if self.pending_id == 0 {
-            return AckOutcome::None;
-        }
-
-        if last_action_id >= self.pending_id {
-            let request_id = self.pending_id;
-            self.pending_id = 0;
-            let error = match bridge_result {
-                None => None,
-                Some("") | Some("received") | Some("queued") | Some("started") => None,
-                Some(other) => Some(other),
-            };
-            return AckOutcome::Acknowledged { request_id, error };
-        }
-
-        if self.sent_at_ms == 0 || now_ms - self.sent_at_ms < ACK_TIMEOUT_MS {
-            return AckOutcome::Pending;
-        }
-
-        if self.timeout_logged {
-            return AckOutcome::Pending;
-        }
-        self.timeout_logged = true;
-        AckOutcome::TimedOut {
-            request_id: self.pending_id,
-        }
     }
 }
 
@@ -483,49 +414,17 @@ mod tests {
         assert_eq!(action.on_key(false, &gates), ActionStep::Idle);
     }
 
-    /// `TrackActionAcknowledgement` (`GameStateClient.cs:111-139`).
+    /// `TrackActionAcknowledgement` (`GameStateClient.cs:111-139`): a sent action stays
+    /// pending until the host clears it on the panic path.
     #[test]
-    fn an_action_is_acknowledged_or_reported_once_after_the_timeout() {
+    fn a_sent_action_is_pending_until_a_reconnect_clears_it() {
         let mut tracker = ActionTracker::new();
-        assert_eq!(tracker.observe(5, Some("queued"), 0), AckOutcome::None);
+        assert_eq!(tracker.pending(), 0);
 
-        tracker.note_sent(7, 1_000);
+        tracker.note_sent(7);
         assert_eq!(tracker.pending(), 7);
 
-        // A lower id is not an acknowledgement.
-        assert_eq!(tracker.observe(6, None, 1_100), AckOutcome::Pending);
-        // A newer id acknowledges, and a bare status is not an error.
-        assert_eq!(
-            tracker.observe(7, Some("started"), 1_200),
-            AckOutcome::Acknowledged {
-                request_id: 7,
-                error: None
-            }
-        );
-        assert_eq!(tracker.pending(), 0);
-
-        // A real failure result is surfaced once, and the id is still consumed.
-        tracker.note_sent(8, 2_000);
-        assert_eq!(
-            tracker.observe(9, Some("rejected"), 2_050),
-            AckOutcome::Acknowledged {
-                request_id: 8,
-                error: Some("rejected")
-            }
-        );
-
-        // No answer: reported exactly once after 1500 ms.
-        tracker.note_sent(9, 3_000);
-        assert_eq!(tracker.observe(8, None, 4_499), AckOutcome::Pending);
-        assert_eq!(
-            tracker.observe(8, None, 4_500),
-            AckOutcome::TimedOut { request_id: 9 }
-        );
-        assert_eq!(tracker.observe(8, None, 9_000), AckOutcome::Pending);
-
-        // A reconnect clears whatever was pending.
         tracker.clear();
         assert_eq!(tracker.pending(), 0);
-        assert_eq!(tracker.observe(0, None, 10_000), AckOutcome::None);
     }
 }

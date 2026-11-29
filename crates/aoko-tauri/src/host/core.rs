@@ -4,7 +4,7 @@
 //! mutex so a command and the 60 Hz tick can never interleave. The tick is what makes the
 //! runtime *live*: it drains the input hook, runs the GTB solver and samples playtime. Nothing
 //! in `aoko-core` polls on its own, which is what lets the same runtime be driven by this
-//! thread, by the GPUI shell's frame, or by a test's step clock.
+//! thread or by a test's step clock.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

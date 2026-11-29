@@ -39,7 +39,7 @@ aoko-platform = { workspace = true }
 aoko-core = { workspace = true }
 
 [dev-dependencies]
+# `tempfile` serves the config-store and host tests, which need a scratch directory.
 tempfile = { workspace = true }
 # The IPC contract test reads the TypeScript declarations and compares them with the
-# DTOs compiled here. `serde_json` is already a normal dependency; `tempfile` is not
-# needed because the test never writes.
+# DTOs compiled here; `serde_json` it needs is already a normal dependency.

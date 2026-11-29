@@ -1,10 +1,8 @@
-//! Cross-thread primitives: deferred delivery and cancellation.
+//! Cross-thread primitives: cancellation.
 //!
-//! Both are injected seams ([`Scheduler`], [`CancelToken`]) so neither depends
-//! on a wall clock or an executor.
+//! [`CancelToken`] is an injected seam so callers do not depend on a wall clock
+//! or an executor.
 
 mod cancel;
-mod scheduler;
 
 pub use cancel::CancelToken;
-pub use scheduler::{ScheduledTask, Scheduler, TimerScheduler};
