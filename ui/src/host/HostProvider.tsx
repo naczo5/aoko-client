@@ -51,6 +51,12 @@ export interface RunOptions {
    * failure the user has not read yet.
    */
   readonly keepsRefusal?: boolean;
+  /**
+   * Handle a refusal where it happened. Returning `true` means the caller has already put the
+   * question to the user — the config card's inline "Overwrite '…'?" is one — so the refusal
+   * never reaches the shared slot, which carries only what the user cannot answer from here.
+   */
+  readonly onRefusal?: (error: CommandError) => boolean;
 }
 
 /**
@@ -105,6 +111,14 @@ export interface HostView {
   /** Applies a profile document the host returned, so every reader sees the clamp. */
   readonly adoptProfile: (document: ProfileDocument) => void;
   readonly adoptModules: (modules: ModuleState[]) => void;
+  /**
+   * Applies the config names a save or a delete just answered.
+   *
+   * The names live in the bootstrap document, and the config card renders them from there, so a
+   * remount — which is every tab switch — cannot restore the list the window launched with. The
+   * card that kept its own copy showed a deleted config again and lost the one just saved.
+   */
+  readonly adoptConfigs: (names: string[]) => void;
 }
 
 const HostContext = createContext<HostView | null>(null);
@@ -165,6 +179,12 @@ export function HostProvider({
     setBootstrap((current) => (current === null ? current : { ...current, modules }));
   }, []);
 
+  const adoptConfigs = useCallback((names: string[]) => {
+    setBootstrap((current) =>
+      current === null ? current : { ...current, configs: { ...current.configs, names } },
+    );
+  }, []);
+
   const run = useCallback(
     async <T,>(
       call: () => Promise<T>,
@@ -182,7 +202,10 @@ export function HostProvider({
         onValue?.(value);
       } catch (thrown) {
         if (mounted.current) {
-          setError(ipc.refusal(thrown));
+          const refusal = ipc.refusal(thrown);
+          if (options?.onRefusal?.(refusal) !== true) {
+            setError(refusal);
+          }
         }
       }
     },
@@ -335,6 +358,7 @@ export function HostProvider({
       capture,
       adoptProfile,
       adoptModules,
+      adoptConfigs,
     }),
     [
       api,
@@ -349,6 +373,7 @@ export function HostProvider({
       capture,
       adoptProfile,
       adoptModules,
+      adoptConfigs,
     ],
   );
 

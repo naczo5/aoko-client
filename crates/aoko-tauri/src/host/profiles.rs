@@ -39,6 +39,17 @@ pub fn is_reserved_config_name(name: &str) -> bool {
     name.trim().eq_ignore_ascii_case(AUTO_SAVE_CONFIG_NAME)
 }
 
+/// The refusal for a typed name a config already owns, asked for by a create-only save.
+///
+/// The message names the *sanitised* target rather than what was typed, because the target is
+/// what gets replaced: a typed `my/config` over an existing `my_config` has to say `my_config`.
+pub fn config_exists(name: &str) -> CommandError {
+    CommandError::new(
+        CommandError::EXISTS,
+        format!("a config named '{name}' already exists; confirm the overwrite to replace it"),
+    )
+}
+
 /// The named configs, as the host sees them.
 pub struct Configs {
     store: Option<ProfileStore>,
@@ -147,6 +158,19 @@ impl Configs {
         store
             .read_profile(name)
             .map_err(|error| missing_config(name, error))
+    }
+
+    /// Whether a config's file is already there, resolved the way a write resolves it.
+    ///
+    /// The store sanitises the name and asks `File.Exists` on the sanitised path, so this is
+    /// the same question `write_profile` would silently answer by replacing the file — which
+    /// is why a create-only save asks it first. A store that never opened has no file to
+    /// collide with; its write refuses with [`CommandError::UNAVAILABLE`] either way.
+    #[must_use]
+    pub fn exists(&self, name: &str) -> bool {
+        self.store
+            .as_ref()
+            .is_some_and(|store| store.profile_exists(name))
     }
 
     /// Writes one config's document, atomically.

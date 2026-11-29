@@ -188,7 +188,7 @@ fn the_config_commands_round_trip_through_a_real_directory() {
     );
 
     core.set_module_enabled("autoclicker", true).expect("on");
-    assert_eq!(core.save_config("Daily").expect("save"), "Daily");
+    assert_eq!(core.save_config("Daily", false).expect("save"), "Daily");
     assert_eq!(core.list_configs().expect("list"), vec!["Daily".to_owned()]);
 
     // A second config, then loading the first restores its switch.
@@ -208,7 +208,7 @@ fn the_config_commands_round_trip_through_a_real_directory() {
         CommandError::INVALID
     );
     assert_eq!(
-        core.save_config("  ").expect_err("no name").code,
+        core.save_config("  ", false).expect_err("no name").code,
         CommandError::INVALID
     );
 }
@@ -230,7 +230,7 @@ fn the_reserved_auto_save_name_cannot_be_saved_over() {
     core.set_module_enabled("autoclicker", true).expect("on");
 
     for name in ["config", "Config", "CONFIG", " config "] {
-        let error = core.save_config(name).expect_err("reserved");
+        let error = core.save_config(name, false).expect_err("reserved");
         assert_eq!(error.code, CommandError::INVALID, "{name}");
         assert!(error.message.contains("auto-save slot"), "{name}");
     }
@@ -240,7 +240,65 @@ fn the_reserved_auto_save_name_cannot_be_saved_over() {
     assert!(core.list_configs().expect("list").is_empty());
 
     // A name that merely contains the word is fine.
-    assert_eq!(core.save_config("config 2").expect("saves"), "config 2");
+    assert_eq!(
+        core.save_config("config 2", true).expect("saves"),
+        "config 2"
+    );
+}
+
+/// A typed name is create-only until the user agrees to replace what it collides with.
+///
+/// The card's name box used to save straight over an existing config, so a typo or a stale
+/// name silently destroyed a saved one. `overwrite: false` is what the box now sends: the
+/// collision comes back as [`CommandError::EXISTS`] for the card's "Overwrite '…'?" question,
+/// and the file the user never picked is left exactly as it was. `true` is the second answer,
+/// and it must genuinely replace the document.
+#[test]
+fn a_typed_name_is_create_only_until_the_overwrite_is_confirmed() {
+    let root = tempfile::tempdir().expect("a scratch root");
+    let store = aoko_platform::ProfileStore::new(root.path());
+    store.initialize().expect("the directory");
+    let mut core = Core::with_configs(
+        aoko_core::runtime::Runtime::headless(),
+        crate::host::profiles::Configs::at(store),
+    );
+
+    core.set_module_enabled("autoclicker", true).expect("on");
+    assert_eq!(
+        core.save_config("Daily", false).expect("create"),
+        "Daily",
+        "a name nothing owns is still created by a create-only save"
+    );
+
+    // The collision is refused and nothing is written: turning the switch off and asking again
+    // must leave the saved document — and therefore the switch — alone.
+    core.set_module_enabled("autoclicker", false).expect("off");
+    let error = core.save_config("Daily", false).expect_err("taken");
+    assert_eq!(error.code, CommandError::EXISTS);
+    assert!(error.message.contains("'Daily'"), "{}", error.message);
+    core.load_config("Daily").expect("load");
+    assert!(
+        core.runtime().module_enabled("autoclicker"),
+        "the refused save left the existing config untouched"
+    );
+
+    // A collision the sanitised name creates is the same question, because the refusal names
+    // the stem the store would have replaced.
+    core.save_config("my_config", false).expect("create");
+    let error = core.save_config("my/config", false).expect_err("taken");
+    assert_eq!(error.code, CommandError::EXISTS);
+    assert!(error.message.contains("'my_config'"), "{}", error.message);
+
+    // The confirmed overwrite replaces the document, which is what the prompt promised.
+    core.set_module_enabled("autoclicker", false).expect("off");
+    assert_eq!(core.save_config("Daily", true).expect("overwrite"), "Daily");
+    core.set_module_enabled("autoclicker", true).expect("on");
+    core.load_config("Daily").expect("load");
+    assert!(
+        !core.runtime().module_enabled("autoclicker"),
+        "the confirmed save replaced the old document"
+    );
+    assert_eq!(core.list_configs().expect("list").len(), 2);
 }
 
 /// `DevOnly` and bridge support are host rules, not card cosmetics.

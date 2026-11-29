@@ -30,7 +30,7 @@ export const PALETTE_ROLE_COUNT: number = snapshot.paletteRoleCount;
 export const UNBIND_VK = 0;
 
 /** `CommandError::code` values. */
-export type ErrorCode = 'invalid' | 'notBacked' | 'unavailable' | 'internal';
+export type ErrorCode = 'invalid' | 'exists' | 'notBacked' | 'unavailable' | 'internal';
 
 /** A refused command, as the rejected promise's value. */
 export interface CommandError {

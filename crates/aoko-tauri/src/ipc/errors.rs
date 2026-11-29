@@ -36,6 +36,15 @@ impl CommandError {
     /// profile directory.
     pub const UNAVAILABLE: &'static str = "unavailable";
 
+    /// The target is already there and the caller did not agree to replace it.
+    ///
+    /// `profile_save` answers this when it was asked for a create-only save (`overwrite:
+    /// false`) and the sanitised name resolves to a config that exists — so the card can put
+    /// its "Overwrite '…'?" question to the user instead of replacing a file nobody picked
+    /// from the list. The check runs on the sanitised name, which is what makes a typed
+    /// `my/config` colliding with an existing `my_config` the same question.
+    pub const EXISTS: &'static str = "exists";
+
     /// The host's own invariant broke. A bug, reported as such rather than as a user error.
     pub const INTERNAL: &'static str = "internal";
 
@@ -105,6 +114,7 @@ mod tests {
         assert_eq!(CommandError::unavailable("x").code, "unavailable");
         assert_eq!(CommandError::not_backed("a", "b").code, "notBacked");
         assert_eq!(CommandError::new("internal", "x").code, "internal");
+        assert_eq!(CommandError::new(CommandError::EXISTS, "x").code, "exists");
     }
 
     #[test]

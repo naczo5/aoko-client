@@ -8,13 +8,19 @@ import { useState, type CSSProperties } from 'react';
 
 import { Card, EmptyState } from '../components/Card';
 import { Button } from '../components/controls';
-import type { Stats } from '../ipc/contract';
+import type { Stats, StateEvent } from '../ipc/contract';
 import { useHost } from '../host/HostProvider';
 
 export function StatsTab() {
   const host = useHost();
-  const [override, setOverride] = useState<Stats | null>(null);
-  const stats = override ?? host.state?.stats ?? host.bootstrap?.stats ?? zero();
+  // The reset's own answer, tagged with the state event the panel was showing when the button was
+  // pressed. The tag is what ends it: the host has already zeroed its counter when it answers, so
+  // the next `aoko://state` tick carries the reset numbers, and an override that outlived the tick
+  // pinned the panel to whatever reset returned — every click and every second of playtime after
+  // it stayed hidden until the tab was left and reopened.
+  const [override, setOverride] = useState<{ stats: Stats; at: StateEvent | null } | null>(null);
+  const live = host.state?.stats ?? host.bootstrap?.stats ?? zero();
+  const stats = override !== null && override.at === host.state ? override.stats : live;
   const peak = Math.max(1, ...stats.buckets.map((bucket) => bucket.count));
 
   return (
@@ -46,7 +52,7 @@ export function StatsTab() {
             onClick={() => {
               void host.run(
                 () => host.api.statsReset(),
-                (fresh) => setOverride(fresh),
+                (fresh) => setOverride({ stats: fresh, at: host.state }),
               );
             }}
           >

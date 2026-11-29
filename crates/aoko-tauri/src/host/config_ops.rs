@@ -56,11 +56,19 @@ impl Core {
 
     /// Saves the current settings under a name, returning the sanitised name.
     ///
+    /// `overwrite` is the two meanings a save has in the card. `false` is a name typed into the
+    /// name box: create-only, so a name the store already owns — matched on the sanitised stem,
+    /// which is what catches a typed `my/config` against an existing `my_config` — is refused
+    /// with [`CommandError::EXISTS`] instead of replacing a file nobody picked from the list.
+    /// `true` is the user's second answer to that refusal, and also the empty name box, where
+    /// the save is explicitly over the config the picker holds selected.
+    ///
     /// # Errors
     /// [`CommandError::INVALID`] for a name that sanitises to nothing or to
-    /// [`crate::host::profiles::RESERVED_CONFIG_NAME_MESSAGE`]'s reserved stem, else the store's
+    /// [`crate::host::profiles::RESERVED_CONFIG_NAME_MESSAGE`]'s reserved stem,
+    /// [`CommandError::EXISTS`] for a taken name when `overwrite` is false, else the store's
     /// error.
-    pub fn save_config(&mut self, name: &str) -> Result<String, CommandError> {
+    pub fn save_config(&mut self, name: &str, overwrite: bool) -> Result<String, CommandError> {
         let sanitised = aoko_protocol::profile::sanitize_config_name(Some(name));
         if sanitised.is_empty() {
             return Err(CommandError::invalid("a config needs a name"));
@@ -69,6 +77,9 @@ impl Core {
             return Err(CommandError::invalid(
                 crate::host::profiles::RESERVED_CONFIG_NAME_MESSAGE,
             ));
+        }
+        if !overwrite && self.configs().exists(&sanitised) {
+            return Err(crate::host::profiles::config_exists(&sanitised));
         }
         let document = self.saveable_document(&sanitised);
         self.configs().write(&sanitised, &document)?;

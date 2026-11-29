@@ -114,7 +114,16 @@ export const cancelKeybindCapture = (): Promise<void> => invoke(COMMANDS.cancelK
 export const profileLoad = (name: string): Promise<Record<string, unknown>> =>
   invoke(COMMANDS.profileLoad, { name });
 
-export const profileSave = (name: string): Promise<string> => invoke(COMMANDS.profileSave, { name });
+/**
+ * Saves the working profile under `name`, returning the store's sanitised name.
+ *
+ * `overwrite` defaults to `true`, which is what saving over the config the picker holds
+ * selected means. A name typed into the name box is sent as `false`: the host then refuses a
+ * name that already exists — after sanitisation, or as the same file on a case-insensitive
+ * volume — with the `exists` code, and the caller asks before replacing it.
+ */
+export const profileSave = (name: string, overwrite = true): Promise<string> =>
+  invoke(COMMANDS.profileSave, { name, overwrite });
 
 export const profileDelete = (name: string): Promise<string[]> =>
   invoke(COMMANDS.profileDelete, { name });

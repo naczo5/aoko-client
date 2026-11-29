@@ -32,9 +32,8 @@ on:
         required: false
         type: string
       ref:
-        description: 'Git ref to build'
+        description: 'Git ref to build (blank: the tag above when one is given, else the default branch)'
         required: false
-        default: main
         type: string
 
 permissions:
@@ -57,10 +56,13 @@ jobs:
       # honours this override instead; it is where the archive below unpacks to.
       AOKO_GXX: 'C:\mingw64\bin\g++.exe'
     steps:
+      # The binaries are uploaded under the tag, so the tag is what gets built. A dispatch that
+      # named a tag but left `ref` alone used to build the default branch and attach those
+      # binaries to the release; the upload step below re-checks the commit either way.
       - name: check out the ref to package
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref != '' && inputs.ref || (inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || '') }}
 
       # The bridges are `*.dll`, which `.gitignore` excludes, so a checkout has
       # none and they have to be compiled here. Both scripts read the JDK's
@@ -170,4 +172,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # The zip belongs to the release only if the commit that was built is the commit the tag
+          # names. A dispatch can still pass an explicit `ref` (a rehearsal), so this is the check
+          # that turns "built main, uploaded it as v13" into a failed job instead of a release.
+          git fetch --no-tags --force origin "refs/tags/${{ inputs.tag }}:refs/tags/${{ inputs.tag }}"
+          if ($LASTEXITCODE -ne 0) { throw "tag ${{ inputs.tag }} could not be fetched" }
+          $built = (git rev-parse HEAD).Trim()
+          $tagged = (git rev-parse "refs/tags/${{ inputs.tag }}^{commit}").Trim()
+          if ($LASTEXITCODE -ne 0) { throw "tag ${{ inputs.tag }} does not resolve to a commit" }
+          if ($built -ne $tagged) {
+            throw "refusing to upload: HEAD is $built but tag ${{ inputs.tag }} names $tagged"
+          }
           gh release upload '${{ inputs.tag }}' $env:AOKO_ZIP --clobber

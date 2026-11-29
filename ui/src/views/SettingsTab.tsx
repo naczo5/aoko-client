@@ -3,6 +3,12 @@
 // The config row is one row: the name field, Load, Save, Delete and "open folder". Every control
 // is gated on the fact that backs it: no directory, no save; no advertised `reloadmappingsnonce`
 // setting, no button.
+//
+// Two saves, told apart by the name box. Empty, the save replaces the config the picker holds —
+// the user picked it, so replacing it is the whole point. Named, the save is create-only: the
+// host refuses a name that already exists (after sanitisation, and as the same file on a
+// case-insensitive volume) with the `exists` code, and the row asks before replacing anything.
+// The save used to write over whatever name was typed, so a typo replaced a saved config.
 
 import { useEffect, useState } from 'react';
 
@@ -13,24 +19,31 @@ import { useHost } from '../host/HostProvider';
 import { PaletteBoard } from './PaletteBoard';
 import { usePatch } from './ModuleTab';
 
+/** The names a window with no bootstrap yet reads; one shared array, so its identity never moves. */
+const NO_NAMES: string[] = [];
+
 export function SettingsTab() {
   const host = useHost();
   const patch = usePatch();
   const configs = host.bootstrap?.configs;
   const bridge = host.bootstrap?.bridge;
-  const [names, setNames] = useState<string[]>(configs?.names ?? []);
-  const [selected, setSelected] = useState<string>(configs?.names[0] ?? '');
+  // The list is the document's, not a copy: a save and a delete write it back through
+  // `adoptConfigs`, so the tab that a tab switch remounts shows the configs that exist now
+  // instead of the ones the window started with.
+  const names = configs?.names ?? NO_NAMES;
+  const [selected, setSelected] = useState<string>(names[0] ?? '');
   const [saveName, setSaveName] = useState('');
   const [status, setStatus] = useState<string | null>(null);
+  /** The typed name the host refused because a config already owns it, awaiting the answer. */
+  const [taken, setTaken] = useState<string | null>(null);
 
   useEffect(() => {
-    setNames(configs?.names ?? []);
     // The selection follows the list: it keeps a name the list still has and falls back to the
     // first one otherwise. The case this closes is the first save — the row refreshed its options
     // and left `selected` empty, so the native `<select>` displayed its only option without ever
     // firing `onChange`, and Load and Delete stayed disabled until Settings was left and reopened.
-    setSelected((current) => keepListed(configs?.names ?? [], current));
-  }, [configs?.names]);
+    setSelected((current) => keepListed(names, current));
+  }, [names]);
 
   // Discord's switch lives on the Utility tab, next to the other modules; showing it twice would
   // give one setting two homes.
@@ -55,10 +68,13 @@ export function SettingsTab() {
     );
   };
 
-  const save = (): void => {
-    const name = saveName.trim() === '' ? selected : saveName.trim();
+  /** Writes the working profile under `name`, replacing it only when `overwrite` says so. */
+  const save = (name: string, overwrite: boolean): void => {
+    // The prompt is the answer to the last refusal, not a standing question: a new save asks
+    // again, and a successful one has nothing left to ask.
+    setTaken(null);
     void host.run(
-      () => host.api.profileSave(name),
+      () => host.api.profileSave(name, overwrite),
       (sanitised) => {
         setStatus(`Saved ${sanitised}.`);
         setSaveName('');
@@ -69,12 +85,34 @@ export function SettingsTab() {
         void host.run(
           () => host.api.profileList(),
           (listed) => {
-            setNames(listed);
+            host.adoptConfigs(listed);
             setSelected((current) => keepListed(listed, current));
           },
         );
       },
+      {
+        onRefusal: (refusal) => {
+          if (refusal.code !== 'exists') {
+            return false;
+          }
+          // The name is taken. The host said so rather than replacing the file, so the row asks
+          // — and the answer it holds is the name that was typed, which is what the confirmed
+          // save then writes over.
+          setTaken(name.trim());
+          return true;
+        },
+      },
     );
+  };
+
+  const submit = (): void => {
+    const typed = saveName.trim();
+    if (typed === '') {
+      // No name typed: this is a save over the config the picker holds, so it replaces it.
+      save(selected, true);
+      return;
+    }
+    save(typed, false);
   };
 
   const remove = (): void => {
@@ -82,7 +120,7 @@ export function SettingsTab() {
       () => host.api.profileDelete(selected),
       (remaining) => {
         setStatus(`Deleted ${selected}.`);
-        setNames(remaining);
+        host.adoptConfigs(remaining);
         setSelected((current) => keepListed(remaining, current));
       },
     );
@@ -114,7 +152,12 @@ export function SettingsTab() {
               onChange={setSaveName}
               placeholder={selected === '' ? 'New config' : selected}
             />
-            <Button variant="primary" onClick={save} disabled={names.length === 0 && saveName.trim() === ''} reason="Name the config first.">
+            <Button
+              variant="primary"
+              onClick={submit}
+              disabled={names.length === 0 && saveName.trim() === ''}
+              reason="Name the config first."
+            >
               Save
             </Button>
             <Button variant="danger" onClick={remove} disabled={selected === ''} reason="Pick a config first.">
@@ -129,6 +172,17 @@ export function SettingsTab() {
               Open folder
             </Button>
           </div>
+          {taken === null ? null : (
+            <div className="configrow">
+              <span className="status-line">{`Overwrite '${taken}'?`}</span>
+              <Button variant="danger" onClick={() => save(taken, true)}>
+                Overwrite
+              </Button>
+              <Button variant="ghost" onClick={() => setTaken(null)}>
+                Cancel
+              </Button>
+            </div>
+          )}
           {status === null ? null : <p className="status-line">{status}</p>}
         </Card>
       )}

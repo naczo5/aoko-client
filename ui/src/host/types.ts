@@ -41,7 +41,14 @@ export interface HostApi {
   cancelKeybindCapture(): Promise<void>;
   profileList(): Promise<string[]>;
   profileLoad(name: string): Promise<Record<string, unknown>>;
-  profileSave(name: string): Promise<string>;
+  /**
+   * Saves the working profile under `name`, returning the store's sanitised name.
+   *
+   * `overwrite: false` makes the save create-only: the host answers with the `exists` code
+   * when the name is already taken, which is the question the card asks before replacing it.
+   * Omitted means `true`.
+   */
+  profileSave(name: string, overwrite?: boolean): Promise<string>;
   profileDelete(name: string): Promise<string[]>;
   openConfigsFolder(): Promise<void>;
   paletteApply(name: string): Promise<Record<string, unknown>>;

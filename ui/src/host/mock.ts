@@ -77,6 +77,11 @@ export function createMockHost(paletteName = 'Frost Night'): HostApi {
   // The mock has no key hook, so a capture never records a press; the button shows the armed
   // state and the gate stays on the live host.
 
+  // The configs on the mock's imaginary disk. A list rather than three constants, because the
+  // save and delete answers have to agree with it: a mocked capture that saved a config and then
+  // listed the old three would be the mock lying about the host.
+  const configNames = ['Daily', 'Bedwars', 'Warmup'];
+
   // Every catalog id has a row, like the live host: the rail footer and the header chip have to
   // count the same set, and a capture that showed 39 rows under a 42-module header would be the
   // mock lying about the host rather than about the UI.
@@ -144,7 +149,7 @@ export function createMockHost(paletteName = 'Frost Night'): HostApi {
     currentPalette: String(profile.guiTheme ?? 'Frost Night'),
     configs: {
       supported: true,
-      names: ['Daily', 'Bedwars', 'Warmup'],
+      names: [...configNames],
       directory: 'configs',
       error: null,
     },
@@ -264,18 +269,41 @@ export function createMockHost(paletteName = 'Frost Night'): HostApi {
 
     },
     async profileList() {
-      return ['Daily', 'Bedwars', 'Warmup'];
+      return [...configNames];
     },
     async profileLoad(name) {
       profile.name = name;
       publish();
       return { ...profile };
     },
-    async profileSave(name) {
-      return name;
+    async profileSave(name, overwrite = true) {
+      // The host's save is create-only unless the caller confirms the overwrite, and a collision
+      // is the `exists` refusal the card turns into its inline prompt.
+      const typed = name.trim();
+      if (typed === '') {
+        throw refusal('a config needs a name', 'invalid');
+      }
+      const needle = typed.toLowerCase();
+      const existing = configNames.find((entry) => entry.toLowerCase() === needle);
+      if (existing !== undefined && !overwrite) {
+        throw refusal(
+          `a config named '${existing}' already exists; confirm the overwrite to replace it`,
+          'exists',
+        );
+      }
+      if (existing === undefined) {
+        configNames.push(typed);
+      }
+      return existing ?? typed;
     },
-    async profileDelete() {
-      return ['Bedwars', 'Warmup'];
+    async profileDelete(name) {
+      const needle = name.toLowerCase();
+      const index = configNames.findIndex((entry) => entry.toLowerCase() === needle);
+      if (index < 0) {
+        throw refusal(`there is no config named '${name}'`, 'invalid');
+      }
+      configNames.splice(index, 1);
+      return [...configNames];
     },
     async openConfigsFolder() {
       throw refusal('this session has no file manager to open the folder with', 'unavailable');

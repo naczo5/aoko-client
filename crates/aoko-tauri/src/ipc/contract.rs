@@ -83,6 +83,7 @@ pub fn patch_keys() -> Vec<String> {
 pub fn error_codes() -> Vec<&'static str> {
     vec![
         CommandError::INVALID,
+        CommandError::EXISTS,
         CommandError::NOT_BACKED,
         CommandError::UNAVAILABLE,
         CommandError::INTERNAL,

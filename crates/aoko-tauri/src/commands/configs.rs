@@ -56,12 +56,24 @@ pub async fn profile_load(app: AppHandle, name: String) -> Result<serde_json::Va
 
 /// Saves the current settings under a name, returning the sanitised name.
 ///
+/// `overwrite` is optional on the wire and defaults to `true`, which is the behaviour every
+/// existing caller had. The card sends `false` for a name typed into its name box: the save is
+/// then create-only, and a name that already exists — after sanitisation, or on the
+/// case-insensitive volume the shipped host targets — comes back as [`CommandError::EXISTS`],
+/// which is what turns the collision into the card's "Overwrite '…'?" question instead of a
+/// silently replaced config.
+///
 /// # Errors
-/// [`CommandError::INVALID`] for a name that sanitises to nothing, else the store's error.
+/// [`CommandError::INVALID`] for a name that sanitises to nothing or is the auto-save slot's,
+/// [`CommandError::EXISTS`] for a taken name when `overwrite` is false, else the store's error.
 #[tauri::command(rename_all = "camelCase")]
-pub async fn profile_save(app: AppHandle, name: String) -> Result<String, CommandError> {
+pub async fn profile_save(
+    app: AppHandle,
+    name: String,
+    overwrite: Option<bool>,
+) -> Result<String, CommandError> {
     offload(app, move |host| {
-        host.update(move |core| core.save_config(&name))
+        host.update(move |core| core.save_config(&name, overwrite.unwrap_or(true)))
     })
     .await
 }

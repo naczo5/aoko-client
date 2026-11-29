@@ -1,6 +1,7 @@
 {
   "errorCodes": [
     "invalid",
+    "exists",
     "notBacked",
     "unavailable",
     "internal"
