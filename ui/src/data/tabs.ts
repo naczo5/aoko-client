@@ -19,6 +19,15 @@ export type TabId =
   | 'stats'
   | 'settings';
 
+/** The bar's two tab groups, left then right: the gap between them is the window's drag handle. */
+export const TAB_GROUPS: ReadonlyArray<readonly TabId[]> = [
+  ['combat', 'render', 'utility', 'risky', 'beta'],
+  ['servers', 'stats', 'settings'],
+];
+
+/** The bar's reading order, which is the order a tab change moves in. */
+export const TAB_ORDER: readonly TabId[] = TAB_GROUPS.flat();
+
 /** What a card needs beyond a switch and its settings. */
 export type CardKind = 'module' | 'action-bind' | 'panic' | 'hud-editor' | 'sub-switches';
 

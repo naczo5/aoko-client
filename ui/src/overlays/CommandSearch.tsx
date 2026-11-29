@@ -61,10 +61,17 @@ export function CommandSearch({
 
   // Typing while the overlay is open but the focus has drifted (a hit's switch, the scrim)
   // feeds the query instead of dying on a button. The shell's guards, once over: a field keeps
-  // its keys, an armed keybind capture keeps them, Space keeps its button activation.
+  // its keys, an armed keybind capture keeps them, an IME composition keeps them, Space keeps
+  // its button activation.
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.ctrlKey || event.metaKey || event.altKey || event.key.length !== 1) {
+      if (
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.isComposing ||
+        event.key.length !== 1
+      ) {
         return;
       }
       const target = event.target as HTMLElement | null;

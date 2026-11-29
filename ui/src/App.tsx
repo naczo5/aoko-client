@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { TabId } from './data/tabs';
+import { TAB_ORDER, type TabId } from './data/tabs';
 import { HostProvider, useHost } from './host/HostProvider';
 import { CommandSearch } from './overlays/CommandSearch';
 import { ColorPickerProvider } from './overlays/ColorPicker';
@@ -23,19 +23,6 @@ import { StatsTab } from './views/StatsTab';
 import { TargetPickerModal } from './views/Targets';
 
 const MODULE_TABS: readonly TabId[] = ['combat', 'render', 'utility', 'risky', 'beta'];
-
-/** The bar's reading order, which is the order a tab change moves in. */
-const TAB_ORDER: readonly TabId[] = [
-  'combat',
-  'render',
-  'utility',
-  'risky',
-  'beta',
-  'accounts',
-  'servers',
-  'stats',
-  'settings',
-];
 
 /** Which way the content of a tab should move in, from where the tab sits in the bar. */
 type Direction = 'forward' | 'back';
@@ -117,14 +104,21 @@ function Shell() {
 
   // Type-to-search: printable typing anywhere the keyboard is free opens the search seeded with
   // the first character. The guards hand the keyboard to whoever owns it: a field, an armed
-  // keybind capture, an open overlay, or a button waiting on Space. While the overlay is open
-  // it retargets typing itself, so this listener stands down.
+  // keybind capture, an open overlay, a button waiting on Space, or an IME composition. While
+  // the overlay is open it retargets typing itself, so this listener stands down.
   useEffect(() => {
     if (searching || picking) {
       return;
     }
     const onKey = (event: KeyboardEvent): void => {
-      if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || event.key.length !== 1) {
+      if (
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.isComposing ||
+        event.repeat ||
+        event.key.length !== 1
+      ) {
         return;
       }
       const target = event.target as HTMLElement | null;

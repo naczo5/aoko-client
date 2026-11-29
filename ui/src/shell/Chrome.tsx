@@ -9,13 +9,7 @@ import { useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 
 import { useHost } from '../host/HostProvider';
 import type { WindowAction } from '../ipc/commands';
-import { TAB_TITLES, type TabId } from '../data/tabs';
-
-/** Left group, then right group. The gap between them is the window's drag handle. */
-const TAB_ORDER: ReadonlyArray<readonly TabId[]> = [
-  ['combat', 'render', 'utility', 'risky', 'beta'],
-  ['servers', 'stats', 'settings'],
-];
+import { TAB_GROUPS, TAB_TITLES, type TabId } from '../data/tabs';
 
 /** Whether a mouse event landed on a button, which keeps its own click. */
 const onButton = (event: MouseEvent<HTMLElement>): boolean =>
@@ -50,11 +44,11 @@ interface Pill {
  *
  * A bar the browser has not laid out yet has nothing to measure, which is why the pill starts
  * transparent and is only shown once a box exists; the first measurement happens in a layout
- * effect, so no frame is ever painted with the pill in the wrong place. A resize, a font swap and
- * a palette change all re-measure. Nothing here assumes where the two tab groups sit, so the one
- * that is pushed right by `margin-left: auto` needs no special case.
+ * effect, so no frame is ever painted with the pill in the wrong place. A resize, a font swap, a
+ * palette change and a status width change all re-measure. Nothing here assumes where the two tab
+ * groups sit, so the one that is pushed right by `margin-left: auto` needs no special case.
  */
-function useActivePill(active: TabId) {
+function useActivePill(active: TabId, status: string) {
   const bar = useRef<HTMLElement>(null);
   const [pill, setPill] = useState<Pill | null>(null);
 
@@ -92,6 +86,12 @@ function useActivePill(active: TabId) {
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(header);
+    // The status button's width moves the right-hand tab group (`margin-left: auto`) without
+    // touching the bar's own size, so the bar's observer would never hear about it.
+    const statusButton = header.querySelector<HTMLElement>('.status');
+    if (statusButton !== null) {
+      observer.observe(statusButton);
+    }
     // The bundled sans is swapped in after the first paint; tab widths change with it.
     void document.fonts.ready.then(() => {
       if (live) {
@@ -102,7 +102,7 @@ function useActivePill(active: TabId) {
       live = false;
       observer.disconnect();
     };
-  }, [active]);
+  }, [active, status]);
 
   return { bar, pill };
 }
@@ -177,7 +177,8 @@ export function TitleBar({
       setConnecting(false);
     }
   };
-  const { bar, pill } = useActivePill(tab);
+  const status = statusLabel(connected, version, connecting);
+  const { bar, pill } = useActivePill(tab, status);
 
   /** Dragging the empty part of the bar moves the window; a double click maximises it. */
   const drag = (event: MouseEvent<HTMLElement>): void => {
@@ -217,7 +218,7 @@ export function TitleBar({
         aoko
       </div>
 
-      {TAB_ORDER.map((group, index) => (
+      {TAB_GROUPS.map((group, index) => (
         <div key={index} className="tabs" role="tablist" style={{ marginLeft: index === 0 ? 0 : 'auto' }}>
           {group.map((id) => (
             <button
@@ -253,7 +254,7 @@ export function TitleBar({
         onClick={() => void pressStatus()}
       >
         <span className="status__dot" aria-hidden="true" />
-        {statusLabel(connected, version, connecting)}
+        {status}
       </button>
 
       <WindowButtons />

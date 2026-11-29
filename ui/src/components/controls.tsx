@@ -226,12 +226,15 @@ export function Slider({
     if (next === null || sent.current !== null) {
       return;
     }
+    // `force` buys exactly one send. It is spent here — before the dedup and the throttle below
+    // can return without sending — so it can never stick `true` and silence the window for good.
+    force.current = false;
     if (next === lastSent.current) {
       pending.current = null;
       return;
     }
     const elapsed = performance.now() - lastSend.current;
-    if (!force.current && elapsed < LIVE_UPDATE_MS) {
+    if (elapsed < LIVE_UPDATE_MS) {
       timer.current = window.setTimeout(flush, LIVE_UPDATE_MS - elapsed);
       return;
     }
@@ -239,14 +242,17 @@ export function Slider({
     sent.current = next;
     lastSent.current = next;
     lastSend.current = performance.now();
-    force.current = false;
     const settle = (): void => {
       if (sent.current === next) {
         sent.current = null;
         flush();
       }
     };
-    void Promise.resolve(onChangeRef.current(next)).then(settle, settle);
+    // Deferred a microtask, so a synchronous throw from `onChange` turns into the rejection that
+    // `settle` handles, reopening the pipe instead of leaving `sent` wedged shut forever.
+    void Promise.resolve()
+      .then(() => onChangeRef.current(next))
+      .then(settle, settle);
   };
 
   /** One movement: the thumb moves now, the host hears about it on the queue's turn. */
@@ -257,6 +263,7 @@ export function Slider({
 
   /** The gesture is over: the newest value goes out now, window or not. */
   const release = (): void => {
+    dragging.current = false;
     pending.current = draftRef.current;
     force.current = true;
     flush();
@@ -269,6 +276,8 @@ export function Slider({
       return;
     }
     lastSent.current = value;
+    // The ref follows the adopted value too, or a later `release()` would re-send a stale one.
+    draftRef.current = value;
     setDraft(value);
   }, [value]);
 
@@ -307,6 +316,7 @@ export function Slider({
         }}
         onPointerUp={release}
         onPointerCancel={release}
+        onLostPointerCapture={release}
         onKeyUp={release}
         onBlur={release}
       />
