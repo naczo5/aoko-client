@@ -78,12 +78,6 @@ impl TcpPortProbe {
         self
     }
 
-    #[must_use]
-    pub fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
-        self
-    }
-
     /// Pid listening on `port`, or `None` when nothing is.
     ///
     /// A missing `netstat` yields `Ok(None)`, matching `TcpPortHelper`, which

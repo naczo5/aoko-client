@@ -8,13 +8,13 @@
 //! is why the hooks kept working while the Aoko window was minimised — a minimised window still
 //! pumps.
 //!
-//! This port cannot borrow that pump. The shell is `gpui`, whose Windows backend runs its own
-//! message loop and may block it on a modal step or a long frame, and `install_hooks` is called
-//! from a worker ([`crate::runtime`]'s surfaces build), not the UI thread at all. A hook whose
-//! thread is not pumping is a hook that delivers nothing, silently: keybinds stop toggling, held
-//! buttons read as released, and the action keys never send. So the hooks own a thread of their
-//! own — the smallest possible one, which installs both hooks, reports the result, and then does
-//! nothing but `GetMessageW`/`DispatchMessageW` until it is told to stop.
+//! This port cannot borrow that pump. The shell is a Tauri WebView host, whose Windows backend
+//! runs its own message loop and may block it on a modal step or a long frame, and `install_hooks`
+//! is called from a worker ([`crate::runtime`]'s surfaces build), not the UI thread at all. A hook
+//! whose thread is not pumping is a hook that delivers nothing, silently: keybinds stop toggling,
+//! held buttons read as released, and the action keys never send. So the hooks own a thread of
+//! their own — the smallest possible one, which installs both hooks, reports the result, and then
+//! does nothing but `GetMessageW`/`DispatchMessageW` until it is told to stop.
 //!
 //! The lifetime is a process-global slot ([`HOOKS`]), exactly as it was when the hooks were
 //! installed inline: [`install_hooks`] is idempotent, [`uninstall_hooks`] is safe on an empty

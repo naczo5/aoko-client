@@ -155,11 +155,6 @@ impl TcpBridgeTransport {
             .map_err(|err| PlatformError::os("TcpStream::peer_addr", err.to_string()))
     }
 
-    #[must_use]
-    pub fn is_discarding(&self) -> bool {
-        self.discard_until_newline
-    }
-
     fn pending(&self) -> &[u8] {
         // `consumed` only ever advances past bytes that were already handled.
         self.received.get(self.consumed..).unwrap_or_default()

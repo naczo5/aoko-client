@@ -19,10 +19,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 
-# The whole workspace logs through `tracing` but nothing installs a subscriber,
-# so every classification and `debug!` we produce lands nowhere. This is the
-# dependency that makes it visible; it returns to the manifest with the code that
-# consumes it, exactly as recorded when the unused declarations were removed.
+# Installed by the `aoko-tauri` host, which is what turns the workspace's `tracing` output into logs.
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing = "0.1"
 
@@ -41,12 +38,9 @@ windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_Threading",
-    "Win32_System_ProcessStatus",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
-    "Win32_System_Pipes",
-    "Win32_System_IO",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_Storage_FileSystem",
