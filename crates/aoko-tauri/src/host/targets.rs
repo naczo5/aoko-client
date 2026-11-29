@@ -160,7 +160,8 @@ pub fn inject_target(pid: u32, version: Option<&str>) -> Result<InjectionDto, Co
 }
 
 impl Core {
-    /// Seeds the version the press carried and dials the bridge it reached.
+    /// Seeds the target the press carried — its version and its pid — and dials the bridge it
+    /// reached.
     ///
     /// The whole of an injection that needs the core, which is why the rest of it is not a
     /// method: `set_client_version` seeds two shared cells and `reconnect_bridge` hands the dial
@@ -186,8 +187,14 @@ impl Core {
     /// that has just bound waiting on it. It belongs to the press rather than to the next tick
     /// because the bridge binds its socket as it loads: without it a successful injection leaves
     /// the panel saying "not connected" until something else happens.
-    pub fn dial_injected_bridge(&mut self, version: Option<&str>) {
-        self.runtime().set_client_version(version);
+    ///
+    /// `pid` is the process the user picked, and it is what tells two Minecraft windows apart:
+    /// the title and the JVM name are identical for both, so the foreground gate accepted whichever
+    /// one was focused and a Chest Stealer holding a container read from *this* client could
+    /// shift-click the other window's inventory. `Runtime::set_injected_target` records it beside
+    /// the version, and `StateStore::set_injected` clears it when the session ends.
+    pub fn dial_injected_bridge(&mut self, pid: u32, version: Option<&str>) {
+        self.runtime().set_injected_target(Some(pid), version);
         self.runtime_mut().reconnect_bridge();
     }
 

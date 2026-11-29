@@ -539,7 +539,10 @@ function tail(result, lines = 25) {
  *
  * `--incremental` trusts an object only when the cache directory's recipe sidecar names the
  * same compile recipe this run resolved, and every object is written through a `.tmp` +
- * rename so an interrupted compile never leaves a half-written `.o` behind.
+ * rename so an interrupted compile never leaves a half-written `.o` behind. The sidecar is
+ * dropped *before* the first object of a new recipe is written and only rewritten once every
+ * object of that bridge compiled, so a run that replaces half the cache and then fails leaves
+ * no stamp claiming the cache matches a recipe it does not.
  */
 async function compileBridges(plan, options) {
   const failures = [];
@@ -560,6 +563,14 @@ async function compileBridges(plan, options) {
         console.log(`[bridges] ${bridge.label}: no object of this cache carries the current compile recipe (compiler, flags, includes, defines or triple changed); rebuilding all of it`);
       }
     }
+    // Invalidate the stamp here, before a single object of this recipe is written, rather than
+    // at the end with the rewrite. The mixed-build case: the recipe changed, this run replaces
+    // some of the cached objects with objects the new recipe produced, and then a compile fails.
+    // Leaving the old stamp on disk would let a later run *of the old recipe* read it, trust
+    // every `.o` in the cache — including the ones this failed run wrote with different flags —
+    // and link a binary made of two recipes. A missing stamp costs a full rebuild; a stale one
+    // costs a bridge that links and misbehaves.
+    if (!recipeMatches) rmSync(recipePath, { force: true });
     bridge.recipePath = recipePath;
     const headerStamp = options.incremental ? newestTreeStamp(join(MC, 'src', 'main', 'cpp')) : 0;
     for (const task of bridge.tasks) {
@@ -624,7 +635,9 @@ async function compileBridges(plan, options) {
   }
 
   // Every object in the cache was built by this recipe: record it so the next
-  // --incremental run can tell whether its objects are still the ones it wants.
+  // --incremental run can tell whether its objects are still the ones it wants. Only here,
+  // past the compile gate above: an object the failed pool left behind is exactly what a
+  // stamp written earlier would have vouched for.
   for (const bridge of plan.bridges) {
     mkdirSync(dirname(bridge.recipePath), { recursive: true });
     writeIfChanged(bridge.recipePath, `${bridge.recipe}\n`);

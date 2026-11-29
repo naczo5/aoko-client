@@ -123,8 +123,13 @@ pub fn select_loop_surfaces(capabilities: &CapabilityReport) -> LoopSurfaces {
 /// Building a reachable surface is also where the process-wide input hook is installed on
 /// Windows, for the reason spelled out at the call: the backend observes nothing until someone
 /// installs it, and this is the one place a session decides it can reach the platform.
+///
+/// `store` is the session's state store, and it goes into [`ForegroundGated`] so the gate reads
+/// the injected target pid per acting call — the one fact that tells two Minecraft windows apart
+/// ([`crate::runtime::foreground::game_is_foreground`]).
 pub(crate) fn platform_surfaces(
     surfaces: &LoopSurfaces,
+    store: Arc<crate::app::StateStore>,
 ) -> (Arc<dyn InputBackend>, Option<Arc<dyn WindowInspector>>) {
     let mut input: Arc<dyn InputBackend> = Arc::new(NoInjection);
     let mut windows: Option<Arc<dyn WindowInspector>> = None;
@@ -166,6 +171,7 @@ pub(crate) fn platform_surfaces(
                 input = Arc::new(ForegroundGated {
                     platform: Arc::from(services.input),
                     windows: Arc::clone(window_surface),
+                    store,
                 });
             }
             None => tracing::warn!(

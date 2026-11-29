@@ -404,8 +404,19 @@ fn starts_with_ascii_ignore_case(haystack: &[u8], needle: &[u8]) -> bool {
             .all(|(a, b)| a.eq_ignore_ascii_case(b))
 }
 
+/// ASCII case-insensitive `starts_with` over the value's *bytes*.
+///
+/// Counted in bytes, never in characters: every needle here is ASCII, so a match occupies
+/// exactly `prefix.len()` bytes, and slicing the `&str` at that index panics whenever the
+/// value starts with a multi-byte character — `"🎮 Minecraft 1.21.4"` is four bytes of title
+/// before the `M`, so `&value[..3]` is not a char boundary. A window title is arbitrary
+/// user text, and this crate is built with `panic = "abort"`, so that panic ended the whole
+/// release app. The bytes comparison is the same test with no index that can be invalid.
 fn starts_with_ignore_ascii_case(value: &str, prefix: &str) -> bool {
-    value.len() >= prefix.len() && value[..prefix.len()].eq_ignore_ascii_case(prefix)
+    value
+        .as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
 }
 
 /// ASCII case-insensitive `find`, returning a byte offset that respects `
@@ -466,6 +477,108 @@ mod tests {
             Some("26.2")
         );
         assert_eq!(normalize_detected_version("   "), None);
+    }
+
+    /// Multi-byte text in front of a version used to abort the process.
+    ///
+    /// A window title is arbitrary user text, and the `26.` and `1.8.` prefix tests used to
+    /// slice the value at `prefix.len()` — a *byte* index. `"🎮 Minecraft 1.21.4"` puts four
+    /// bytes of emoji before the title, so byte 3 is inside the character and `&value[..3]`
+    /// panicked; with `panic = "abort"` in the release profile that ended the whole app. The
+    /// inputs below are the titles a user actually has open, and every one of them has to
+    /// answer rather than panic.
+    #[test]
+    fn multi_byte_titles_neither_panic_nor_lose_the_version_token() {
+        let cases = [
+            ("🎮 Minecraft 1.21.4", Some("1.21")),
+            ("🎮 Minecraft 1.21.4 - Singleplayer", Some("1.21")),
+            ("🎮 Minecraft 26.2", Some("26.2")),
+            ("🎮 Minecraft 1.8.9", Some("1.8.9")),
+            ("✨ 26.3 OneClient", Some("26.3")),
+            ("✨ 26.3", Some("26.3")),
+            ("🎮 1.21.4", Some("1.21")),
+            // Leading characters of other widths — a four-byte modifier, a two-byte `é`, and
+            // an ASCII byte followed by a four-byte emoji — because the prefix test is a byte
+            // index and a value can be unsafe at any of them.
+            ("🏻 1.8.9", Some("1.8.9")),
+            ("é 1.8.9", Some("1.8.9")),
+            ("a🎮 1.8.9", Some("1.8.9")),
+            // A `1.8.` head that is *not* a version token: this is the only shape that
+            // evaluates the four-byte prefix test with no match before it.
+            ("a🎮 1.8.", None),
+            ("🎮 1.8.", None),
+            // Nothing to find, and every byte index still has to be safe.
+            ("🔥", None),
+            ("🎮", None),
+            ("🎮 Minecraft", None),
+            ("🎮🔥✨", None),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                normalize_detected_version(input),
+                expected,
+                "normalize_detected_version({input:?})"
+            );
+        }
+    }
+
+    /// The same byte-index hazard on the other prefix test, and what the rule answers.
+    ///
+    /// `resolve_bridge_dll_name` is the managed `StartsWith("26.")` / `StartsWith("1.21")`
+    /// over the resolved version, so a decorated title answers `bridge.dll` — the historical
+    /// behaviour, unchanged. What changed is that it *answers*: the slice that decided it
+    /// used to be the `&value[..3]` above, which aborted on the emoji.
+    #[test]
+    fn multi_byte_titles_do_not_panic_the_bridge_library_choice() {
+        let cases = [
+            ("🎮 Minecraft 1.21.4", "bridge.dll"),
+            ("✨ 26.3 OneClient", "bridge.dll"),
+            ("🎮 26.3", "bridge.dll"),
+            ("é 1.21.4", "bridge.dll"),
+            ("🔥", "bridge.dll"),
+            // The prefixed spellings the function is actually handed still select the modern
+            // bridge, so the fix did not widen or narrow the rule.
+            ("26.3", "bridge_261.dll"),
+            ("1.21.4", "bridge_261.dll"),
+        ];
+        for (version, expected) in cases {
+            assert_eq!(
+                resolve_bridge_dll_name(version),
+                expected,
+                "resolve_bridge_dll_name({version:?})"
+            );
+        }
+    }
+
+    /// A command line carrying multi-byte text, through all five probes at once.
+    ///
+    /// Each probe is also a byte scanner, so a title with an emoji in it must not stop any of
+    /// them from finding the version the classpath or the natives path names.
+    #[test]
+    fn try_parse_version_reads_a_command_line_carrying_multi_byte_text() {
+        assert_eq!(
+            try_parse_version(
+                "javaw.exe -Dwindow.title=\"🎮 Minecraft\" -cp C:/libs/minecraft-1.21.4-client.jar \
+                 net.minecraft.client.main.Main"
+            ),
+            Some("1.21")
+        );
+        assert_eq!(
+            try_parse_version("javaw.exe -Dwindow.title=\"✨ OneClient\" --version 26.3"),
+            Some("26.3")
+        );
+        assert_eq!(
+            try_parse_version(
+                "javaw.exe -cp C:\\🎮\\.lunarclient\\natives\\v26_2\\natives org.example.Main"
+            ),
+            Some("26.2")
+        );
+        assert_eq!(
+            try_parse_version("javaw.exe -Dname=\"🔥\" -cp C:/versions/1.8.9/1.8.9.jar Main"),
+            Some("1.8.9")
+        );
+        // No version at all, and no panic looking for one.
+        assert_eq!(try_parse_version("javaw.exe -Dname=\"🔥🎮\" Main"), None);
     }
 
     #[test]

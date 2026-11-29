@@ -9,6 +9,11 @@
 // host refuses a name that already exists (after sanitisation, and as the same file on a
 // case-insensitive volume) with the `exists` code, and the row asks before replacing anything.
 // The save used to write over whatever name was typed, so a typo replaced a saved config.
+//
+// Delete asks the same way, for the same reason: it used to call `profileDelete` on the press,
+// and the file it removed was the only copy of every setting the user had. `Delete '<name>'?` sits
+// under the row with Confirm Delete / Cancel, and it is withdrawn when the picker moves to another
+// config — the confirmation names one config, and a selection change makes it about a different one.
 
 import { useEffect, useState } from 'react';
 
@@ -36,6 +41,8 @@ export function SettingsTab() {
   const [status, setStatus] = useState<string | null>(null);
   /** The typed name the host refused because a config already owns it, awaiting the answer. */
   const [taken, setTaken] = useState<string | null>(null);
+  /** The selected config a Delete click asked about, awaiting the answer. */
+  const [deleting, setDeleting] = useState<string | null>(null);
 
   useEffect(() => {
     // The selection follows the list: it keeps a name the list still has and falls back to the
@@ -44,6 +51,14 @@ export function SettingsTab() {
     // firing `onChange`, and Load and Delete stayed disabled until Settings was left and reopened.
     setSelected((current) => keepListed(names, current));
   }, [names]);
+
+  useEffect(() => {
+    // A delete confirmation answers a question about one config, and a different selection is a
+    // different question: the answer is withdrawn rather than carried onto the new name. This is
+    // the picker's own `onChange` and the selection a save and a delete hand back, so no path can
+    // move the picker out from under an open confirmation.
+    setDeleting(null);
+  }, [selected]);
 
   // Discord's switch lives on the Utility tab, next to the other modules; showing it twice would
   // give one setting two homes.
@@ -73,6 +88,9 @@ export function SettingsTab() {
     // The prompt is the answer to the last refusal, not a standing question: a new save asks
     // again, and a successful one has nothing left to ask.
     setTaken(null);
+    // A save is an answer about the config row, so a delete confirmation it was covering goes
+    // too: the user moved on, and two open questions about one row is a screen nobody can read.
+    setDeleting(null);
     void host.run(
       () => host.api.profileSave(name, overwrite),
       (sanitised) => {
@@ -115,11 +133,13 @@ export function SettingsTab() {
     save(typed, false);
   };
 
-  const remove = (): void => {
+  /** Removes `name`, which only the confirmation row above can ask for. */
+  const remove = (name: string): void => {
+    setDeleting(null);
     void host.run(
-      () => host.api.profileDelete(selected),
+      () => host.api.profileDelete(name),
       (remaining) => {
-        setStatus(`Deleted ${selected}.`);
+        setStatus(`Deleted ${name}.`);
         host.adoptConfigs(remaining);
         setSelected((current) => keepListed(remaining, current));
       },
@@ -160,7 +180,17 @@ export function SettingsTab() {
             >
               Save
             </Button>
-            <Button variant="danger" onClick={remove} disabled={selected === ''} reason="Pick a config first.">
+            <Button
+              variant="danger"
+              onClick={() => {
+                // One question at a time about this row: the overwrite prompt names a save the
+                // user moved on from, and two open rows would both carry a `Cancel`.
+                setTaken(null);
+                setDeleting(selected);
+              }}
+              disabled={selected === ''}
+              reason="Pick a config first."
+            >
               Delete
             </Button>
             <Button
@@ -179,6 +209,17 @@ export function SettingsTab() {
                 Overwrite
               </Button>
               <Button variant="ghost" onClick={() => setTaken(null)}>
+                Cancel
+              </Button>
+            </div>
+          )}
+          {deleting === null ? null : (
+            <div className="configrow">
+              <span className="status-line">{`Delete '${deleting}'?`}</span>
+              <Button variant="danger" onClick={() => remove(deleting)}>
+                Confirm Delete
+              </Button>
+              <Button variant="ghost" onClick={() => setDeleting(null)}>
                 Cancel
               </Button>
             </div>

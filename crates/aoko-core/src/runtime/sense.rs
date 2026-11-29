@@ -205,7 +205,12 @@ impl LoopSense for ControllerSense {
     /// `false` when the session refused the window surface: a loop must not believe the game is
     /// focused because nothing can check.
     fn minecraft_active(&self) -> bool {
-        self.windows.as_deref().is_some_and(game_is_foreground)
+        // Pinned to the injected target when the session knows it, so the answer for the *other*
+        // of two open Minecraft windows is `false` — the same refusal every acting call gets.
+        let injected_pid = self.controller.store().injected_pid();
+        self.windows
+            .as_deref()
+            .is_some_and(|windows| game_is_foreground(windows, injected_pid))
     }
 
     /// `WindowDetection.IsCursorVisible()`.

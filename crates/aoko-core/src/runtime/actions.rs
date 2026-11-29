@@ -202,11 +202,15 @@ impl Runtime {
             .as_deref()
             .map_or(&fallback, |snapshot| snapshot.state.as_ref());
 
+        // The injected target pid, not just the title: with two Minecraft windows open the
+        // title and the JVM name are identical, and this gate is what lets Chest Stealer or
+        // Refill act ([`game_is_foreground`]).
+        let injected_pid = store.injected_pid();
         let foreground = self
             .platform
             .as_ref()
             .and_then(|platform| platform.windows.as_deref())
-            .is_some_and(game_is_foreground);
+            .is_some_and(|windows| game_is_foreground(windows, injected_pid));
 
         ActionGates {
             enabled,

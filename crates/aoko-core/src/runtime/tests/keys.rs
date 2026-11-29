@@ -264,7 +264,7 @@ fn the_foreground_needs_a_java_launcher_and_a_game_title() {
             foreground: Some(window(title, process)),
             cursor: None,
         });
-        game_is_foreground(windows.as_ref())
+        game_is_foreground(windows.as_ref(), None)
     }
 
     assert!(confirmed("Minecraft 1.8.9", "java"));
@@ -280,7 +280,7 @@ fn the_foreground_needs_a_java_launcher_and_a_game_title() {
         cursor: None,
     };
     assert!(
-        game_is_foreground(&unresolved),
+        game_is_foreground(&unresolved, None),
         "an unreadable process name must not turn a titled game window into a refusal"
     );
 
@@ -303,7 +303,7 @@ fn the_foreground_needs_a_java_launcher_and_a_game_title() {
         cursor: None,
     };
     assert!(
-        !game_is_foreground(&no_foreground),
+        !game_is_foreground(&no_foreground, None),
         "no foreground window, no confirmation"
     );
 }
@@ -320,7 +320,7 @@ fn the_name_half_accepts_the_client_launchers_and_refuses_a_browser_or_editor() 
             foreground: Some(window(title, process)),
             cursor: None,
         });
-        game_is_foreground(windows.as_ref())
+        game_is_foreground(windows.as_ref(), None)
     }
 
     assert!(confirmed("Minecraft 1.8.9", "Lunar Client.exe"));
@@ -348,7 +348,7 @@ fn the_gate_accepts_oneclients_jvm_names_and_refuses_the_launcher_app() {
             foreground: Some(window(title, process)),
             cursor: None,
         });
-        game_is_foreground(windows.as_ref())
+        game_is_foreground(windows.as_ref(), None)
     }
 
     assert!(confirmed("Minecraft 1.8.9", "javaw-legacygl.exe"));

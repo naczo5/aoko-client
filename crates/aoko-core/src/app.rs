@@ -21,7 +21,7 @@
 //! measured from the snapshot's own arrival instant, so a clock that jumps cannot
 //! make a stale state look fresh.
 
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -53,6 +53,12 @@ pub struct StateStore {
     current: ArcSwapOption<StateSnapshot>,
     connected: AtomicBool,
     injected: AtomicBool,
+    /// The pid the bridge was injected into, `0` for "unknown".
+    ///
+    /// Paired with [`StateStore::injected`]: written by the press that injects, cleared whenever
+    /// that flag clears, and read by the foreground gate to tell two Minecraft windows apart. See
+    /// [`StateStore::set_injected_pid`].
+    injected_pid: AtomicU32,
     version: RwLock<Option<String>>,
     /// How many times the advertised capability set has changed.
     ///
@@ -142,8 +148,43 @@ impl StateStore {
     /// The two writers are `crate::runtime::ingest::pump::session_ended` — a link that was up ended
     /// and the dial round after it found no listener, which is the game process exiting — and
     /// `crate::runtime::Runtime::panic`, the managed `DisconnectAsync` half of `TriggerPanic`.
+    ///
+    /// Clearing it clears [`StateStore::injected_pid`] with it: the pid names the process *this*
+    /// flag is about, and a target that outlived the session is a window the foreground gate would
+    /// keep pinning to a game that is gone.
     pub fn set_injected(&self, injected: bool) {
         self.injected.store(injected, Ordering::Release);
+        if !injected {
+            self.injected_pid.store(0, Ordering::Release);
+        }
+    }
+
+    /// Records the process the bridge was injected into, `None` when no target is known.
+    ///
+    /// The foreground gate's second fact ([`crate::runtime::foreground::game_is_foreground`]).
+    /// A title and a JVM name are the same for two Minecraft windows, so with two open the gate
+    /// used to accept whichever one the user focused — and a Chest Stealer or Refill that already
+    /// had a container read in one of them would then shift-click the other's inventory. The pid
+    /// the press injected into is the one fact that tells them apart, so the press records it here
+    /// (`crate::runtime::Runtime::set_injected_target`) and the gate requires it.
+    ///
+    /// `0` is "unknown", which is why this is an atomic and not a `RwLock<Option<u32>>`: the gate
+    /// reads it on every acting call, and a lock there would be a lock in the click path.
+    pub fn set_injected_pid(&self, pid: Option<u32>) {
+        self.injected_pid.store(pid.unwrap_or(0), Ordering::Release);
+    }
+
+    /// The pid of the injected process, `None` when no target is known.
+    ///
+    /// `None` covers both "nothing injected yet" and "the session ended": a gate that sees no
+    /// target keeps the title-and-name rule it had before, which is the only answer available
+    /// for a bridge that was already in the game when this session started.
+    #[must_use]
+    pub fn injected_pid(&self) -> Option<u32> {
+        match self.injected_pid.load(Ordering::Acquire) {
+            0 => None,
+            pid => Some(pid),
+        }
     }
 
     /// Records the injected client version, as the bridge reports it.
@@ -444,6 +485,17 @@ impl AppController {
     #[must_use]
     pub fn store(&self) -> &StateStore {
         &self.store
+    }
+
+    /// The store as a shared handle, for an owner that outlives the borrow.
+    ///
+    /// One caller: the foreground gate built by `crate::runtime::surfaces::platform_surfaces`,
+    /// which is built once and then read from the click path — it has to hold the same cell the
+    /// ingest side writes the injected target pid into, and it cannot hold a borrow of the
+    /// controller to do it.
+    #[must_use]
+    pub fn shared_store(&self) -> Arc<StateStore> {
+        Arc::clone(&self.store)
     }
 
     /// Capability report this controller was built with.

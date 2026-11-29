@@ -176,6 +176,9 @@ impl Runtime {
     /// `None` is *unknown*, and it keeps the managed default rather than inventing one: an
     /// unresolvable target is injected with `bridge.dll` (`resolve_bridge_dll_name("")`), which
     /// is the legacy bridge with the legacy surface.
+    ///
+    /// The pid half is [`crate::app::StateStore::set_injected_pid`]: the window this session may
+    /// act on. See [`Runtime::set_injected_target`].
     pub fn set_client_version(&self, version: Option<&str>) {
         self.controller
             .store()
@@ -186,6 +189,23 @@ impl Runtime {
         // unresolvable-target surface, and `Triggerbot`/`AutoTotem` stay disabled until something
         // else refetches. See `StateStore::capabilities_revision`.
         self.controller.store().bump_capabilities_revision();
+    }
+
+    /// Records which process the press injected into, and the version it resolved for it.
+    ///
+    /// The pid is the foreground gate's third fact: two Minecraft windows carry the same title and
+    /// the same JVM name, so the title-and-name rule accepts whichever one is focused, and a Chest
+    /// Stealer holding a container it read from *this* client would then click the other window's
+    /// inventory. [`crate::runtime::foreground::game_is_foreground`] requires the foreground
+    /// window to be this pid whenever it is known, and `None` keeps the older rule for a bridge
+    /// that was already in the game when the session started.
+    ///
+    /// Written beside the version by the Tauri host's `Core::dial_injected_bridge` — the press's
+    /// one call into the core — so the two facts the press learns land together, and cleared by
+    /// [`crate::app::StateStore::set_injected`] when the session ends.
+    pub fn set_injected_target(&self, pid: Option<u32>, version: Option<&str>) {
+        self.controller.store().set_injected_pid(pid);
+        self.set_client_version(version);
     }
 
     /// Why the link is down, or `None` while it is up or still being dialled.

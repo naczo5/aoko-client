@@ -7,6 +7,8 @@ use aoko_platform::PlatformError;
 use aoko_platform::WindowInspector;
 use std::sync::Arc;
 
+use crate::app::StateStore;
+
 /// Why a synthetic action is refused by the foreground gate.
 const GAME_NOT_FOREGROUND: &str = "the game is not the confirmed foreground window";
 
@@ -44,13 +46,35 @@ const GAME_NOT_FOREGROUND: &str = "the game is not the confirmed foreground wind
 ///
 /// A missing window surface, a foreground the backend cannot read, and a window with no title
 /// all answer `false`: this is still a guard, so it fails closed.
+///
+/// `injected_pid` is the third fact, and the one that separates two games. The title and the
+/// process name are *identical* for two Minecraft windows — same launcher, same title, same JVM
+/// name — so on a machine with two open, the pair above passes for whichever one the user
+/// focused. That is the wrong window to act on: a Chest Stealer or Refill holds a container it
+/// read out of the *injected* client, and a shift-click sent to the other window moves whatever
+/// that window's cursor is over. So when the session knows which process its bridge lives in
+/// ([`crate::app::StateStore::injected_pid`], recorded by the press that injected), the
+/// foreground window has to be that process. `None` — nothing injected, or the session ended —
+/// keeps the title-and-name rule exactly as it was, which is the only rule available for a bridge
+/// that was already in the game when this session started.
+///
+/// A foreground window that names no pid while a target is known is refused, not accepted: the
+/// backend could not answer the one question this check is about, and the other window is a real
+/// possibility.
 #[must_use]
-pub fn game_is_foreground(windows: &dyn WindowInspector) -> bool {
+pub fn game_is_foreground(windows: &dyn WindowInspector, injected_pid: Option<u32>) -> bool {
     let Ok(Some(foreground)) = windows.foreground() else {
         return false;
     };
     if !aoko_platform::is_game_window(&foreground) {
         return false;
+    }
+    // The pid's own window, or nothing. `Some(0)` is the shared cell's "unknown" and is the
+    // same as no target at all.
+    if let Some(target) = injected_pid.filter(|pid| *pid != 0) {
+        if foreground.pid != Some(target) {
+            return false;
+        }
     }
     // The title alone is not the managed rule, and it is not safe on its own: a browser tab or an
     // editor titled `Minecraft 1.8.9` passes it, and the only thing between that window and a
@@ -119,12 +143,17 @@ pub(crate) fn any_game_screen_open(state: &aoko_protocol::state::GameState) -> b
 pub(crate) struct ForegroundGated {
     pub(crate) platform: Arc<dyn InputBackend>,
     pub(crate) windows: Arc<dyn WindowInspector>,
+    /// The store the target pid is read from, per acting call.
+    ///
+    /// Held rather than copied: the press that injects and the gate that acts are on different
+    /// threads, and a pid copied at construction would be the one from before any injection.
+    pub(crate) store: Arc<StateStore>,
 }
 
 impl ForegroundGated {
     /// The confirmation, evaluated fresh for every acting call rather than cached.
     pub(crate) fn confirmed(&self) -> bool {
-        game_is_foreground(self.windows.as_ref())
+        game_is_foreground(self.windows.as_ref(), self.store.injected_pid())
     }
 
     /// `Ok` when the game is confirmed foreground, otherwise the classified refusal.

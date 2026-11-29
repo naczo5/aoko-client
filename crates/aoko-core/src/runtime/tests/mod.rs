@@ -31,6 +31,8 @@ mod stats;
 
 mod keys;
 
+mod foreground;
+
 /// A window surface that answers from fixed fields and never touches the OS.
 ///
 /// Every window-sense assertion below runs against this, so the suite cannot depend on
@@ -161,14 +163,28 @@ impl InputBackend for AcceptingInput {
 }
 
 /// The gate over `AcceptingInput`, with the foreground the caller names.
+///
+/// The store behind it knows no injected target, which is the "bridge was already in the game"
+/// session: the gate then answers on the title and the process name alone.
 fn gated(foreground: Option<aoko_platform::WindowInfo>) -> ForegroundGated {
+    gated_for_target(foreground, None)
+}
+
+/// The same gate, with the session's injected target pid recorded in its store.
+fn gated_for_target(
+    foreground: Option<aoko_platform::WindowInfo>,
+    injected_pid: Option<u32>,
+) -> ForegroundGated {
     let windows: Arc<dyn WindowInspector> = Arc::new(FakeWindows {
         foreground,
         cursor: None,
     });
+    let store = Arc::new(crate::app::StateStore::new());
+    store.set_injected_pid(injected_pid);
     ForegroundGated {
         platform: Arc::new(AcceptingInput),
         windows,
+        store,
     }
 }
 

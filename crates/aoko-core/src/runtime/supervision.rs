@@ -295,8 +295,11 @@ impl Runtime {
 
     fn platform(&mut self) -> &PlatformSurfaces {
         let surfaces = select_loop_surfaces(self.controller.capabilities());
+        // Cloned before the `get_or_insert_with` so the closure owns it: the gate it builds reads
+        // the injected target pid from this cell on every acting call.
+        let store = self.controller.shared_store();
         self.platform.get_or_insert_with(|| {
-            let (input, windows) = platform_surfaces(&surfaces);
+            let (input, windows) = platform_surfaces(&surfaces, store);
             PlatformSurfaces { input, windows }
         })
     }

@@ -86,7 +86,8 @@ pub async fn list_targets() -> Result<Vec<TargetDto>, CommandError> {
 /// Two phases, and the mutex is held for neither of the waits in the first: `offload` runs the
 /// executable lookup, the port probe (`netstat`), `inject_bridge` (`LoadLibrary`, then up to five
 /// seconds of `WaitForSingleObject`) with the lock untouched; `offload_locked` then takes it for
-/// `dial_injected_bridge` alone, which seeds two cells and starts a reader thread. A refused
+/// `dial_injected_bridge` alone, which seeds the version, the target pid the foreground gate
+/// pins to and the reader thread. A refused
 /// press never takes it at all, so an attempt the port rules out leaves the session's version
 /// where the last successful injection put it.
 ///
@@ -100,9 +101,13 @@ pub async fn inject_target(
 ) -> Result<InjectionDto, CommandError> {
     let seeded = version.clone();
     let injected = offload(move || targets::inject_target(pid, version.as_deref())).await?;
+    // The process the injection actually landed in, which is the one the foreground gate has to
+    // see: the target's own pid, or the one the platform reported back. Read before `injected`
+    // moves into the closure.
+    let injected_pid = injected.pid;
     offload_locked(app, move |host| {
         host.update(move |core| {
-            core.dial_injected_bridge(seeded.as_deref());
+            core.dial_injected_bridge(injected_pid, seeded.as_deref());
             Ok(injected)
         })
     })

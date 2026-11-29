@@ -323,11 +323,14 @@ impl Runtime {
             // gate gives a session that cannot see windows.
             return false;
         };
-        if !game_is_foreground(windows) {
+        // The same confirmation the acting calls use, injected-target pid included: with two
+        // Minecraft windows open, a bound key pressed over the *other* one is not this session's
+        // game, and toggling a module there would arm it for the wrong window.
+        let store = self.controller.store();
+        if !game_is_foreground(windows, store.injected_pid()) {
             return false;
         }
 
-        let store = self.controller.store();
         if store.is_connected() {
             let snapshot = store.snapshot();
             let fallback = aoko_protocol::state::GameState::default();
