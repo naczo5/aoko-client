@@ -5,7 +5,7 @@
 [![Stars](https://img.shields.io/github/stars/naczo5/aoko-client?style=flat-square&color=475569&labelColor=1e293b&logo=github)](https://github.com/naczo5/aoko-client/stargazers)
 [![License](https://img.shields.io/github/license/naczo5/aoko-client?style=flat-square&color=475569&labelColor=1e293b)](https://github.com/naczo5/aoko-client/blob/main/LICENSE)
 
-aoko client is an open-source Windows utility client and external overlay for Lunar Client and Forge/Fabric Minecraft instances.
+aoko client is an open-source Windows utility client and external overlay for Minecraft. It attaches to the game whichever launcher starts it: [OneClient](https://github.com/Polyfrost/OneLauncher), Lunar Client, Prism, Badlion, Feather, or a plain Forge/Fabric instance.
 
 # Showcase
 [![Watch the showcase video](website/public/screenshots/thumbnail.png)](https://www.youtube.com/watch?v=eR7QKAWw8D4)
@@ -13,7 +13,8 @@ aoko client is an open-source Windows utility client and external overlay for Lu
 ## Current status
 
 - Supported versions: **26.3**, **26.2**, **26.1**, **1.21.x**, and **1.8.9**.
-- Supported environments: **Lunar Client** as well as **standalone Minecraft instances** (1.8.9 on Forge, modern versions on Fabric).
+- Supported environments: **[OneClient](https://github.com/Polyfrost/OneLauncher)**, **Lunar Client**, **Badlion**, **Feather**, **Prism** and **Vanilla** (1.8.9 on Forge or OptiFine, modern versions on Fabric).
+- OneClient launches 1.8.9 on Ornithe with Calamus gen2 mappings, and 1.21.x / 26.x on Fabric; `bridge.dll` translates the Calamus names, so a 1.8.9 cluster injects like any other Forge instance.
 - On **modern 26.2+** the game can present via OpenGL or the new **Vulkan** renderer; `bridge_261.dll` auto-detects OpenGL vs Vulkan at runtime and renders the overlay natively on either (kill-switch: set `AOKO_BRIDGE261_VULKAN=0` to force-disable the Vulkan path).
 - The external GUI is a Rust + Tauri window rendered by WebView2 (Edge on Windows 10/11). It needs no runtime download: the UI, its fonts and the GTB word list are compiled into `Aoko.exe`.
 
@@ -44,8 +45,7 @@ aoko client is an open-source Windows utility client and external overlay for Lu
 - Profiles saved in `%AppData%\Aoko\profiles\`
 - GUI customization (slate palettes, module list style, client watermark)
 - Module search (Search button, Ctrl+K, or start typing in the window; Enter jumps to the card, Ctrl+Space toggles it)
-- Accounts tab (asks the bridge for the live session and restores the launch account; the saved-token store is not part of this build)
-- Servers tab (direct connect through the client's own join path; the saved list and server pings are not part of this build)
+- Servers tab (direct connect through the client's own join path)
 
 ## Screenshots
 
@@ -56,33 +56,19 @@ aoko client is an open-source Windows utility client and external overlay for Lu
 
 - Windows 10/11 x64 with the WebView2 runtime (shipped with Windows; Microsoft Edge WebView2
   Runtime is the install for images without it)
-- Lunar Client
+- Minecraft from any environment listed above. No particular launcher is required.
 - Rust 1.100.0 (pinned by `rust-toolchain.toml`) and Node 22 + npm, to build
 - MinGW-w64 + JDK 17 headers, to build the native bridges
 
 ## Quick start
 
-1. Start Lunar Client.
+1. Start your game from OneClient, Lunar Client or your launcher of choice.
 2. Run `Aoko.exe` from the bundle folder, keeping `bridge.dll`, `bridge_261.dll` and
    `Manrope-Medium.ttf` beside it.
 3. Click **Inject** (or pick the window yourself under **Windows**).
 4. Use the external GUI.
 
 _Inject while in a server or world so modules initialize cleanly._
-
-## Accounts, servers and palettes: not in this build
-
-The Rust + Tauri host answers `notBacked` for the saved-account, saved-server and user-palette
-commands, and the tabs print the host's reason where the control would be. Their file layer lived in
-the GPUI host that this migration deleted. What does work in those tabs: the bridge session commands
-(`getSession`, `restoreSession`) and direct server join, plus the 18 built-in palettes.
-
-## Accounts and servers
-
-The **Accounts** tab asks the bridge for the session the game is running and switches back to the
-launch account; the **Servers** tab joins an address through the client's own connect path. Both
-need the client injected and connected. Switching or restoring a session needs the main menu, so
-the tab refuses while you are in a world.
 
 ## Install and update with Scoop
 
@@ -145,7 +131,7 @@ same contents.
 ## Notes on versions
 
 - `bridge_261.dll` is the modern bridge used for both 26.1 and 1.21 injection.
-- `bridge.dll` is used for 1.8.9 injection, sometimes referred to as 'legacy'.
+- `bridge.dll` is used for 1.8.9 injection, sometimes referred to as 'legacy'. 
 ## Project structure
 
 ```text
@@ -173,7 +159,7 @@ aoko/
   lives in `aoko-core`, every OS call in `aoko-platform`, every wire type in `aoko-protocol`.
 - The window is a React control panel. It sends one command per press and repaints from the answer;
   a coalesced `aoko://state` event carries the live counters at 20 Hz.
-- The host injects the bridge DLL into Lunar and talks to it over TCP (`25590`).
+- The host injects the bridge DLL into the game and talks to it over TCP (`25590`).
 - Bridge renders overlays through OpenGL/ImGui and reads game state via JNI.
 - Input actions are usually sent through Win32 `SendInput`, from the hook thread.
 - Bridge capabilities gate version-specific modules and controls.

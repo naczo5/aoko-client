@@ -29,13 +29,24 @@ const modules = [
 ];
 
 const versions = [
-  ['1.8.9', 'Forge or OptiFine'],
+  ['1.8.9', 'Forge, OptiFine or Ornithe'],
   ['1.21.x', 'Fabric'],
   ['26.1 to 26.3', 'Fabric, OpenGL or Vulkan'],
 ];
 
+const launchers = [
+  {
+    name: 'OneClient',
+    href: 'https://github.com/Polyfrost/OneLauncher',
+    note: '1.8.9 on Ornithe with Calamus gen2 mappings, and 1.21.x to 26.3 on Fabric',
+  },
+  { name: 'Lunar Client', note: '1.8.9 and modern versions' },
+  { name: 'Badlion, Feather, Prism', note: 'any Forge, Fabric or OptiFine instance' },
+  { name: 'Vanilla Minecraft', note: '1.8.9 and 1.21.x to 26.3' },
+];
+
 const steps = [
-  'Start Lunar Client or Minecraft and join a world.',
+  'Start OneClient, Lunar Client or Minecraft and join a world.',
   'Run Aoko.exe.',
   'Pick your game window from the status at the top right.',
   'Switch modules on and bind keys to them.',
@@ -50,10 +61,10 @@ const steps = [
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#e6edf9" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0a0f1b" media="(prefers-color-scheme: dark)" />
-    <title>aoko, a free Minecraft utility client for Lunar and standalone</title>
+    <title>aoko, a free Minecraft utility client for OneClient and Lunar</title>
     <meta
       name="description"
-      content="aoko is an open-source utility client for Lunar Client and standalone Minecraft: 1.8.9 Forge, 1.21.x, and 26.1 to 26.3 Fabric."
+      content="aoko is an open-source utility client for OneClient, Lunar Client and standalone Minecraft: 1.8.9 Forge, 1.21.x, and 26.1 to 26.3 Fabric."
     />
     <link rel="canonical" href="https://naczo5.github.io/aoko-client/" />
     <link rel="icon" type="image/x-icon" href={`${base}/favicon.ico`} />
@@ -66,7 +77,7 @@ const steps = [
     <meta property="og:title" content="aoko, a free Minecraft utility client" />
     <meta
       property="og:description"
-      content="Works with Lunar Client and standalone Minecraft: 1.8.9 Forge, 1.21.x, and 26.1 to 26.3 Fabric."
+      content="Works with OneClient, Lunar Client and standalone Minecraft: 1.8.9 Forge, 1.21.x, and 26.1 to 26.3 Fabric."
     />
     <meta property="og:url" content="https://naczo5.github.io/aoko-client/" />
     <meta property="og:image" content="https://naczo5.github.io/aoko-client/screenshots/gameplay.jpg" />
@@ -90,8 +101,8 @@ const steps = [
         <div class="hero-copy">
           <h1>A free Minecraft utility client.</h1>
           <p class="lede">
-            Open source. Works with Lunar Client and standalone Minecraft on 1.8.9 Forge, 1.21.x, and
-            26.1 to 26.3 Fabric.
+            Open source. Works with OneClient, Lunar Client and standalone Minecraft on 1.8.9 Forge,
+            1.21.x, and 26.1 to 26.3 Fabric.
           </p>
           <div class="actions">
             <a class="button button-primary" href={`${repo}/releases/latest`}>Download for Windows</a>
@@ -137,6 +148,24 @@ scoop install aoko</code></pre>
         </div>
       </section>
 
+      <section class="block" id="environments">
+        <h2>Supported environments</h2>
+        <table>
+          <tbody>
+            {
+              launchers.map((launcher) => (
+                <tr>
+                  <th scope="row">
+                    {launcher.href ? <a href={launcher.href}>{launcher.name}</a> : launcher.name}
+                  </th>
+                  <td>{launcher.note}</td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </section>
+
       <section class="block two">
         <div>
           <h2>Supported versions</h2>
@@ -164,7 +193,7 @@ scoop install aoko</code></pre>
     </main>
 
     <footer>
-      <span>Use at your own risk. Not affiliated with Mojang, Microsoft, or Lunar Client.</span>
+      <span>Use at your own risk. Not affiliated with Mojang, Microsoft, Polyfrost, or Lunar Client.</span>
       <a href={repo}>Source on GitHub</a>
     </footer>
 
