@@ -15,12 +15,18 @@
 //   node scripts/package-windows.mjs [--out <dir>] [--exe <path>] [--triple <target-triple>]
 //                                    [--zip <path>] [--allow-missing-bridges]
 //
-// Exit codes: 0 staged, 1 usage or missing input, 2 bridges missing, 3 zip failed.
+// Exit codes: 0 staged, 1 usage, unsafe --out, or missing input, 2 bridges missing, 3 zip failed.
+//
+// `--out` is replaced, never merged: everything is written to a sibling staging directory first and
+// only renamed into place once complete, so a failed run leaves whatever was there untouched. A
+// directory holding anything outside `BUNDLE_FILES`, or any destination that is a root, the
+// repository, the home directory or the working directory, is refused outright — so `--out` can
+// never delete an unrelated folder.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, copyFileSync, existsSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, parse, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateRawSync } from 'node:zlib';
 
@@ -39,6 +45,13 @@ const ASSETS = ['Manrope-Medium.ttf', 'Manrope-OFL.md'];
  * was not found".
  */
 const WEBVIEW_LOADER = 'WebView2Loader.dll';
+
+/**
+ * Everything a staged folder may ever hold. An existing `--out` is only replaced when it contains
+ * nothing else, so a mistyped destination (`--out ~/Documents`, `--out .`) is refused instead of
+ * emptied.
+ */
+const BUNDLE_FILES = ['Aoko.exe', WEBVIEW_LOADER, ...BRIDGES, ...ASSETS, 'README.txt'];
 
 const README = `aoko — Rust + Tauri host
 
@@ -149,6 +162,146 @@ function findExecutable(options) {
   process.exit(1);
 }
 
+/**
+ * Every source the bundle copies from, resolved and checked before a single directory is created:
+ * a build that is missing an input must exit with the destination folder exactly as it found it.
+ * Returns the inputs plus the bridges that are absent, which `--allow-missing-bridges` tolerates.
+ */
+function resolveInputs(options) {
+  const executable = findExecutable(options);
+
+  if (!executable.endsWith('.exe')) {
+    console.error(`refusing to stage ${executable}: it is not a Windows executable`);
+    console.error('build the Windows target first: cargo build -p aoko-tauri --release --features custom-protocol --target x86_64-pc-windows-gnu');
+    process.exit(1);
+  }
+
+  const inputs = [{ name: 'Aoko.exe', from: executable }];
+
+  if (readFileSync(executable).includes(Buffer.from(WEBVIEW_LOADER))) {
+    const loader = join(dirname(executable), WEBVIEW_LOADER);
+    if (!existsSync(loader)) {
+      console.error(`${executable} imports ${WEBVIEW_LOADER}, but none sits beside it; rebuild the target so cargo emits it`);
+      process.exit(1);
+    }
+    inputs.push({ name: WEBVIEW_LOADER, from: loader });
+  }
+
+  const missing = [];
+  for (const bridge of BRIDGES) {
+    const source = join(ROOT, 'McInjector', bridge);
+    if (existsSync(source)) {
+      inputs.push({ name: bridge, from: source });
+    } else {
+      missing.push(bridge);
+    }
+  }
+
+  for (const asset of ASSETS) {
+    const source = join(ROOT, 'McInjector', 'assets', asset);
+    if (!existsSync(source)) {
+      console.error(`missing asset ${source}`);
+      process.exit(1);
+    }
+    inputs.push({ name: asset, from: source });
+  }
+
+  return { executable, inputs, missing };
+}
+
+/**
+ * Refuses an `--out` whose replacement could destroy something that is not a bundle: a filesystem
+ * root, the repository, a directory containing it, the home or working directory, a symbolic link,
+ * and any directory holding a file this script does not stage. Nothing here writes or removes.
+ */
+function assertReplaceableOutput(options) {
+  const out = options.out;
+  const refuse = (reason) => {
+    console.error(`refusing --out ${out}: ${reason}`);
+    process.exit(1);
+  };
+
+  if (out === parse(out).root) {
+    refuse('it is the filesystem root');
+  }
+  for (const variable of ['HOME', 'USERPROFILE']) {
+    const home = process.env[variable];
+    if (home !== undefined && resolve(home) === out) {
+      refuse(`it is ${variable}`);
+    }
+  }
+  if (out === ROOT) {
+    refuse('it is the repository root');
+  }
+  if (ROOT.startsWith(out.endsWith(sep) ? out : `${out}${sep}`)) {
+    refuse('it contains the repository');
+  }
+  if (out === resolve('.') || out === resolve('..')) {
+    refuse('it is the working directory or its parent');
+  }
+
+  if (!existsSync(out)) {
+    return;
+  }
+  const stats = lstatSync(out);
+  if (stats.isSymbolicLink()) {
+    refuse('it is a symbolic link, not a directory');
+  }
+  if (!stats.isDirectory()) {
+    refuse('it is a file, not a directory');
+  }
+
+  const unknown = [];
+  const notFiles = [];
+  for (const name of readdirSync(out)) {
+    if (!BUNDLE_FILES.includes(name)) {
+      unknown.push(name);
+    } else if (!statSync(join(out, name)).isFile()) {
+      notFiles.push(name);
+    }
+  }
+  if (unknown.length > 0) {
+    unknown.sort();
+    const listed = unknown.slice(0, 5).join(', ');
+    const more = unknown.length > 5 ? ` and ${unknown.length - 5} more` : '';
+    refuse(`it holds ${listed}${more}, which this script does not stage; it is not a previous Aoko bundle`);
+  }
+  if (notFiles.length > 0) {
+    refuse(`its ${notFiles.sort().join(', ')} ${notFiles.length === 1 ? 'is' : 'are'} not a file`);
+  }
+}
+
+/**
+ * Puts the finished staging directory in place of `out`: the previous folder moves aside, the new
+ * one is renamed in, and only then is the old copy removed. A rename that fails puts the previous
+ * folder back, so a destination never ends up half-written or empty.
+ */
+function promote(staging, out, aside) {
+  const previous = existsSync(out);
+  if (previous) {
+    renameSync(out, aside);
+  }
+  try {
+    renameSync(staging, out);
+  } catch (error) {
+    if (previous) {
+      try {
+        renameSync(aside, out);
+      } catch (restoreError) {
+        console.error(`could not restore ${out} from ${aside}: ${restoreError.message}`);
+      }
+    }
+    throw error;
+  }
+  if (previous) {
+    try {
+      rmSync(aside, { recursive: true, force: true });
+    } catch (error) {
+      console.error(`staged ${out}, but could not remove ${aside}: ${error.message}`);
+    }
+  }
+}
+
 /** The DOS timestamp a zip entry carries. */
 function dosStamp(date) {
   const time = (date.getHours() << 11) | (date.getMinutes() << 5) | Math.floor(date.getSeconds() / 2);
@@ -227,54 +380,8 @@ function writeZip(entries, destination) {
 
 function main() {
   const options = parseArgs(process.argv.slice(2));
-  const executable = findExecutable(options);
-
-  if (!executable.endsWith('.exe')) {
-    console.error(`refusing to stage ${executable}: it is not a Windows executable`);
-    console.error('build the Windows target first: cargo build -p aoko-tauri --release --features custom-protocol --target x86_64-pc-windows-gnu');
-    process.exit(1);
-  }
-
-  rmSync(options.out, { recursive: true, force: true });
-  mkdirSync(options.out, { recursive: true });
-
-  const staged = [];
-  copyFileSync(executable, join(options.out, 'Aoko.exe'));
-  staged.push({ name: 'Aoko.exe', path: join(options.out, 'Aoko.exe'), from: executable });
-
-  if (readFileSync(executable).includes(Buffer.from(WEBVIEW_LOADER))) {
-    const loader = join(dirname(executable), WEBVIEW_LOADER);
-    if (!existsSync(loader)) {
-      console.error(`${executable} imports ${WEBVIEW_LOADER}, but none sits beside it; rebuild the target so cargo emits it`);
-      process.exit(1);
-    }
-    copyFileSync(loader, join(options.out, WEBVIEW_LOADER));
-    staged.push({ name: WEBVIEW_LOADER, path: join(options.out, WEBVIEW_LOADER), from: loader });
-  }
-
-  const missing = [];
-  for (const bridge of BRIDGES) {
-    const source = join(ROOT, 'McInjector', bridge);
-    if (!existsSync(source)) {
-      missing.push(bridge);
-      continue;
-    }
-    copyFileSync(source, join(options.out, bridge));
-    staged.push({ name: bridge, path: join(options.out, bridge), from: source });
-  }
-
-  for (const asset of ASSETS) {
-    const source = join(ROOT, 'McInjector', 'assets', asset);
-    if (!existsSync(source)) {
-      console.error(`missing asset ${source}`);
-      process.exit(1);
-    }
-    copyFileSync(source, join(options.out, asset));
-    staged.push({ name: asset, path: join(options.out, asset), from: source });
-  }
-
-  writeFileSync(join(options.out, 'README.txt'), README, 'utf8');
-  staged.push({ name: 'README.txt', path: join(options.out, 'README.txt'), from: '(generated)' });
+  assertReplaceableOutput(options);
+  const { executable, inputs, missing } = resolveInputs(options);
 
   if (missing.length > 0) {
     console.error(`missing native bridge(s): ${missing.join(', ')}`);
@@ -285,14 +392,41 @@ function main() {
     console.error('--allow-missing-bridges given: staging an executable-only folder, which is NOT shippable.');
   }
 
-  console.log(`staged ${staged.length} files in ${options.out}`);
-  for (const entry of staged) {
+  const staging = `${options.out}.staging-${process.pid}`;
+  const aside = `${options.out}.old-${process.pid}`;
+  for (const path of [staging, aside]) {
+    if (existsSync(path)) {
+      console.error(`${path} is left over from an earlier run; remove it and run again`);
+      process.exit(1);
+    }
+  }
+
+  const staged = [];
+  try {
+    mkdirSync(staging, { recursive: true });
+    for (const input of inputs) {
+      copyFileSync(input.from, join(staging, input.name));
+      staged.push({ name: input.name, from: input.from });
+    }
+    writeFileSync(join(staging, 'README.txt'), README, 'utf8');
+    staged.push({ name: 'README.txt', from: '(generated)' });
+    promote(staging, options.out, aside);
+  } catch (error) {
+    rmSync(staging, { recursive: true, force: true });
+    console.error(`staging into ${options.out} failed, leaving it as it was: ${error.message}`);
+    process.exit(1);
+  }
+
+  const files = staged.map((entry) => ({ ...entry, path: join(options.out, entry.name) }));
+
+  console.log(`staged ${files.length} files in ${options.out}`);
+  for (const entry of files) {
     const size = statSync(entry.path).size;
     console.log(`  ${entry.name.padEnd(22)} ${String(size).padStart(10)} bytes   <- ${entry.from === executable ? 'cargo target' : entry.from.replace(`${ROOT}/`, '')}`);
   }
 
   if (options.zip !== null) {
-    const result = writeZip(staged, options.zip);
+    const result = writeZip(files, options.zip);
     console.log(`wrote ${options.zip} (${result.bytes} bytes, sha256 ${result.digest}…)`);
   }
 
