@@ -3,8 +3,7 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
 // The site is published to GitHub Pages at https://naczo5.github.io/aoko-client/
-// The hand-rolled landing page lives in `src/landing.html` and is served at the site
-// root ("/aoko-client/") by `src/pages/index.astro`.
+// The landing page lives in src/pages/index.astro.
 // Starlight owns the documentation routes underneath it (e.g. /getting-started/, /modules/...).
 export default defineConfig({
   site: 'https://naczo5.github.io',
@@ -13,31 +12,10 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'aoko docs',
-      description:
-        'Documentation for aoko client — an open-source utility client for Lunar Client and standalone Minecraft instances (1.8.9 Forge, modern Fabric).',
-      tagline: 'Open-source utility client for Lunar Client & standalone Minecraft instances (1.8.9, 1.21.x, 26.1, 26.2).',
-      logo: {
-        src: './src/assets/logo.svg',
-        alt: 'aoko client',
-      },
+      description: 'Setup, modules and keybinds for Aoko Free on Windows.',
+      logo: { src: './src/assets/aoko.svg', alt: '' },
+      favicon: '/favicon.ico',
       customCss: ['./src/styles/docs.css'],
-      head: [
-        {
-          tag: 'link',
-          attrs: { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
-        },
-        {
-          tag: 'link',
-          attrs: { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: 'anonymous' },
-        },
-        {
-          tag: 'link',
-          attrs: {
-            rel: 'stylesheet',
-            href: 'https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=JetBrains+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap',
-          },
-        },
-      ],
       // Link the docs back to the landing page (served at the site root).
       social: [
         {

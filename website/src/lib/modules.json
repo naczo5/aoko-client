@@ -1,0 +1,212 @@
+[
+  {
+    "name": "Combat",
+    "items": [
+      {
+        "name": "Kill Aura",
+        "tag": "beta",
+        "description": "Automated targeting with configurable CPS, swing & attack ranges, FOV, auto-block, and smooth rotation noise."
+      },
+      {
+        "name": "Autoclicker",
+        "tag": "input",
+        "description": "LMB/RMB with configurable CPS range, jitter, block-only mode, and GUI/chest safety checks."
+      },
+      {
+        "name": "Aim assist",
+        "tag": "aim",
+        "description": "Adjustable FOV, targeting range, and smoothing strength for on-target correction."
+      },
+      {
+        "name": "Triggerbot",
+        "tag": "aim",
+        "description": "Crosshair-gated firing with a cooldown threshold and hit-chance controls."
+      },
+      {
+        "name": "Hit select",
+        "tag": "beta",
+        "description": "Holds AutoClicker clicks while the crosshair target is still in its hurt window."
+      },
+      {
+        "name": "WTap",
+        "tag": "beta",
+        "description": "Sprint-resets on hit to maximize dealt knockback and hold combo spacing."
+      },
+      {
+        "name": "Jump reset",
+        "tag": "beta",
+        "description": "Jumps on the first tick of a hit to cancel part of the incoming knockback."
+      },
+      {
+        "name": "Auto rod",
+        "tag": "combat",
+        "description": "Auto/forced hotbar selection with one-use action bind and exact previous slot restoration."
+      },
+      {
+        "name": "Throwpot",
+        "tag": "combat",
+        "description": "Instantly throws the first healing splash potion in your hotbar via action bind and restores your slot."
+      },
+      {
+        "name": "AutoHeal",
+        "tag": "combat",
+        "description": "Automatically throws a healing splash potion when your health drops below a configurable threshold."
+      },
+      {
+        "name": "Reach",
+        "tag": "combat",
+        "description": "Reach extender with a tunable range and hit-chance gate."
+      },
+      {
+        "name": "Velocity",
+        "tag": "combat",
+        "description": "Knockback dampener with horizontal / vertical percentages and hit-chance."
+      },
+      {
+        "name": "AutoTotem",
+        "tag": "survival",
+        "description": "Ghost (inventory-only) and anarchy modes, health threshold, and elytra switch."
+      }
+    ]
+  },
+  {
+    "name": "Movement",
+    "items": [
+      {
+        "name": "SpeedBridge",
+        "tag": "assist",
+        "description": "Edge sneak assist with block-only, hold-sneak, looking-down, and safety timing controls."
+      },
+      {
+        "name": "Sprint",
+        "tag": "beta",
+        "description": "Keeps you sprinting while moving forward without holding a sprint key."
+      },
+      {
+        "name": "Pixel party assist",
+        "tag": "assist",
+        "description": "Scans matching floor tile colors and assists pathing in PixelParty / BlockParty rounds."
+      }
+    ]
+  },
+  {
+    "name": "Visual",
+    "items": [
+      {
+        "name": "Nametags",
+        "tag": "esp",
+        "description": "Player tags detailing health, armor tier, and held items."
+      },
+      {
+        "name": "Closest player",
+        "tag": "hud",
+        "description": "On-screen panel showing direction, exact distance, and equipment of the nearest player."
+      },
+      {
+        "name": "Fight status",
+        "tag": "hud",
+        "description": "Shows recent fight health and damage status in-game."
+      },
+      {
+        "name": "Chest ESP",
+        "tag": "esp",
+        "description": "Chest highlighting through walls with count limits and distance culling."
+      },
+      {
+        "name": "Block ESP",
+        "tag": "esp",
+        "description": "Highlights configured block types through terrain for quick scanning."
+      },
+      {
+        "name": "Bedplates",
+        "tag": "esp",
+        "description": "Highlights player beds with in-world bounding boxes and distance indicators."
+      },
+      {
+        "name": "Fireball warning",
+        "tag": "alert",
+        "description": "Read-only box, arrow, and sound alerts when a nearby player holds a fireball or fire charge."
+      },
+      {
+        "name": "Trajectories",
+        "tag": "beta",
+        "description": "Draws the predicted arc and landing spot for the projectile in your hand."
+      },
+      {
+        "name": "TNT timer",
+        "tag": "beta",
+        "description": "Shows the remaining fuse time above primed TNT."
+      },
+      {
+        "name": "No hurt cam",
+        "tag": "beta",
+        "description": "Removes the hurt-camera shake and tilt for a steady view during fights."
+      },
+      {
+        "name": "Break progress",
+        "tag": "beta",
+        "description": "Shows mining progress over blocks you or other players are breaking."
+      },
+      {
+        "name": "Module list & HUD editor",
+        "tag": "hud",
+        "description": "Configurable in-game module list (default, minimal, outlined, glass, bold), live latency/brand/FPS watermark, and in-game HUD positioning editor."
+      }
+    ]
+  },
+  {
+    "name": "Utility",
+    "items": [
+      {
+        "name": "Refill",
+        "tag": "inventory",
+        "description": "Moves healing potions and golden apples from backpack into empty hotbar slots while your inventory is open."
+      },
+      {
+        "name": "AutoTool",
+        "tag": "inventory",
+        "description": "Auto weapon swap on hover, optimal block mining tool selection, and Bedwars mode."
+      },
+      {
+        "name": "Chest stealer",
+        "tag": "inventory",
+        "description": "External cursor-based stealer with menu checks that empties containers fast."
+      },
+      {
+        "name": "Fast place",
+        "tag": "beta",
+        "description": "Removes the client-side right-click delay for rapid block and projectile placement."
+      },
+      {
+        "name": "AntiDebuff",
+        "tag": "survival",
+        "description": "Hides Blindness and Nausea client-side, plus Darkness on 1.21.x / 26.1 / 26.2 / 26.3."
+      },
+      {
+        "name": "Nick hider",
+        "tag": "stealth",
+        "description": "Replaces your in-game username with a custom alias locally via native JVMTI string filtering."
+      },
+      {
+        "name": "Hit delay fix",
+        "tag": "combat",
+        "description": "Removes 1.8.9 attack cooldown delays for responsive hits."
+      },
+      {
+        "name": "GTB helper",
+        "tag": "overlay",
+        "description": "Reads Guess-The-Build hints and lists candidate words in an overlay."
+      },
+      {
+        "name": "Murder mystery",
+        "tag": "beta",
+        "description": "Tags players holding a murder weapon or bow in Hypixel Murder Mystery."
+      },
+      {
+        "name": "Discord RPC",
+        "tag": "integration",
+        "description": "Live state, version, and active module count surfaced through Discord Rich Presence."
+      }
+    ]
+  }
+]

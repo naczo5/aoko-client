@@ -7,15 +7,13 @@ const releases = await getReleases();
 
 <StarlightPage
 	frontmatter={{
-		title: 'Changelog',
-		description: 'Every published aoko client release, pulled from GitHub at build time.',
+		title: 'Aoko Free changelog',
+		description: 'Release notes for the public Windows client.',
 		tableOfContents: false,
 	}}
 >
 	<p class="lede">
-		Release notes for every published aoko client build, generated from the
-		<a href={`${REPO_URL}/releases`}>GitHub releases feed</a> when this site is built. Drafts are
-		hidden; pre-releases are marked.
+		These notes cover <a href={`${REPO_URL}/releases`}>public releases on GitHub</a>.
 	</p>
 
 	{
