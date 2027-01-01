@@ -1,5 +1,11 @@
 # Aoko Client
 
+[![Release](https://img.shields.io/github/v/release/naczo5/aoko-client?style=flat-square&color=ffbf91&labelColor=211931)](https://github.com/naczo5/aoko-client/releases/latest)
+[![Minecraft](https://img.shields.io/badge/Minecraft-1.8.9%20%26%2026.1%E2%80%9326.4.1-ffbf91?style=flat-square&labelColor=211931)](https://naczo5.github.io/aoko-client/getting-started/#compatibility)
+[![Downloads](https://img.shields.io/github/downloads/naczo5/aoko-client/total?style=flat-square&color=ffbf91&labelColor=211931)](https://github.com/naczo5/aoko-client/releases)
+[![Stars](https://img.shields.io/github/stars/naczo5/aoko-client?style=flat-square&color=ffbf91&labelColor=211931&logo=github)](https://github.com/naczo5/aoko-client/stargazers)
+[![License](https://img.shields.io/github/license/naczo5/aoko-client?style=flat-square&color=ffbf91&labelColor=211931)](https://github.com/naczo5/aoko-client/blob/main/LICENSE)
+
 **English** | [简体中文](README.zh-CN.md)
 
 [Download Aoko](https://github.com/naczo5/aoko-client/releases) · [Docs](https://naczo5.github.io/aoko-client/getting-started/) · [Join the Aoko Discord](https://discord.gg/tHyupG5GQm)
