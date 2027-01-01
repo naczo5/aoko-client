@@ -71,9 +71,23 @@ scoop update aoko
 To remove it, run `scoop uninstall aoko`. Scoop updates only the application
 files; your profiles stay in `%AppData%\Aoko`.
 
-## Build and test
+## Build
 
-See the [build and test instructions](AGENTS.md#build-commands).
+### Windows (full bundle + bridges)
+
+```powershell
+npm --prefix ui ci
+node scripts/build-release.mjs --out dist/Aoko --zip dist/Aoko.zip
+```
+
+### Linux (`x86_64`)
+
+```sh
+npm --prefix ui ci
+scripts/package-linux.sh
+```
+
+For hot-reload dev (`npm --prefix ui run dev` + `cargo run -p aoko-tauri`), individual bridge scripts, and test suites, see [AGENTS.md](AGENTS.md#build-commands).
 
 ## Contributions
 

@@ -6,7 +6,7 @@ description: Define and test behavior for Aoko modules that change gameplay thro
 # Gameplay behavior
 
 Read the affected entry in [module contracts](../packet-and-call-hygiene/references/module_contracts.md)
-and search [known bugs](../../../docs/known-bugs.md) by symptom and function.
+and, if present locally, search `docs/known-bugs.md` (gitignored) by symptom and function.
 For new settings or registration follow `add-client-module`. For shared controls
 follow `packet-and-call-hygiene`. Always check actual ownership and cleanup at
 the call sites.

@@ -11,7 +11,7 @@ Use when delegation is authorized in a shared checkout.
 
 - Capture `HEAD`, staged/unstaged changes, and untracked inputs first. Define
   acceptance criteria and assign disjoint files to parallel writers. Keep shared
-  integration files and [known bugs](../../../docs/known-bugs.md) under one writer.
+  integration files and local `docs/known-bugs.md` (gitignored) under one writer.
 - Include clear scope and build rules in each child brief so parallel writers do
   not step on each other's files or run concurrent Cargo/MinGW builds against
   the same target directory.
@@ -20,7 +20,7 @@ Use when delegation is authorized in a shared checkout.
   collide.
 - When independent review is useful, send a fresh reviewer a frozen diff and
   concrete repro/invariant questions. Record unrelated bugs once in
-  `docs/known-bugs.md` without derailing the current slice.
+  local `docs/known-bugs.md` (gitignored) without derailing the current slice.
 
 ## Child
 

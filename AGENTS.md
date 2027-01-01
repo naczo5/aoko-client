@@ -122,7 +122,10 @@ the files the packaging script reads.
 - Version bump files: `Cargo.toml`, `Cargo.lock`, `crates/aoko-tauri/tauri.conf.json`,
   `crates/aoko-tauri/src/ipc/bootstrap.rs`, `ui/package.json`, `ui/package-lock.json`.
 - Tag releases and betas from clean `main`; beta tags carry the `-beta` suffix (`v<version>-beta`).
-- Package locally with `node scripts/build-release.mjs --out dist/Aoko --zip dist/Aoko.zip`
+- `.github/workflows/release.yml` builds Windows (`Aoko.zip`) and Linux (`aoko-<tag>-linux.tar.gz`)
+  on `v*` tag pushes or manual `workflow_dispatch` and creates a **draft** GitHub Release.
+  Publishing the draft in GitHub triggers `docs.yml` and `scoop.yml` automatically.
+- To package locally, run `node scripts/build-release.mjs --out dist/Aoko --zip dist/Aoko.zip`
   (and `scripts/package-linux.sh` on Linux for `aoko-<tag>-linux.tar.gz`), then publish with
   `gh release create`. Run [docs/rust/WINDOWS_SMOKE.md](docs/rust/WINDOWS_SMOKE.md) before publishing.
 - Use `Aoko.zip` for Windows to match the Scoop manifest and `aoko-<tag>-linux.tar.gz` for Linux.
@@ -237,8 +240,8 @@ Hotbar, use-item, attack, or inventory modules must follow `packet-and-call-hygi
 
 ## Git & Branch Policy
 
-- **Work directly on `main`.** This is a single-maintainer repo: commit on the current branch (`main` by default, or the active topic branch when working on one) and push without opening pull requests, unless the user asks for a PR. Topic branches/worktrees are fine when parallel agent work needs isolation, but landing never requires one.
-- Agents may stage, commit, create and switch local branches, push any branch including `main`, and open or update pull requests when asked. Link pull requests in progress reports when they exist.
+- **Do not push directly to `main` unless explicitly asked.** This is a public repository: work on a topic branch or worktree (or keep changes local for review), and open a pull request or wait for explicit permission before pushing to `main`.
+- Agents may stage, commit, and create/switch local branches. Pushing any branch, pushing to `main`, or opening/merging pull requests requires explicit permission from the user. Link pull requests in progress reports when they exist.
 - Always confirm the current branch (`git rev-parse --abbrev-ref HEAD`) before committing.
 - Destructive git operations (`reset --hard`, `clean -f`, `branch -D`, `push --force`) require explicit permission on ANY branch.
 - `.gitattributes` enforces LF repo / CRLF checkout (`* text=auto eol=crlf`). Use `git add --renormalize .` if diff churns line endings.
@@ -246,7 +249,7 @@ Hotbar, use-item, attack, or inventory modules must follow `packet-and-call-hygi
 ## Agent Workflow
 
 - Keep the README compact. Put detailed module, build and troubleshooting information in the relevant docs and link to it.
-- Check [known bugs](docs/known-bugs.md) for the affected area before changing behavior. Keep unrelated fixes outside the current task.
+- If a local `docs/known-bugs.md` file exists on disk (gitignored, local-only — never commit or push it), check it for the affected area before changing behavior. Keep unrelated fixes outside the current task.
 - If the fundamentals or architecture of the client are bad and can be obviously improved, propose the improvement instead of silently building on top of broken foundations; sometimes a rewrite is more worthwhile than layering fixes on a broken design.
 - Run relevant build command(s) and test suites before finishing.
 - Report exact commands run and results.

@@ -302,7 +302,7 @@ mod tests {
                 capture_target: None,
             },
             host: HostInfoDto {
-                version: "13.1.0".to_owned(),
+                version: "13.0.0".to_owned(),
                 platform: "linuxX11".to_owned(),
                 open_path: true,
                 input_observation: true,

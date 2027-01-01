@@ -156,7 +156,7 @@ Write down which of the three reproduced. "Flags sometimes" is not a finding.
 
 In delegated work the lead runs these checks once on the integrated tree.
 Distinguish static hypotheses, local reproductions and live observations in
-[known bugs](../../../docs/known-bugs.md). Record the tested version and build.
+local `docs/known-bugs.md` (gitignored). Record the tested version and build.
 
 ```bash
 cargo fmt --all -- --check

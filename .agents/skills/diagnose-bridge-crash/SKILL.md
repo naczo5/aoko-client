@@ -29,7 +29,7 @@ Note two log pitfalls before trusting timestamps or timings:
 
 Correlate the loaded DLL, game version and last observed action with the fault.
 Use action history only if the tested build actually provides it. Keep raw dumps,
-tokens and session data out of [known bugs](../../../docs/known-bugs.md).
+tokens and session data out of local `docs/known-bugs.md` (gitignored).
 Record a sanitized frame, reproducer and confidence level there for new findings.
 
 ### Step 2: JVM crash dumps (`hs_err_pid*.log`)
