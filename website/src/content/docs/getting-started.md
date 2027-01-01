@@ -42,7 +42,7 @@ Some modules are version-gated. For example, **Triggerbot**, **AutoTotem**, and 
 5. Select **Connect** at the top right and choose your game window if prompted.
 6. Switch modules on in the list, and set the keys with each module's **Bind** button.
 
-For setup help, open a support ticket on the [Aoko Discord](https://discord.gg/zuPveAbGmV).
+For setup help, open a support ticket on the [Aoko Discord](https://discord.gg/tHyupG5GQm).
 
 :::tip
 Connect while you are already in a world, so that every module starts correctly.

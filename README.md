@@ -1,6 +1,6 @@
 # Aoko Client
 
-[Download Aoko](https://github.com/naczo5/aoko-client/releases) · [Docs](https://naczo5.github.io/aoko-client/getting-started/) · [Join the Aoko Discord](https://discord.gg/zuPveAbGmV)
+[Download Aoko](https://github.com/naczo5/aoko-client/releases) · [Docs](https://naczo5.github.io/aoko-client/getting-started/) · [Join the Aoko Discord](https://discord.gg/tHyupG5GQm)
 
 Aoko is a free open-source Minecraft injectable utility client for Windows and Linux.
 
