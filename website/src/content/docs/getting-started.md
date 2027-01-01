@@ -1,6 +1,6 @@
 ---
 title: Getting started
-description: Download Aoko for Windows or Linux, check Minecraft compatibility, and connect it to your game.
+description: Download the free injectable Aoko client for Windows or Linux, check 1.8.9 and 26.1–26.4.1 compatibility, and connect to OneClient, Lunar Client, Forge or Fabric.
 head:
   - tag: title
     content: Getting started with Aoko | Minecraft Client Setup
