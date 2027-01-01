@@ -6,9 +6,12 @@ on:
     paths:
       - 'website/**'
       - '.github/workflows/docs.yml'
-  # Publishing a release should refresh the changelog page.
+  # Publishing a release should refresh the changelog and download count.
   release:
     types: [published]
+  # Refresh the GitHub Releases download count weekly without creating commits.
+  schedule:
+    - cron: '17 4 * * 1'
   # Allow manual runs from the Actions tab.
   workflow_dispatch:
 
