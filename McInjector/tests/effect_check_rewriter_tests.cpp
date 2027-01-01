@@ -1,4 +1,5 @@
 #include "../src/main/cpp/effect_check_rewriter.h"
+#include "../src/main/cpp/jni_core/calamus_189.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -83,6 +84,42 @@ int main() {
     std::vector<unsigned char> helper = effectrewrite::BuildNativeEffectCheckClass();
     Check(helper.size() > 40 && helper[0] == 0xca && helper[1] == 0xfe,
           "native effect-check helper generated");
+
+    // Calamus gen2 (Ornithe 1.8.9 OneClient). The client renames the declaring class to
+    // net/minecraft/unmapped/C_74425583 and the method to m_27258118, so the MCP name
+    // literals this matcher used to compare against appeared nowhere and the renderer
+    // was retransformed with zero rewrites - which the bridge then reported as
+    // "completed without a rewrite" on every 50 ms tick. The spellings come from
+    // jni_core/calamus_189.h, generated from calamus-intermediary-gen2.
+    calamus189::SetActive(true);
+    std::vector<unsigned char> calamusFixture = BuildFixture(
+        "m_27258118", "net/minecraft/unmapped/C_74425583",
+        "(Lnet/minecraft/unmapped/C_30281404;)Z");
+    effectrewrite::RewriteResult calamus = effectrewrite::RewriteRendererEffectChecks(
+        calamusFixture.data(), calamusFixture.size());
+    Check(calamus.ok && calamus.rewrittenCalls == 1, "Calamus gen2 potion check transformed");
+    Check(Contains(calamus.bytes, "lc/aoko/AntiDebuffRenderHook"),
+          "Calamus gen2 helper owner appended");
+
+    // Detection is what turns the table on; a client it does not describe keeps the
+    // literal comparison, so the MCP fixture still has to match with Calamus active.
+    std::vector<unsigned char> mcpUnderCalamus = BuildFixture(
+        "func_70644_a", "net/minecraft/entity/EntityLivingBase",
+        "(Lnet/minecraft/potion/Potion;)Z");
+    effectrewrite::RewriteResult stillMatches = effectrewrite::RewriteRendererEffectChecks(
+        mcpUnderCalamus.data(), mcpUnderCalamus.size());
+    Check(stillMatches.ok && stillMatches.rewrittenCalls == 1,
+          "MCP potion check still transformed with Calamus active");
+
+    // An unrelated hashed method on the same hashed class stays untouched: the rewrite
+    // is keyed on the member, not on the class.
+    std::vector<unsigned char> calamusOther = BuildFixture(
+        "m_11111111", "net/minecraft/unmapped/C_74425583",
+        "(Lnet/minecraft/unmapped/C_30281404;)Z");
+    effectrewrite::RewriteResult calamusRejected = effectrewrite::RewriteRendererEffectChecks(
+        calamusOther.data(), calamusOther.size());
+    Check(!calamusRejected.ok, "unrelated Calamus method rejected");
+    calamus189::SetActive(false);
 
     std::cout << "effect_check_rewriter_tests: all passed" << std::endl;
     return 0;

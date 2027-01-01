@@ -235,6 +235,38 @@ static void TestNoHistoryStaysUnready()
           "no-history status has no invented damage evidence");
 }
 
+static void TestArmorPointsFromItemKey()
+{
+    const int fullDiamond =
+        ArmorPointsFromItemKey("item.minecraft.diamond_helmet") +
+        ArmorPointsFromItemKey("item.minecraft.diamond_chestplate") +
+        ArmorPointsFromItemKey("item.minecraft.diamond_leggings") +
+        ArmorPointsFromItemKey("item.minecraft.diamond_boots");
+    Check(fullDiamond == 20, "full diamond armor sums to 20 points");
+
+    const int fullIron =
+        ArmorPointsFromItemKey("item.minecraft.iron_helmet") +
+        ArmorPointsFromItemKey("item.minecraft.iron_chestplate") +
+        ArmorPointsFromItemKey("item.minecraft.iron_leggings") +
+        ArmorPointsFromItemKey("item.minecraft.iron_boots");
+    Check(fullIron == 15, "full iron armor sums to 15 points");
+
+    const int fullCopper =
+        ArmorPointsFromItemKey("item.minecraft.copper_helmet") +
+        ArmorPointsFromItemKey("item.minecraft.copper_chestplate") +
+        ArmorPointsFromItemKey("item.minecraft.copper_leggings") +
+        ArmorPointsFromItemKey("item.minecraft.copper_boots");
+    Check(fullCopper == 10, "full copper armor sums to 10 points");
+
+    Check(ArmorPointsFromItemKey("item.minecraft.turtle_helmet") == 2,
+          "turtle helmet yields 2 points");
+    Check(ArmorPointsFromItemKey("item.minecraft.air") == 0,
+          "air yields 0 armor points");
+    Check(ArmorPointsFromItemKey("item.minecraft.diamond_sword") == 0,
+          "non-armor item yields 0 armor points");
+    Check(ArmorPointsFromItemKey("") == 0, "empty item key yields 0 armor points");
+}
+
 int main()
 {
     TestHealthArmorAndClamping();
@@ -244,6 +276,7 @@ int main()
     TestCourseOverridesImmediateState();
     TestEvenStatePredictsWinner();
     TestNoHistoryStaysUnready();
+    TestArmorPointsFromItemKey();
 
     if (g_failures != 0) {
         std::cerr << "fight_status_core_tests: " << g_failures

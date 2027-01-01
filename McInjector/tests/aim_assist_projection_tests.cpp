@@ -162,8 +162,28 @@ static void TestEquivalentBridgeProjectors()
     ExpectNear(legacyY, modernY, 0.001f, "bridge-equivalent y matches");
 }
 
+static void TestAreas() {
+    auto project = [](double x, double y, double, float* sx, float* sy) {
+        *sx = float(x * 100);
+        *sy = float(y * 100);
+        return true;
+    };
+    float x, y;
+    const float expected[] = { 0, 90, 162, 130, 75 };
+    for (int area = 1; area <= 4; ++area) {
+        ExpectTrue(lc::aimassist::SelectClosestBodyPoint(1,0,0,300,200,project,&x,&y,area),
+                   "selected body point projects");
+        ExpectNear(100, x, 0.001f, "fixed body point is centered");
+        ExpectNear(expected[area], y, 0.001f, "fixed body height");
+    }
+    ExpectTrue(lc::aimassist::SelectClosestBodyPoint(1,0,0,300,200,project,&x,&y,5),
+               "inset point projects");
+    ExpectTrue(x > 100 && x < 130, "optimal stays inside the nearest edge");
+}
+
 int main()
 {
+    TestAreas();
     TestSelectsClosestBodySample();
     TestPartialAndCompleteProjectionFailure();
     TestMovingBaseAndViewportScaling();

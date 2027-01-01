@@ -16,6 +16,21 @@ static void ExpectEq(unsigned int expected, unsigned int actual, const char* mes
 
 int main()
 {
+    ExpectEq(5, lc::kAutoMaceIntervalMs, "AutoMace has its own fast cadence");
+    // A worker delayed by other jobs must still see every player tick.
+    for (unsigned int interval : {lc::kAnchorAuraIntervalMs, lc::kAutoCrystalIntervalMs}) {
+        unsigned int last = 0, observations = 0, tick = 0;
+        for (unsigned int ms = 0; ms < 500; ms += 17) {
+            if (!lc::IsTelemetryIntervalDue(ms, last, interval)) continue;
+            last = ms;
+            if (ms / 50 == tick) { ++observations; ++tick; }
+        }
+        ExpectEq(10, observations, "explosive jobs observe all ten player ticks despite jitter");
+    }
+    ExpectEq(0, lc::IsTelemetryIntervalDue(1004, 1000, lc::kAutoMaceIntervalMs) ? 1u : 0u,
+             "AutoMace is not due early");
+    ExpectEq(1, lc::IsTelemetryIntervalDue(1005, 1000, lc::kAutoMaceIntervalMs) ? 1u : 0u,
+             "AutoMace is due at five milliseconds");
     ExpectEq(
         lc::kModernStateNormalIntervalMs,
         lc::ModernStateIntervalMs(false, false, false, false, false, false),
@@ -104,11 +119,11 @@ int main()
     ExpectEq(
         lc::kPlayerOverlayIntervalMs,
         lc::PlayerOverlayIntervalMs(false),
-        "nametag overlay scan stays on the slow overlay interval");
+        "nametag overlay scan uses the independent visual interval");
     ExpectEq(
-        lc::kModuleFastIntervalMs,
+        lc::kPlayerOverlayIntervalMs,
         lc::PlayerOverlayIntervalMs(true),
-        "aim-assist overlay scan uses the fast overlay interval");
+        "aim-assist does not alter the visual overlay interval");
 
     unsigned int withSpeedBridge = lc::kWorkerIdleIntervalMs;
     unsigned int withoutSpeedBridge = lc::kWorkerIdleIntervalMs;

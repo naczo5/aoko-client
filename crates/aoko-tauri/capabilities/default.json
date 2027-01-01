@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The main window's IPC surface: the host's own commands, the core window controls, and the file dialog for account imports.",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:default"]
+}

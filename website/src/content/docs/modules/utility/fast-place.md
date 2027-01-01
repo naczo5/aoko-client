@@ -9,9 +9,10 @@ description: Removes the right-click delay for fast block placement and projecti
 
 ## Version support
 
-1.8.9 · 1.21.x · 26.1 · 26.2 · 26.3
+1.8.9 · 26.1 · 26.2 · 26.3
 
 ## Usage notes
 
 - Greatly speeds up bridging, clutching, and building.
 - Fully compatible with keybind toggles and external profiles.
+- Yields while Auto Rod, ThrowPot, AutoHeal, AutoCrystal, AutoTotem, Block In, Anchor Aura, or Kill Aura auto-block is using the item.

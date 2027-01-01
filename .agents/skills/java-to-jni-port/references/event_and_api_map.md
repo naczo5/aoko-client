@@ -13,8 +13,8 @@ Do not `FindClass` the reference client’s packages inside the game JVM.
 | `PostMotion` | After movement packet | Restore local yaw/pitch before present |
 | `BlockDamage` / `BlockBreak` | Started or finished mining | `objectMouseOver` type BLOCK + `breakingBlock` / LMB; no Java listener |
 | `PacketEvent` (send/receive) | Intercept the netty/send queue | Do not add a send-queue interceptor by default. Owned packets only via premotion or vanilla emission |
-| `Render2D` / `Render3D` | Overlay | ImGui on `wglSwapBuffers` / `vkQueuePresentKHR` (draw-only) |
-| Key / mouse input events | Their input API | C# `InputHooks` / `GetAsyncKeyState` / game keybind fields |
+| `Render2D` / `Render3D` | Overlay | ImGui on `wglSwapBuffers` / `vkQueuePresentKHR` (render only; gameplay writes via tick/premotion/owned worker) |
+| Key / mouse input events | Their input API | Rust input hooks / `GetAsyncKeyState` / game keybind fields |
 
 ---
 

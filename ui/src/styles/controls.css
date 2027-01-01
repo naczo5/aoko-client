@@ -1,0 +1,414 @@
+/* The control set: switch, checkbox, select, segmented, slider, text field, keybind, button.
+ *
+ * Each is a real form element where the platform has one, so the WebView's keyboard handling and
+ * focus ring do the work. Colours come from the palette tokens only. */
+
+/* ---------------------------------------------------------------- switch */
+
+.switch {
+  position: relative;
+  flex: none;
+  border-radius: 999px;
+  background: var(--slider-bg);
+  transition: background var(--base) var(--ease), transform var(--fast) var(--ease);
+}
+
+/* The whole track gives way under the press, then settles: the one bit of feedback a switch can
+ * give before the host answers. */
+.switch:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.switch[data-size='sm'] {
+  width: 30px;
+  height: 18px;
+}
+
+.switch[data-size='lg'] {
+  width: 48px;
+  height: 28px;
+}
+
+.switch__thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(10, 30, 90, 0.35);
+  transform: translate3d(var(--thumb-x, 0), 0, 0);
+  transition:
+    transform var(--base) var(--ease),
+    box-shadow var(--base) var(--ease);
+}
+
+.switch[data-size='lg'] .switch__thumb {
+  width: 22px;
+  height: 22px;
+}
+
+.switch[data-on='true'] {
+  background: var(--accent);
+}
+
+.switch[data-size='sm'][data-on='true'] .switch__thumb {
+  --thumb-x: 12px;
+}
+
+.switch[data-size='lg'][data-on='true'] .switch__thumb {
+  --thumb-x: 20px;
+}
+
+.switch:disabled {
+  opacity: 0.45;
+}
+
+/* ---------------------------------------------------------------- checkbox */
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.check[data-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.check input {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+}
+
+.check__box {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--dim-text);
+  border-radius: 5px;
+  transition:
+    background var(--fast) var(--ease),
+    border-color var(--fast) var(--ease),
+    transform var(--fast) var(--ease);
+}
+
+.check:active .check__box {
+  transform: scale(0.9);
+}
+
+.check__tick {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: var(--accent-text);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+  transform: scale(0.4);
+  transition: opacity var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+
+.check input:checked + .check__box {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.check input:checked + .check__box .check__tick {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.check input:focus-visible + .check__box {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------------------------------------------------------------- select */
+
+.select {
+  position: relative;
+  display: inline-flex;
+  min-width: 140px;
+}
+
+.select[data-disabled='true'] {
+  opacity: 0.5;
+}
+
+.select select {
+  width: 100%;
+  padding: 8px 32px 8px 12px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--inset);
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.select select option {
+  background: var(--panel);
+  color: var(--text);
+}
+
+.select__chevron {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  width: 11px;
+  height: 7px;
+  fill: none;
+  stroke: var(--dim-text);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------- segmented */
+
+.segmented {
+  display: flex;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--inset);
+}
+
+.segmented[data-disabled='true'] {
+  opacity: 0.5;
+}
+
+.segmented button {
+  flex: 1;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 7px;
+  color: var(--dim-text);
+  font-weight: 500;
+  transition:
+    background var(--base) var(--ease),
+    color var(--base) var(--ease),
+    transform var(--fast) var(--ease);
+}
+
+.segmented button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.segmented button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.segmented button[aria-checked='true'] {
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------- slider */
+
+.slider {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.slider[data-disabled='true'] {
+  opacity: 0.5;
+}
+
+.slider__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.slider__label {
+  color: var(--dim-text);
+  font-weight: 500;
+}
+
+.slider__value {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The track is painted by the engine's own pseudo-element, not by the input's background:
+ * WebKit sizes a bare `input[type=range]` to its intrinsic width and ignores a background on the
+ * input, so every engine gets an explicit track, thumb and fill. */
+.slider input[type='range'] {
+  --pct: 0%;
+  width: 100%;
+  min-width: 0;
+  height: 22px;
+  margin: 0;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.slider input[type='range']::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--accent) var(--pct), var(--slider-bg) var(--pct));
+}
+
+.slider input[type='range']::-webkit-slider-thumb {
+  width: 22px;
+  height: 22px;
+  margin-top: -8px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(20, 50, 140, 0.35);
+  appearance: none;
+  -webkit-appearance: none;
+  transition: transform var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
+}
+
+/* The thumb grows as the pointer nears the track and swells while it is held, the managed
+ * `DarkSlider`'s 1.4× grab at a web-sized scale. Scaling about the centre keeps the value under
+ * the pointer honest. */
+.slider input[type='range']:hover::-webkit-slider-thumb {
+  transform: scale(1.06);
+}
+
+.slider input[type='range']:active::-webkit-slider-thumb {
+  transform: scale(1.16);
+  box-shadow: 0 1px 4px rgba(20, 50, 140, 0.35), 0 0 0 6px var(--accent-soft);
+}
+
+.slider input[type='range']:disabled {
+  cursor: default;
+}
+
+/* ---------------------------------------------------------------- text field */
+
+.field {
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: var(--inset);
+  outline: none;
+  transition: border-color var(--base) var(--ease), box-shadow var(--base) var(--ease);
+}
+
+.field::placeholder {
+  color: var(--dim-text);
+}
+
+.field:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.field[data-mono='true'] {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.field:disabled {
+  opacity: 0.5;
+}
+
+/* ---------------------------------------------------------------- keybind */
+
+.keybind {
+  min-width: 36px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--dim-text);
+  font-weight: 500;
+  transition:
+    border-color var(--base) var(--ease),
+    color var(--base) var(--ease),
+    transform var(--fast) var(--ease);
+}
+
+.keybind[data-bound='true'] {
+  color: var(--text);
+}
+
+.keybind:hover:not(:disabled) {
+  border-color: var(--dim-text);
+}
+
+.keybind:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+/* Armed means the next key press is captured, so the button breathes while it waits. It is the
+ * only looping animation in the window and it stops the moment the capture ends. */
+.keybind[data-armed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  animation: keybind-armed 1.6s var(--ease-in-out) infinite;
+}
+
+@keyframes keybind-armed {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--accent-soft);
+  }
+  50% {
+    box-shadow: 0 0 0 4px var(--accent-soft);
+  }
+}
+
+/* ---------------------------------------------------------------- button */
+
+.button {
+  padding: 8px 14px;
+  border-radius: var(--radius);
+  background: var(--inset);
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    filter var(--fast) var(--ease),
+    transform var(--fast) var(--ease),
+    background var(--base) var(--ease);
+}
+
+.button:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.button:active:not(:disabled) {
+  filter: brightness(0.95);
+  transform: translateY(0) scale(0.98);
+}
+
+.button[data-variant='primary'] {
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.button[data-variant='danger'] {
+  color: var(--danger);
+}
+
+.button[data-wide='true'] {
+  width: 100%;
+}
+
+.button:disabled {
+  opacity: 0.45;
+}

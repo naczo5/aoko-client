@@ -7,7 +7,7 @@ The *HUD Editor* lets you reposition and scale aoko's on-screen overlay elements
 
 ## Version support
 
-1.8.9 · 1.21.x · 26.1 · 26.2 · 26.3
+1.8.9 · 26.1 · 26.2 · 26.3
 
 ## Settings
 
@@ -27,8 +27,10 @@ When the HUD Editor is active you can move and scale these elements:
 
 - Each element stores its own position and scale; the layout is saved with your config (see [Profiles & keybinds](/aoko-client/profiles-keybinds/)).
 - Positions and scales are clamped to sane values on load, so an older or hand-edited config can't push an element off-screen.
-- The editor can be toggled with its keybind under the **Keybinds** tab.
+- Set the editor’s keybind on the **HUD Editor** card. Open Minecraft chat to drag the HUD elements.
 
 :::tip
 Set up your layout once and it travels with your saved config.
 :::
+
+You can also move and resize the [Radar](/aoko-client/modules/visual/radar/) panel and each character from [Mascots](/aoko-client/modules/visual/mascots/).

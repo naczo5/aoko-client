@@ -1,0 +1,57 @@
+.tag-scene {
+  position: relative;
+  height: clamp(150px, 26vh, 220px);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: linear-gradient(var(--dim-text), var(--accent) 55%, var(--warn));
+}
+
+.tag-scene__land {
+  width: 100%;
+  height: 100%;
+}
+
+.tag-scene__player {
+  position: absolute;
+  bottom: 8%;
+  left: 46%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.tag-scene__label,
+.tag-scene__vanilla {
+  display: flex;
+  gap: 10px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  font: 600 13px var(--font-mono);
+}
+
+.tag-scene__label {
+  background: color-mix(in srgb, var(--bg) var(--tag-bg-opacity, 100%), transparent);
+}
+
+.tag-scene__vanilla {
+  background: var(--bg);
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.tag-scene__armor {
+  color: var(--accent);
+}
+
+.tag-scene__health {
+  color: var(--danger);
+}
+
+.tag-scene ~ .checks {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  border-top: 1px solid var(--border);
+  padding-top: 22px;
+}

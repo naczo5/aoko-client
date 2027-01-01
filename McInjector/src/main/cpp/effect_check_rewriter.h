@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "jni_core/calamus_189.h"
+
 namespace effectrewrite {
 
 struct RewriteResult {
@@ -31,12 +33,29 @@ inline bool IsLivingEntityEffectCheck(const std::vector<cfinject::detail::CpEntr
     const std::string& owner = Utf8(cp, cp[cls].a);
     const std::string& name = Utf8(cp, cp[nat].a);
     const std::string& desc = Utf8(cp, cp[nat].b);
-    const bool ownerMatch = owner == "net/minecraft/class_1309" ||
-        owner == "net/minecraft/world/entity/LivingEntity" ||
-        owner == "net/minecraft/entity/EntityLivingBase";
-    const bool nameMatch = name == "method_6059" || name == "hasEffect" ||
-        name == "hasStatusEffect" || name == "m_21023_" ||
-        name == "isPotionActive" || name == "func_70644_a";
+    // The spellings below are MCP / Yarn / Mojmap. A Calamus gen2 1.8.9 client
+    // carries neither: EntityLivingBase is net/minecraft/unmapped/C_<hash> and
+    // isPotionActive is m_<hash>, so a strcmp against these literals matched nothing
+    // and the renderer was retransformed with no rewrite. MatchesClass /
+    // MatchesMemberName answer the same question for all three, and are plain
+    // comparisons while calamus189::Active() is false.
+    const char* const owners[] = {
+        "net/minecraft/class_1309",
+        "net/minecraft/world/entity/LivingEntity",
+        "net/minecraft/entity/EntityLivingBase",
+        nullptr
+    };
+    const char* const checks[] = {
+        "method_6059", "hasEffect", "hasStatusEffect",
+        "m_21023_", "isPotionActive", "func_70644_a",
+        nullptr
+    };
+    bool ownerMatch = false;
+    for (int i = 0; owners[i] && !ownerMatch; ++i)
+        ownerMatch = calamus189::MatchesClass(owner.c_str(), owners[i]);
+    bool nameMatch = false;
+    for (int i = 0; checks[i] && !nameMatch; ++i)
+        nameMatch = calamus189::MatchesMemberName(name.c_str(), checks[i], desc.c_str(), true);
     const bool descriptorMatch = desc.size() > 4 && desc[0] == '(' && desc[1] == 'L' &&
         desc.substr(desc.size() - 3) == ";)Z" && desc.find(';') == desc.size() - 3;
     return ownerMatch && nameMatch && descriptorMatch;

@@ -2,7 +2,9 @@
 #include <map>
 #include <string>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <sstream>
 #include "imgui.h"
 
@@ -16,6 +18,10 @@ static const char* ELEM_CHESTESPLIST  = "chestesplist";
 static const char* ELEM_GTBHINT       = "gtbhint";
 static const char* ELEM_NAMETAGS      = "nametags";
 static const char* ELEM_BLOCKESPLIST  = "blockesplist";
+static const char* ELEM_RADAR         = "radar";
+static const char* ELEM_BASEFINDER    = "basefinder";
+static const char* ELEM_MASCOT_AOKO   = "mascotaoko";
+static const char* ELEM_MASCOT_ALICE  = "mascotalice";
 
 struct HudElementLayout {
     float x = 0.0f;     // normalized [0,1]  (synced over the wire)
@@ -47,6 +53,10 @@ struct HudLayout {
         HudElementLayout gb; gb.x=0.500f; gb.y=0.620f; gb.scale=1.0f; gb.movable=true; gb.resizable=true;
         HudElementLayout nt; nt.x=0.000f; nt.y=0.000f; nt.scale=1.0f; nt.movable=false; nt.resizable=true;
         HudElementLayout be; be.x=0.015f; be.y=0.560f; be.scale=1.0f; be.movable=true; be.resizable=true;
+        HudElementLayout rd; rd.x=0.015f; rd.y=0.020f; rd.scale=1.0f; rd.movable=true; rd.resizable=true;
+        HudElementLayout bf; bf.x=0.015f; bf.y=0.400f; bf.scale=1.0f; bf.movable=true; bf.resizable=true;
+        HudElementLayout ma; ma.x=0.020f; ma.y=0.720f; ma.scale=1.0f; ma.movable=true; ma.resizable=true;
+        HudElementLayout mlc; mlc.x=0.880f; mlc.y=0.720f; mlc.scale=1.0f; mlc.movable=true; mlc.resizable=true;
         L.elements[ELEM_MODULELIST]    = ml;
         L.elements[ELEM_CLOSESTPLAYER] = cp;
         L.elements[ELEM_PIXELPARTY]    = pp;
@@ -54,19 +64,54 @@ struct HudLayout {
         L.elements[ELEM_GTBHINT]       = gb;
         L.elements[ELEM_NAMETAGS]      = nt;
         L.elements[ELEM_BLOCKESPLIST]  = be;
+        L.elements[ELEM_RADAR]         = rd;
+        L.elements[ELEM_BASEFINDER]    = bf;
+        L.elements[ELEM_MASCOT_AOKO]   = ma;
+        L.elements[ELEM_MASCOT_ALICE]  = mlc;
         return L;
     }
 };
 
 struct HudEditorState {
+    // Lock contract: callers serialize reads/writes of both HudEditorState and
+    // HudLayout under g_hudEditorMutex (nesting g_configMutex inside it when needed).
     bool active = false;
+    bool directDragActive = false;
     std::string grabbedId;
     enum class Mode { None, Move, Resize } mode = Mode::None;
     ImVec2 grabOffset{0,0};
     float resizeStartMouseX = 0.0f;
     float resizeStartW = 0.0f;
     bool layoutDirty = false;
+    // Set when a serialized hudLayout is sent out; blocks stale in-flight config
+    // pushes from snapping the element back until echoed or the grace window ends.
+    bool layoutEchoPending = false;
+    uint64_t layoutEchoDeadlineMs = 0;
 };
+
+inline uint64_t HudSteadyNowMs() {
+    using namespace std::chrono;
+    return static_cast<uint64_t>(
+        duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
+
+inline bool HudLayoutsNearlyEqual(const HudLayout& a, const HudLayout& b, float eps = 1e-4f) {
+    static const char* ids[] = {
+        ELEM_MODULELIST, ELEM_CLOSESTPLAYER, ELEM_PIXELPARTY,
+        ELEM_CHESTESPLIST, ELEM_GTBHINT, ELEM_NAMETAGS, ELEM_BLOCKESPLIST,
+        ELEM_RADAR, ELEM_BASEFINDER, ELEM_MASCOT_AOKO, ELEM_MASCOT_ALICE, nullptr
+    };
+    for (int i = 0; ids[i]; ++i) {
+        const HudElementLayout ea = a.Resolve(ids[i]);
+        const HudElementLayout eb = b.Resolve(ids[i]);
+        if (std::fabs(ea.x - eb.x) > eps ||
+            std::fabs(ea.y - eb.y) > eps ||
+            std::fabs(ea.scale - eb.scale) > eps) {
+            return false;
+        }
+    }
+    return true;
+}
 
 inline float ClampHudCoord(float v)  { return (std::max)(0.0f, (std::min)(1.0f, v)); }
 inline float ClampHudScale(float v)  { return (std::max)(0.5f, (std::min)(2.0f, (std::isfinite(v) && v > 0.0f) ? v : 1.0f)); }
@@ -125,7 +170,8 @@ inline HudLayout ParseHudLayout(const std::string& fullLine) {
     // For each known element id, find its sub-object
     static const char* ids[] = {
         ELEM_MODULELIST, ELEM_CLOSESTPLAYER, ELEM_PIXELPARTY,
-        ELEM_CHESTESPLIST, ELEM_GTBHINT, ELEM_NAMETAGS, ELEM_BLOCKESPLIST, nullptr
+        ELEM_CHESTESPLIST, ELEM_GTBHINT, ELEM_NAMETAGS, ELEM_BLOCKESPLIST, ELEM_RADAR, ELEM_BASEFINDER,
+        ELEM_MASCOT_AOKO, ELEM_MASCOT_ALICE, nullptr
     };
     for (int i = 0; ids[i]; ++i) {
         std::string idMarker = std::string("\"") + ids[i] + "\":{";
@@ -153,7 +199,8 @@ inline std::string SerializeHudLayout(const HudLayout& L) {
     bool first = true;
     static const char* ids[] = {
         ELEM_MODULELIST, ELEM_CLOSESTPLAYER, ELEM_PIXELPARTY,
-        ELEM_CHESTESPLIST, ELEM_GTBHINT, ELEM_NAMETAGS, ELEM_BLOCKESPLIST, nullptr
+        ELEM_CHESTESPLIST, ELEM_GTBHINT, ELEM_NAMETAGS, ELEM_BLOCKESPLIST, ELEM_RADAR, ELEM_BASEFINDER,
+        ELEM_MASCOT_AOKO, ELEM_MASCOT_ALICE, nullptr
     };
     for (int i = 0; ids[i]; ++i) {
         auto it = L.elements.find(ids[i]);

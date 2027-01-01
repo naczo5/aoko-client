@@ -2,7 +2,7 @@
 name: add-client-module
 description: >-
   Step-by-step workflow for adding or updating a module or setting across the full
-  Aoko stack: ModuleCatalog, WPF UI, Profile, TCP config, string-list capabilities,
+  Aoko stack: module_catalog, UI, Profile, TCP config, string-list capabilities,
   overlay list, keybinds, and native bridges. Use when creating cheats, overlays,
   or utilities. Combat, hotbar, inventory, and JNI-mutation modules must also follow
   packet-and-call-hygiene.
@@ -10,9 +10,10 @@ description: >-
 
 # Adding a Client Module to Aoko
 
-The split C# loader + native bridge means a feature is unfinished until every
-surface `ModuleCatalog` declares is wired. `Aoko.Tests/ModuleRegistrationTests.cs`
-is the contract.
+The Rust host + native bridge means a feature is unfinished until every
+surface `module_catalog` declares is wired. The config-map test in
+`crates/aoko-core/src/config_map.rs` is the contract: every key must have a live
+source, in both directions.
 
 If the module writes held items, uses items, attacks, opens inventories, or
 otherwise mutates gameplay, stop and follow **packet-and-call-hygiene** first
@@ -25,100 +26,113 @@ APIs; do not copy their types into the game JVM.
 
 ---
 
-## 0. Register in `ModuleCatalog` first
+## 0. Register in `module_catalog` first
 
-Canonical file: `Aoko/Core/ModuleCatalog.cs`.
+Canonical file: `crates/aoko-protocol/src/module_catalog.rs`.
 
-1. Add an `Entry` with a stable `Id` (lowercase, matches JSON keys).
-2. Set `RequiredSurfaces` (`KeybindGui`, `KeybindMaps`, `DiscordRpc`,
-   `OverlayList`, `Capability`). Use `StandardSurfaces` unless the module is
-   keybind-only, overlay-only, or similar.
-3. Set `OverlayProbe` to a unique string that must appear in the modern bridge
+1. Add an `Entry` with a stable `id` (lowercase, matches JSON keys).
+2. Set `required_surfaces: Surfaces` (`Surfaces::KEYBIND_GUI`, `KEYBIND_MAPS`,
+   `DISCORD_RPC`, `OVERLAY_LIST`, `CAPABILITY`). Use `STANDARD_SURFACES` unless
+   the module is keybind-only, overlay-only, or similar.
+3. Set `overlay_probe` to a unique string that must appear in the modern bridge
    `pushMod` block (e.g. `"cfg.autoToolEnabled"`).
-4. Mark `DevOnly` or `ManagedOnly` when that is actually true.
+4. Mark `dev_only` or `managed_only` when that is actually true.
 
-Then satisfy every surface the entry requires. Do not start with XAML alone.
+Then satisfy every surface the entry requires. Do not start with the UI alone.
 
 ---
 
 ## 1. Architecture flow
 
 ```
-ModuleCatalog.cs ──> Clicker.cs + Profile.cs
+module_catalog.rs ──> app.rs (controller) + profile.rs
         │
-        ├── MainWindow.xaml (card + keybind button Tag=id)
-        ├── InputHooks.cs (toggle / action binds)
-        └── GameStateClient.cs (config JSON, port 25590)
+        ├── ui/src/data/tabs.ts + ModuleTab.tsx (card + keybind button id)
+        ├── runtime/keys.rs (toggle / action binds)
+        └── config_map.rs (config JSON, port 25590)
                     │
                     ▼
-              BridgeCapabilities.cs  (string sets, not bitflags)
-              bridge_capabilities.h  (LegacyCapabilitiesJson / ModernCapabilitiesJson)
+              bridge_capabilities.h  (string sets, not bitflags)
                     │
-              bridge.cpp / bridge_261.cpp
+              transport/config_parse.* ──> modules/ + modules/overlays/
+                    │                         │
+              bridge.cpp / bridge_261.cpp ──> game/ (GameView, Ownership, mc_189, mc_121*)
                     │
-              inbound state ──> GameState.cs
+              inbound state ──> game-state types in crates/aoko-protocol
 ```
 
 Capabilities are **JSON name lists** (`modules`, `settings`, `state`), duplicated
-in `BridgeCapabilities.ForVersionFallback` and `bridge_capabilities.h`. There are
-no `CAP_*` bitflags.
+in the capability name lists of `crates/aoko-protocol/src/capabilities.rs` and
+`bridge_capabilities.h`. There are no `CAP_*` bitflags.
 
 ---
 
 ## 2. Implementation layers
 
-### Layer 1 — Clicker state (`Aoko/Core/Clicker.cs`)
-Backing field + property that raises `OnPropertyChanged()`. Clamp in the setter.
-If the feature is a C# loop (`SendInput`, aim), add a `CancellationToken` loop.
+### Layer 1 — Controller property (`crates/aoko-core/src/app.rs`)
+The module's property and its switch live with the other controllers. Clamp in the setter.
 
-### Layer 2 — Profile (`Aoko/Core/Profile.cs`)
-Persist to `%AppData%\Aoko\profiles\`. Round-trip in `Aoko.Tests`.
+### Layer 2 — Profile (`crates/aoko-protocol/src/profile.rs`)
+Save/load and the patch key list (`apply_patch`, `patch_keys`). Round-trip in tests.
 
-### Layer 3 — WPF (`Aoko/MainWindow.xaml`)
-Category tab, `DynamicResource` styling, `Mode=TwoWay`,
-`UpdateSourceTrigger=PropertyChanged`. Keybind button on the **module card**
-(`Tag` = catalog id), not a separate keybind page. Gate visibility with
-capabilities / `DevMode` like neighboring modules.
+### Layer 3 — UI (`ui/src`)
+Category card on the tab, controls in `ui/src/views/ModuleTab.tsx` fed from
+`ui/src/data/tabs.ts`. Keybind button on the **module card** (id = catalog id),
+not a separate page. Gate visibility with capabilities like neighboring modules.
 
-### Layer 4 — TCP config (`Aoko/Core/GameStateClient.cs`)
+### Layer 4 — TCP config (`crates/aoko-core/src/config_map.rs`)
 If the bridge or overlay needs the setting, add it to the serialized config
-object. Keep key names stable; `ModuleRegistrationTests` greps this payload.
+object. Keep key names stable; the config-map test greps this payload.
 
 ### Layer 5 — Capabilities
-* `Aoko/Core/BridgeCapabilities.cs` — add the module id and every setting/state
-  field name to the correct version set (legacy vs 1.21/26.x).
-* `McInjector/src/main/cpp/bridge_capabilities.h` — same strings inside
-  `LegacyCapabilitiesJson()` and/or `ModernCapabilitiesJson()`.
+* `crates/aoko-protocol/src/capabilities.rs` and
+  `McInjector/src/main/cpp/bridge_capabilities.h` — add the module id and every
+  setting/state field name to the correct version set (legacy vs 1.21/26.x).
 * Gate UI from the live capabilities payload, not from assumed bit masks.
 
-### Layer 6 — Keybinds (`Aoko/Core/InputHooks.cs`)
-If `KeybindMaps` is set: `ModuleKeys`, profile defaults, and `ToggleModule`.
-Action binds (AutoRod use key) are extra and must not collide with the toggle.
+### Layer 6 — Keybinds (`crates/aoko-core/src/runtime/keys.rs`)
+If the module is keybindable: register the dispatch, profile defaults, and the
+toggle. Action binds (AutoRod, Throwpot, Block In) are extra and must not collide with the toggle.
 
 ### Layer 7 — Overlay list
 Modern (and legacy if advertised) `pushMod` / module-list code must contain the
-catalog `OverlayProbe`. Overlay-only modules still parse config in `ParseConfig()`.
+catalog `overlay_probe`. Overlay-only modules still parse config in
+`transport/config_parse.*` / `ParseConfig()`.
 
 ### Layer 8 — Native bridges
-* 1.8.9: `McInjector/src/main/cpp/bridge.cpp` — `ParseConfig()`, mappings,
-  tick/premotion logic or ImGui overlay.
-* 1.21 / 26.1 / 26.2 / 26.3: `bridge_261.cpp` — Yarn-first then Mojmap arrays.
-* Shared sequencing belongs in a header (`auto_rod_core.h`, `auto_tool_core.h`)
-  plus `McInjector/tests`. Do not fork the lockout rules per bridge.
-* Overlay drawing is draw-only unless the module owns mutation.
+* Shared cross-version modules live in `McInjector/src/main/cpp/modules/` and
+  talk to the game through `game/game_view.h` + `game/bridge_context.h`. Shared
+  overlay drawing lives in `modules/overlays/` and `overlay_ui.h`.
+* Version adapters: `game/mc_189.*` + `bridge.cpp` for 1.8.9, and
+  `game/mc_121*.*` + `bridge_261.cpp` (Yarn-first then Mojmap arrays) for
+  1.21 / 26.x. Modern-only combat/inventory modules (`auto_crystal`,
+  `anchor_aura`, `auto_mace`, `auto_totem`) also live in `modules/`.
+* Shared config parsing, socket transport, and state JSON live in `transport/`.
+* Exclusive resource ownership and lockout rules live in `game/ownership.h`
+  (`lc::game::Ownership`, RAII leases, monotonic tokens). Keep shared module
+  logic in one place rather than forking decision/lockout rules separately per
+  bridge.
+* Add new `.cpp` translation units to `McInjector/build.bat` and/or
+  `McInjector/build_261.bat` (parsed by `scripts/build-release.mjs`), and
+  register new native test suites in `McInjector/run_tests.bat`.
+* Overlay rendering must not bypass ownership when mutating game state.
 * Menu-injection (1.8.9): mappings must recover after injecting on the title screen.
 
 ### Layer 9 — Inbound game state (when the loader needs new JVM fields)
-Bridge JSON → `Aoko/Core/GameState.cs` property + capabilities `state` list +
-parser. Config C#→bridge is not enough for values the overlay/loader reads back.
+Bridge JSON → the game-state types in `crates/aoko-protocol` + capabilities
+`state` list + parser. Config host→bridge is not enough for values the
+overlay/loader reads back.
 
 ### Layer 10 — Tests
-* `Aoko.Tests` and `McInjector\run_tests.bat` for shared native headers.
+* For any gameplay writer follow `gameplay-module-development`. Test observable
+  outcomes (normal use, ownership contention, failed writes, cancellation, and
+  cleanup), alongside registration checks.
+* Native suites run through `McInjector/run_tests.bat` on Windows;
+  `cargo test --workspace` covers the host.
 
 ### Layer 11 — Docs
-User-visible modules: Starlight page, `astro.config.mjs` sidebar, README feature
-line if it is a headline module. Follow **write-docs** (match current GUI; delete
-old mentions instead of documenting removals).
+For user-visible modules, update the Starlight page and the `astro.config.mjs` sidebar.
+Follow **write-docs** for the Aoko site and module guides.
 
 ---
 
@@ -127,18 +141,21 @@ old mentions instead of documenting removals).
 | Kind | Typical work | Extra skill |
 | :--- | :--- | :--- |
 | Overlay / ESP / HUD | ParseConfig + ImGui + WorldToScreen | none |
-| C# input (clicker, aim, SpeedBridge) | Clicker loop + config so the external GUI matches | none unless it also swaps items |
-| Native JNI / packets / hotbar | Both bridges + exclusive-resource lockout | **packet-and-call-hygiene** |
+| Rust input (clicker, aim) | Controller loop + config and fake input tests | **gameplay-module-development** |
+| Native JNI / packets / hotbar / SpeedBridge | Both bridges + exclusive-resource lockout | **packet-and-call-hygiene** |
 | Port from in-JVM Java | Unwrap to vanilla APIs, then pick a row above | **java-to-jni-port** |
 
 ---
 
 ## 4. Verification
 
-```powershell
-.\McInjector\run_tests.bat
-dotnet test .\Aoko.Tests\Aoko.Tests.csproj
-.\McInjector\build.bat
-.\McInjector\build_261.bat
-dotnet build .\Aoko\Aoko.csproj
+In delegated work these commands belong to the lead. Use `multi-agent-orchestration`
+to batch them on the integrated tree.
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+npm --prefix ui run typecheck && npm --prefix ui run build && npm --prefix ui run test:contract
+cargo test -p aoko-tauri --test ipc_contract
 ```

@@ -1,76 +1,61 @@
-# aoko client
+# Aoko Client
 
-[![Release](https://img.shields.io/github/v/release/naczo5/aoko-client?style=flat-square&color=475569&labelColor=1e293b)](https://github.com/naczo5/aoko-client/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/naczo5/aoko-client/total?style=flat-square&color=475569&labelColor=1e293b)](https://github.com/naczo5/aoko-client/releases)
-[![Stars](https://img.shields.io/github/stars/naczo5/aoko-client?style=flat-square&color=475569&labelColor=1e293b&logo=github)](https://github.com/naczo5/aoko-client/stargazers)
-[![License](https://img.shields.io/github/license/naczo5/aoko-client?style=flat-square&color=475569&labelColor=1e293b)](https://github.com/naczo5/aoko-client/blob/main/LICENSE)
+[Download Aoko](https://github.com/naczo5/aoko-client/releases) · [Docs](https://naczo5.github.io/aoko-client/getting-started/) · [Join the Aoko Discord](https://discord.gg/zuPveAbGmV)
 
-**English** | [简体中文](README.zh-CN.md)
+Aoko is a free open-source Minecraft injectable utility client for Windows and Linux.
 
-aoko client is an open-source Windows utility client and external overlay for Lunar Client and Forge/Fabric Minecraft instances.
+## Showcase
 
-# Showcase
-[![Watch the showcase video](website/public/screenshots/thumbnail.png)](https://www.youtube.com/watch?v=eR7QKAWw8D4)
+![Aoko’s desktop GUI showing module settings, search and customization](website/public/screenshots/gui.gif)
+
+[Showcase video (outdated)](https://www.youtube.com/watch?v=eR7QKAWw8D4)
 
 ## Current status
 
-- Supported versions: **26.3**, **26.2**, **26.1**, **1.21.x**, and **1.8.9**.
-- Supported environments: **Lunar Client** as well as **standalone Minecraft instances** (1.8.9 on Forge, modern versions on Fabric).
-- On **modern 26.2+** the game can present via OpenGL or the new **Vulkan** renderer; `bridge_261.dll` auto-detects OpenGL vs Vulkan at runtime and renders the overlay natively on either (kill-switch: set `AOKO_BRIDGE261_VULKAN=0` to force-disable the Vulkan path).
-- The external GUI uses hardware rendering by default; set `AOKO_SOFTWARE_RENDERING=1` to force software rendering (e.g. broken GPU drivers or RDP capture issues).
+- Supported versions: **26.4.1**, **26.3**, **26.2**, **26.1**, and **1.8.9**.
+- Supported environments: **[OneClient](https://github.com/Polyfrost/OneLauncher)**
+- Other clients that may work but aren't officially tested are:
+**Lunar Client**, **Badlion**, **Feather**, **Prism** and **Vanilla** (1.8.9 on Forge or OptiFine, modern versions on Fabric).
 
-## Features (current)
+## Security and antivirus alerts
 
-- Kill Aura (Beta; configurable CPS, attack/swing ranges, FOV, auto-block, smooth rotations)
-- Autoclicker (left/right, CPS range, jitter, block-only options)
-- Aim Assist
-- Triggerbot
-- SpeedBridge
-- Reach and Velocity controls
-- AutoTotem (inventory-only and anarchy modes)
-- Auto Rod (auto/forced hotbar selection, one-use action bind, exact slot restoration)
-- Throwpot (action bind instantly throws the first healing splash potion in your hotbar and restores your slot)
-- AutoHeal (automatically throws a healing splash potion when your health drops below a configurable threshold)
-- AutoTool (weapon swap on hover, optimal tool selection, Bedwars mode)
-- AntiDebuff (hides Blindness/Nausea client-side, plus Darkness on 1.21/26.1/26.2/26.3)
-- Nick Hider (JVMTI-based local name spoofing)
-- Hit Delay Fix (removes 1.8.9 attack cooldown delays)
-- Beta modules (Beta tab, not thoroughly tested): Fast Place, No Hurt Cam, Sprint, TNT Timer, WTap, Jump Reset, Hit Select, Trajectories, Murder Mystery helper, Break Progress
-- Chest Stealer (external cursor-based with menu check)
-- Refill (shift-clicks Instant Health/Regen pots and golden apples into empty hotbar slots while your inventory is open)
-- GTB Helper & Pixel Party Assist
-- Discord Rich Presence
-- Nametags, Closest Player panel, Fight Status, Chest ESP, Block ESP, BedPlates, Fireball Warning
-- In-game HUD Editor & module list styling
-- Per-module keybinds (all unbound by default, configurable in the external GUI)
-- Profiles saved in `%AppData%\Aoko\profiles\`
-- GUI customization (slate palettes, module list style, client watermark)
+When you click **Connect**, Aoko loads a library into Minecraft to read game state and draw the HUD. Aoko also listens for keybinds, and enabled modules can simulate clicks and keystrokes.
 
-## Screenshots
+Process injection and input monitoring can trigger antivirus alerts, including false positives. [Read what Aoko does and what data it handles](docs/client-security.md).
 
-![GUI Showcase GIF](website/public/screenshots/gui.gif)
+**Account privacy.** The account manager supports browser cookie exports and Microsoft refresh tokens. Saved access and refresh tokens are stored **unencrypted** in `accounts.json`. Keep that file and your cookie exports private.
+
+## Modules
+
+- **Combat** — AutoClicker, Right Click, Aim Assist, Triggerbot, Auto Rod, Throwpot, AutoHeal, Hit Delay Fix, Jump Reset
+- **Render** — Nametags, Nick Hider, Fight Status, Chest ESP, Block ESP, BedPlates, Fireball Warning, Closest Player, Radar, Player ESP, Pointers, Fullbright, Freecam, Base Finder, Mascots, Trajectories, TNT Timer, Hit Particles, Jump Circles, Break Progress, HUD Editor, AntiDebuff
+- **Utility** — SpeedBridge, Sprint, GTB Helper, Pixel Party Assist, Chest Stealer, Refill, AutoTool, Block In, Clutch, Panic
+- **Risky** — Backtrack, Reach, Velocity
+
+[Module guides](https://naczo5.github.io/aoko-client/).
+
+## Gameplay
+
 ![Gameplay HUD](website/public/screenshots/gameplay.jpg)
 
 ## Requirements
 
-- Windows 10/11 x64
-- Lunar Client
-- .NET 8 SDK (build only)
-- MinGW-w64 + JDK 17 headers (native build only)
+- Windows 10/11 x64 or [Linux x86_64](docs/linux.md)
+- Minecraft from any environment listed above. No particular launcher is required.
+- Rust 1.100.0 (pinned by `rust-toolchain.toml`) and Node 22 + npm, to build
+- MinGW-w64 + JDK 17 headers, to build the native bridges
 
 ## Quick start
 
-1. Start Lunar Client.
-2. Run `Aoko.exe`.
-3. Click **Inject**.
-4. Use the external GUI.
+1. Download the Windows x64 or Linux x86_64 build from [GitHub Releases](https://github.com/naczo5/aoko-client/releases) and extract the full bundle.
+2. Start Minecraft, then run `Aoko.exe` on Windows or `./Aoko` on Linux from the extracted folder.
+3. Click **Connect** and choose your game window if prompted.
 
-_Inject while in a server or world so modules initialize cleanly._
+_Connect while in a server or world so modules initialize cleanly._
 
-## Install and update with Scoop
+## Install and update Aoko with Scoop
 
-Aoko is distributed through this repository's Scoop bucket. After installing
-[Scoop](https://scoop.sh/), add the bucket and install Aoko:
+After installing [Scoop](https://scoop.sh/), add the bucket and install the stable Windows build.
 
 ```powershell
 scoop bucket add aoko https://github.com/naczo5/aoko-client
@@ -84,75 +69,24 @@ scoop update aoko
 ```
 
 To remove it, run `scoop uninstall aoko`. Scoop updates only the application
-files; your profiles and custom palettes stay in `%AppData%\Aoko`.
+files; your profiles stay in `%AppData%\Aoko`.
 
-## Build
+## Build and test
 
-Run from repository root unless noted.
-
-### Native bridge DLLs
-
-- Build both: `build_dll.bat`
-- Build 26.1 only: `McInjector\build_261.bat`
-- Build 1.8.9 only: `McInjector\build.bat`
-
-### Loader (C#)
-
-- Debug build: `dotnet build Aoko\Aoko.csproj`
-- Release build: `dotnet build -c Release Aoko\Aoko.csproj`
-- Run: `dotnet run --project Aoko\Aoko.csproj`
-- Publish release exe: `build_exe.bat`
-
-### Full release pipeline
-
-- `build_release.bat`
-
-## Tests
-
-- Run C# tests: `dotnet test Aoko.Tests\Aoko.Tests.csproj`
-- Run native harness tests: `McInjector\run_tests.bat`
-
-## Notes on versions
-
-- `bridge_261.dll` is the modern bridge used for both 26.1 and 1.21 injection.
-- `bridge.dll` is used for 1.8.9 injection, sometimes referred to as 'legacy'.
-## Project structure
-
-```text
-aoko/
-|- Aoko/              # WPF loader + external GUI (.NET 8)
-|  |- Core/                    # Clicker, hooks, profile, TCP client
-|  |- MainWindow.xaml(.cs)     # Main UI
-|  |- bridge.dll               # 1.8.9 bridge (legacy)
-|  `- bridge_261.dll           # 26.1 bridge
-|- McInjector/
-|  |- build.bat                # 1.8.9 bridge build (legacy)
-|  |- build_261.bat            # 26.1 bridge build
-|  `- src/main/cpp/            # Native bridge sources
-|- website/                    # Docs site (Astro + Starlight) + landing page in public/
-`- README.md
-```
-
-## Architecture
-
-- The C# loader injects the bridge DLL into Lunar and manages settings/UI.
-- Bridge and loader communicate over TCP (`25590`).
-- Bridge renders overlays through an immediate-mode UI over OpenGL/Vulkan and reads game state via JNI.
-- Input actions are usually sent through Win32 `SendInput`.
-- Bridge capabilities gate version-specific modules and controls.
+See the [build and test instructions](AGENTS.md#build-commands).
 
 ## Contributions
 
 Pull requests are welcome for bug fixes and new modules.
 
-- When reporting bugs on the Issues tab, attach log files from the client directory.
-- New modules should be tested on major/actest servers.
-- Note whether new modules bypass anticheats, or if they are intended for private/anarchy servers.
+- Share only the relevant lines from `logs` after removing personal details and tokens. Never attach `accounts.json`.
 
 ## Support
 
-ETH - `0x04166c3bec4e2e28799AdFa0b336b0159d90c699`
+[Ko-fi](https://ko-fi.com/naczo5) · ETH `0x04166c3bec4e2e28799AdFa0b336b0159d90c699`
 
 ## Third-party assets
 
-- Manrope font (`Aoko/Data/Manrope-Medium.ttf`), SIL Open Font License 1.1. The license text is bundled at `Aoko/Data/Manrope-OFL.md`.
+- Manrope font (`McInjector/assets/Manrope-Medium.ttf`), SIL Open Font License 1.1. The license text
+  is bundled at `McInjector/assets/Manrope-OFL.md`. Both files ship beside the bridge DLLs, which
+  load the face by name; `scripts/package-windows.mjs` copies them into every bundle.

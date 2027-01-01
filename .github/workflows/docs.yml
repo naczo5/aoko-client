@@ -2,7 +2,7 @@ name: Deploy docs site
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main]
     paths:
       - 'website/**'
       - '.github/workflows/docs.yml'
@@ -25,6 +25,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.repository == 'naczo5/aoko-client'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -36,7 +37,7 @@ jobs:
           # never falls back to the cached release list.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          # The Astro project (with the landing page in src/landing.html) lives in website/.
+          # Build the landing page and documentation in website/.
           path: website
           node-version: 22
 

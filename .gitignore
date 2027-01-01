@@ -1,13 +1,3 @@
-# ── C# build outputs ─────────────────────────────────────────────
-Aoko/bin/
-Aoko/obj/
-Aoko/publish/
-Aoko.Tests/bin/
-Aoko.Tests/obj/
-
-# bridge.dll is built from source; don't track the copy inside Aoko
-Aoko/bridge.dll
-
 # ── C++ build outputs ────────────────────────────────────────────
 McInjector/bridge.dll
 McInjector/build/
@@ -18,6 +8,7 @@ McInjector/tests/*.exe
 # ── Logs ─────────────────────────────────────────────────────────
 *.log
 *.txt
+!McInjector/src/main/cpp/imgui/LICENSE.txt
 INJECTION_RESEARCH.md
 UTILITY_CLIENTS.md
 CRASH_LOG_LOCATIONS.md
@@ -35,8 +26,6 @@ CRASH_LOG_LOCATIONS.md
 generate_analysis.py
 *.bat
 !/build_dll.bat
-!/build_exe.bat
-!/build_release.bat
 !/McInjector/build.bat
 !/McInjector/build_261.bat
 !/McInjector/build_121.bat
@@ -50,6 +39,10 @@ generate_analysis.py
 /mappings/
 .kiro
 
+# ── Python ───────────────────────────────────────────────────────
+__pycache__/
+*.pyc
+
 # ── OS ───────────────────────────────────────────────────────────
 Thumbs.db
 Desktop.ini
@@ -61,3 +54,28 @@ Desktop.ini
 # ── Local showcase tooling ───────────────────────────────────────
 # Remotion video project (local-only; generated audio + lockfile noise)
 /motion/
+
+# ── Rust build outputs ───────────────────────────────────────────
+target/
+# `scripts/package-windows.mjs` stages the runnable Windows folder here.
+/dist/
+
+# Internal gate reviews are kept locally as evidence and are not published.
+GATE*.md
+/target
+
+# ── Leftovers and artifact targets ───────────────────────────────
+# The managed host was deleted (MIGRATION_ARCHITECTURE.md §9 trade-off 3). These
+# paths survive on disk as stale C# build output, so they must stay ignored rather
+# than tracked: nothing in them is source.
+/Aoko/
+/Aoko.Tests/
+
+# ── Local design artifacts ───────────────────────────────────────
+# Design mockups, theme screenshot output and the empty root lockfile are
+# local-only; website images live in website/public/ and stay tracked.
+/design/
+/screenshots/
+/package-lock.json
+
+!McInjector/CMakeLists.txt

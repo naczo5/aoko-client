@@ -1,30 +1,27 @@
 ---
 title: Nametags
-description: Enhanced player tags showing health, armor, and held item.
+description: See player names, armor, health and held items above players.
 ---
 
-*Nametags* renders enhanced tags above players, optionally showing their health, armor tier, and currently held item. It can also hide the vanilla nametag.
+**Nametags** shows armor points beside a diamond to the left of the player’s name and health beside a heart to the right. The held item gets a second line when available.
 
 ## Version support
 
-1.8.9 · 1.21.x · 26.1 · 26.2 · 26.3. Note that **Held item** and **Max count** are available only on 1.21.x / 26.1 / 26.2 / 26.3.
+1.8.9 · 26.1 · 26.2 · 26.3
 
 ## Settings
 
-| Setting | Description | Range / Default |
-| ------- | ----------- | --------------- |
-| Show health | Displays each player's health on their tag. | On |
-| Show armor | Displays the player's armor tier. | On |
-| Show held item | Displays the player's currently held item. *(1.21.x / 26.1 / 26.2 / 26.3 only)* | On |
-| Hide vanilla | Hides the default game nametag so only the enhanced tag shows. | Off |
-| Max count | Maximum number of player tags rendered at once. *(1.21.x / 26.1 / 26.2 / 26.3 only)* | `1`–`20` / `8` |
+| Setting | Description | Default |
+| ------- | ----------- | ------- |
+| Show Health | Show health points. Low health appears in red. | On |
+| Show Armor | Show available armor points. | On |
+| Show Item | Include the held item when available. | On |
+| Hide vanilla tags | Hide the game’s own nametags while Nametags is on. | Off |
+| Scan Range | Look for players within 1 to 8 chunks. | 4 chunks |
 
-## Usage notes
+## Preview and health display
 
-- Tags are drawn as overlays through the bridge and follow players on screen.
-- **Max count** limits how many of the nearest players get tags, keeping the overlay readable in crowds.
-- The nametag overlay can be repositioned with the [HUD Editor](/aoko-client/modules/visual/hud-editor/).
-
-:::tip
-Turn on **Hide vanilla** to avoid double tags stacking on top of each other.
-:::
+- **Background Opacity** (`0`–`100%`, default `100%`) fades only the backdrop while keeping text and icons opaque.
+- A live **Nametags** sample preview under **Render → Nametags** lets you adjust settings without a game connection.
+- Uses scoreboard display health when available.
+- Uses frame-synced `partialTicks` interpolation on 1.8.9 (replacing the older screen-space lag smoothing) and 50 ms linear interpolation between worker samples on 26.x.

@@ -19,6 +19,7 @@ struct AutoToolConfig {
 
 struct AutoToolState {
     int                originalSlot       = -1;
+    int                swappedSlot        = -1;
     bool               swapped            = false;
     bool               swapPending        = false;
     unsigned long long swapTimerMs        = 0;
@@ -28,6 +29,7 @@ struct AutoToolState {
 
     void Reset() {
         originalSlot      = -1;
+        swappedSlot       = -1;
         swapped           = false;
         swapPending       = false;
         swapTimerMs       = 0;
@@ -83,6 +85,26 @@ inline AutoToolAction UpdateAutoToolState(
         return { false, -1 };
     }
 
+    // A manual slot change ends AutoTool's ownership. Without this, the pending
+    // swap-back later yanks the hotbar away from the slot the player chose.
+    if (state.swapped && state.swappedSlot >= 0 &&
+        state.swappedSlot != input.currentSlot && !state.swapPending) {
+        state.originalSlot = -1;
+        state.swappedSlot = -1;
+        state.swapped = false;
+        state.swapBackPending = false;
+    }
+
+    // With Swap back off the swap is complete once we are on the tool slot.
+    // Keeping `swapped` latched made every other hotbar owner think AutoTool
+    // was still mid-transaction for the rest of the world.
+    if (state.swapped && !cfg.swapBack && !state.swapPending &&
+        !state.swapBackPending && state.swappedSlot == input.currentSlot) {
+        state.swapped = false;
+        state.originalSlot = -1;
+        // Keep swappedSlot as the last tool slot so held-LMB retargeting stays instant.
+    }
+
     int desiredSlot = -1;
     // Prefer a weapon while an entity is under the crosshair so PvP is not
     // overridden by a block behind / under the opponent.
@@ -121,6 +143,7 @@ inline AutoToolAction UpdateAutoToolState(
                    (input.nowMs - state.swapBackTimerMs >= static_cast<unsigned long long>(cfg.swapBackDelayMs))) {
             int slotToRestore = state.originalSlot;
             state.swapped = false;
+            state.swappedSlot = -1;
             state.swapBackPending = false;
             state.originalSlot = -1;
             state.swapPending = false;
@@ -154,7 +177,8 @@ inline AutoToolAction UpdateAutoToolState(
         }
         // Already mining: retarget as soon as the looked-at block needs a different tool.
         // Waiting on swapToDelay here is what made held-LMB feel like it needed a re-click.
-        if (input.isBlockHit && input.mouseDown && (state.swapped || state.originalSlot != -1)) {
+        if (input.isBlockHit && input.mouseDown &&
+            (state.swapped || state.swappedSlot >= 0 || state.originalSlot != -1)) {
             shouldSwap = true;
         }
         if (shouldSwap) {
@@ -166,6 +190,7 @@ inline AutoToolAction UpdateAutoToolState(
             state.pendingTargetSlot = -1;
             if (target >= 0 && target < kHotbarSlots && target != input.currentSlot) {
                 state.swapped = true;
+                state.swappedSlot = target;
                 return { true, target };
             }
         }

@@ -1,0 +1,19 @@
+/* The stylesheet entry, in cascade order: tokens and reset, the frame, the controls, the pages,
+ * then the overlays built from all of them.
+ *
+ * The fonts are bundled through `@fontsource` (OFL), so the window needs no network and the Tauri
+ * CSP's `default-src 'self'` is satisfied. One sans family for the interface, one mono for code
+ * and address fields. */
+
+@import '@fontsource/instrument-sans/400.css';
+@import '@fontsource/instrument-sans/500.css';
+@import '@fontsource/instrument-sans/600.css';
+@import '@fontsource/instrument-sans/700.css';
+@import '@fontsource-variable/jetbrains-mono';
+
+@import './base.css';
+@import './shell.css';
+@import './controls.css';
+@import './surfaces.css';
+@import './overlays.css';
+@import './nametag.css';

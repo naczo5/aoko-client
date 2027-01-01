@@ -1,0 +1,3 @@
+interface:
+  display_name: "Multi Agent Orchestration"
+  short_description: "Coordinate Aoko agents and serialize builds"

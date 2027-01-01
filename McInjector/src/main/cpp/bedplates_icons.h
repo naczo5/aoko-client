@@ -227,68 +227,6 @@ struct BedPlateIconCache {
     }
 };
 
-// Vape-like plate metrics. Chips are wider than square icons so short labels fit.
-static const float kBedPlateIconSize = 18.0f;
-static const float kBedPlateIconW = 28.0f;
-static const float kBedPlateIconPad = 3.0f;
-static const float kBedPlatePanelPadX = 4.0f;
-static const float kBedPlatePanelPadY = 3.0f;
-
-inline void BedPlateComputePanelSize(int iconCount, bool showDistance, float distTextW,
-                                     float* outW, float* outH, float* outIconsY) {
-    int n = iconCount > 0 ? iconCount : 1;
-    float iconsW = (float)n * kBedPlateIconW + (float)(n - 1) * kBedPlateIconPad;
-    float w = iconsW + kBedPlatePanelPadX * 2.0f;
-    if (showDistance) w = (std::max)(w, distTextW + 10.0f);
-    float h = kBedPlateIconSize + kBedPlatePanelPadY * 2.0f;
-    float iconsY = kBedPlatePanelPadY;
-    if (showDistance) {
-        h += 10.0f;
-        iconsY += 10.0f;
-    }
-    if (outW) *outW = w;
-    if (outH) *outH = h;
-    if (outIconsY) *outIconsY = iconsY;
-}
-
-// Draw a readable block chip: colored face + short label (Gls/Obs/WWl/...).
-// Vape uses real Minecraft item icons via ItemIconRenderer; we cannot safely do
-// ImGui RegisterUserTexture on 26.2 Vulkan (crashes present), so labels replace
-// unreadable procedural "textures".
-inline void BedPlateDrawIcon(ImDrawList* dl, float x, float y, const std::string& rawId) {
-    if (!dl) return;
-    unsigned int packed = BedPlateIconColorForId(rawId);
-    int r = (int)(packed & 0xFF);
-    int g = (int)((packed >> 8) & 0xFF);
-    int b = (int)((packed >> 16) & 0xFF);
-    auto shade = [](int c, int pct) -> int {
-        int v = (c * pct) / 100;
-        if (v < 0) v = 0;
-        if (v > 255) v = 255;
-        return v;
-    };
-    // Luminance for contrasting text.
-    int lum = (r * 299 + g * 587 + b * 114) / 1000;
-    ImU32 face = IM_COL32(r, g, b, 255);
-    ImU32 top = IM_COL32(shade(r, 120), shade(g, 120), shade(b, 120), 255);
-    ImU32 border = IM_COL32(shade(r, 35), shade(g, 35), shade(b, 35), 255);
-    ImU32 textCol = lum > 140 ? IM_COL32(20, 20, 20, 255) : IM_COL32(245, 245, 245, 255);
-    ImU32 textShadow = lum > 140 ? IM_COL32(255, 255, 255, 90) : IM_COL32(0, 0, 0, 160);
-
-    const float w = kBedPlateIconW;
-    const float h = kBedPlateIconSize;
-    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), face, 3.0f);
-    dl->AddRectFilled(ImVec2(x + 1, y + 1), ImVec2(x + w - 1, y + 4), top, 2.0f);
-    dl->AddRect(ImVec2(x, y), ImVec2(x + w, y + h), border, 3.0f, 0, 1.0f);
-
-    std::string label = BedPlateShortLabel(rawId);
-    ImVec2 ts = ImGui::CalcTextSize(label.c_str());
-    float tx = std::floor(x + (w - ts.x) * 0.5f);
-    float ty = std::floor(y + (h - ts.y) * 0.5f + 0.5f);
-    dl->AddText(ImVec2(tx + 1, ty + 1), textShadow, label.c_str());
-    dl->AddText(ImVec2(tx, ty), textCol, label.c_str());
-}
-
 // Load a PNG from the Minecraft jar via ImageIO into an RGBA buffer.
 inline bool BedPlateLoadPngViaImageIO(JNIEnv* env, jobject classLoader, const std::string& path,
                                       std::vector<unsigned char>& outRgba, int* outW, int* outH) {

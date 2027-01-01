@@ -7,7 +7,7 @@ description: World-space fight prediction using effective survivability and rece
 
 ## Version support
 
-1.8.9 · 1.21.x · 26.1 · 26.2 · 26.3
+1.8.9 · 26.1 · 26.2 · 26.3
 
 ## Settings
 
@@ -40,3 +40,8 @@ The prediction combines:
 :::caution
 The overlay does not currently account for wall or depth occlusion, so it may remain visible when the selected player is behind geometry. Health, armor, and damage telemetry depend on version-specific mappings and observations; armor mitigation and the resulting prediction are estimates, not guaranteed outcomes.
 :::
+
+## Health display
+
+- Uses scoreboard display health when available so servers that track HP in below-name or tab-list objectives report accurate numbers.
+- Uses frame-synced `partialTicks` interpolation on 1.8.9 and 50 ms linear interpolation between worker samples on 26.x so the overlay tracks smoothly between game ticks.

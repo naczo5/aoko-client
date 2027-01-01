@@ -2,13 +2,35 @@
 
 #include "auto_rod_core.h"
 
-// Throwpot: keybind-triggered one-shot action that swaps to a healing splash
-// potion in the hotbar, throws it via the physical use input, and restores
-// the original slot. Slot selection + tick pacing reuse the AutoRod helpers;
-// this namespace only adds the potion-specific selection rule.
+#include <cmath>
+
 namespace throwpot {
 
-// Fixed restore delay after the throw (ticks), mirroring AutoRod's default.
+enum Mode { Single = 0, Efficient = 1, TopOff = 2 };
+static const int kConfirmationTicks = 8;
+static const int kMinimumIntervalTicks = 4;
+
+// Healing I and II give 4 and 8 HP. Taking the largest dose that fits
+// maximizes useful healing and breaks ties in favor of fewer splashes.
+// Top off allows the smallest available finishing dose if needed.
+inline int SelectDose(const int hp[autorod::kHotbarSlots], float missing, int mode) {
+    if (!hp || !std::isfinite(missing) || missing <= 0 ||
+        (mode != Efficient && mode != TopOff)) return autorod::kInvalidSlot;
+    int normal = -1;
+    int strong = -1;
+    for (int i = 0; i < autorod::kHotbarSlots; ++i) {
+        if (hp[i] == 4 && normal < 0) normal = i;
+        if (hp[i] == 8 && strong < 0) strong = i;
+    }
+    if (mode == TopOff) {
+        if (missing <= 4 && normal >= 0) return normal;
+        return strong >= 0 ? strong : normal;
+    }
+    if (missing >= 8 && strong >= 0) return strong;
+    return missing >= 4 ? normal : autorod::kInvalidSlot;
+}
+
+// Fixed restore delay for the final throw.
 static const int kUseToRestoreTicks = autorod::kUseToRestoreTicks;
 
 inline bool HasElapsedTicks(int currentTick, int phaseStartTick, int requiredTicks)
@@ -26,7 +48,7 @@ inline int SelectPotSlot(const bool potSlots[autorod::kHotbarSlots])
     return autorod::kInvalidSlot;
 }
 
-// AutoHeal only throws while the player is already looking steeply down so the
+// AutoHeal and multi-potion modes require a steep downward pitch so the
 // splash lands at their own feet instead of flying toward an opponent.
 // Minecraft pitch is positive when looking down.
 static const float kMinDownwardPitch = 75.0f;

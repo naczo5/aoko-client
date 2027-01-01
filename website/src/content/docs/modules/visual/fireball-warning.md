@@ -7,7 +7,7 @@ description: Warns when a nearby player holds a fireball, with box, arrow, and s
 
 ## Version support
 
-1.8.9 · 1.21.x · 26.1 · 26.2 · 26.3
+1.8.9 · 26.1 · 26.2 · 26.3
 
 ## Settings
 
@@ -22,4 +22,12 @@ description: Warns when a nearby player holds a fireball, with box, arrow, and s
 
 - Detection is read-only: it inspects held-item names, never swaps slots or sends packets.
 - Works through the existing player overlay scan, so no extra range setting is needed.
-- Keybindable directly from the module card in the external GUI.
+- Keybindable from its page in the GUI.
+
+## Box style
+
+| Setting | Description | Default |
+| ------- | ----------- | ------- |
+| 3D box | Switches between a 2D screen-space box and a 3D world-space wireframe box when **Box warning** is enabled. | Off |
+
+When **Box warning** is enabled, the active [module list](/aoko-client/modules/visual/module-list/) displays a `2D` or `3D` tag next to Fireball Warning.

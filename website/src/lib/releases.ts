@@ -1,24 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createMarkdownProcessor } from '@astrojs/markdown-remark';
+import { REPO_SLUG } from './links.mjs';
 
-const OWNER = 'naczo5';
-const REPO = 'aoko-client';
-const REPO_URL = `https://github.com/${OWNER}/${REPO}`;
-const RELEASES_URL = `https://api.github.com/repos/${OWNER}/${REPO}/releases?per_page=100`;
+const RELEASES_URL = `https://api.github.com/repos/${REPO_SLUG}/releases?per_page=100`;
 const CACHE_FILE = path.resolve('.releases-cache.json');
 
-const LATEST_FALLBACK = 'latest (main)';
-
 export interface Release {
-	tag: string;
-	version: string;
 	title: string;
 	url: string;
 	publishedAt: string | null;
 	prerelease: boolean;
 	latest: boolean;
 	notesHtml: string;
+	downloads: number;
 }
 
 interface GitHubRelease {
@@ -30,6 +25,7 @@ interface GitHubRelease {
 	prerelease: boolean;
 	created_at: string;
 	published_at: string | null;
+	assets?: { name: string; download_count: number }[];
 }
 
 function readCache(): GitHubRelease[] | null {
@@ -58,19 +54,23 @@ async function fetchFromApi(): Promise<GitHubRelease[] | null> {
 	const token = process.env.GITHUB_TOKEN;
 	if (token) headers.Authorization = `Bearer ${token}`;
 
-	const response = await fetch(RELEASES_URL, { headers });
-	if (!response.ok) {
-		console.warn(`[releases] GitHub API responded ${response.status} ${response.statusText}.`);
-		return null;
-	}
+	const releases: GitHubRelease[] = [];
+	for (let page = 1; ; page++) {
+		const response = await fetch(`${RELEASES_URL}&page=${page}`, { headers });
+		if (!response.ok) {
+			console.warn(`[releases] GitHub API responded ${response.status} ${response.statusText}.`);
+			return null;
+		}
 
-	const payload: unknown = await response.json();
-	if (!Array.isArray(payload)) {
-		console.warn('[releases] GitHub API returned an unexpected payload.');
-		return null;
-	}
+		const payload: unknown = await response.json();
+		if (!Array.isArray(payload)) {
+			console.warn('[releases] GitHub API returned an unexpected payload.');
+			return null;
+		}
 
-	return payload as GitHubRelease[];
+		releases.push(...(payload as GitHubRelease[]));
+		if (!response.headers.get('link')?.includes('rel="next"')) return releases;
+	}
 }
 
 const COMPARE_LINK_LINE = /^\s*\*\*Full Changelog\*\*:.*$/i;
@@ -93,7 +93,6 @@ function toTimestamp(release: GitHubRelease): number {
 
 let pending: Promise<Release[]> | undefined;
 
-// Both the changelog page and the landing page read releases, so fetch once per build.
 export function getReleases(): Promise<Release[]> {
 	pending ??= loadReleases();
 	return pending;
@@ -128,25 +127,29 @@ async function loadReleases(): Promise<Release[]> {
 	for (const release of published) {
 		const notes = stripCompareLink(release.body ?? '');
 		releases.push({
-			tag: release.tag_name,
-			version: release.tag_name.replace(/^v/, ''),
 			title: release.name?.trim() || release.tag_name,
 			url: release.html_url,
 			publishedAt: release.published_at,
 			prerelease: release.prerelease,
 			latest: release.tag_name === latestTag,
 			notesHtml: notes ? (await markdown.render(notes)).code : '',
+			downloads: (release.assets ?? [])
+				.filter((asset) =>
+					/^(?:aoko(?:[-_]v[\d.]+)?|aoko-v[\d.]+(?:-beta)?-windows)\.zip$/i.test(asset.name)
+					|| /^aoko-v[\d.]+(?:-beta)?-linux\.tar\.gz$/i.test(asset.name),
+				)
+				.reduce((total, asset) => total + asset.download_count, 0),
 		});
 	}
 
 	return releases;
 }
 
-export function latestVersionLabel(releases: Release[]): string {
-	const latest = releases.find((release) => release.latest);
-	if (!latest) return LATEST_FALLBACK;
-	const safe = latest.version.replace(/[^\w.+-]/g, '');
-	return safe ? `v${safe}` : LATEST_FALLBACK;
+export function downloadCountLabel(releases: Release[]): string | null {
+	const total = releases.reduce((sum, release) => sum + release.downloads, 0);
+	if (total === 0) return null;
+	if (total < 1000) return String(total);
+	return `${Math.floor(total / 100) / 10}k+`;
 }
 
 export function formatReleaseDate(iso: string | null): string {
@@ -160,5 +163,3 @@ export function formatReleaseDate(iso: string | null): string {
 		timeZone: 'UTC',
 	}).format(date);
 }
-
-export { REPO_URL };

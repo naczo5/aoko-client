@@ -82,7 +82,16 @@ if ($ArchivePath) {
         # Windows-created ZIPs use backslashes while the GitHub runner is Linux.
         # ZIP entry separators are logically equivalent for the packaged files.
         $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
-        foreach ($requiredEntry in 'Aoko.exe', 'bridge.dll', 'bridge_261.dll', 'Data/gtb_wordlist.js', 'Data/minecraftia.ttf') {
+        $requiredEntries = @('Aoko.exe', 'bridge.dll', 'bridge_261.dll')
+        # Older public releases ship their runtime data separately. The current
+        # executable embeds that data and the bridges need the Manrope files.
+        if ($entries -contains 'Data/gtb_wordlist.js' -or $entries -contains 'Data/minecraftia.ttf') {
+            $requiredEntries += @('Data/gtb_wordlist.js', 'Data/minecraftia.ttf')
+        }
+        else {
+            $requiredEntries += @('Manrope-Medium.ttf', 'Manrope-OFL.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md')
+        }
+        foreach ($requiredEntry in $requiredEntries) {
             if ($entries -notcontains $requiredEntry) {
                 throw "Release archive is missing required file '$requiredEntry'."
             }

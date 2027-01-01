@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace fightstatus {
@@ -86,6 +87,55 @@ struct ArmorProfile {
         return result;
     }
 };
+
+// Vanilla armor points from an item translation key (e.g.
+// "item.minecraft.diamond_chestplate"). Used as a fallback when a server
+// (such as a 1.8.9 server via ViaVersion) sends equipped armor items without
+// syncing the modern Attributes.ARMOR attribute.
+inline int ArmorPointsFromItemKey(const std::string& rawKey)
+{
+    if (rawKey.empty()) return 0;
+    std::string key = rawKey;
+    const std::string prefix = "item.minecraft.";
+    if (key.compare(0, prefix.size(), prefix) == 0) {
+        key.erase(0, prefix.size());
+    } else {
+        const std::string shortPrefix = "item.";
+        if (key.compare(0, shortPrefix.size(), shortPrefix) == 0) {
+            key.erase(0, shortPrefix.size());
+        }
+    }
+    if (key == "leather_helmet") return 1;
+    if (key == "leather_chestplate") return 3;
+    if (key == "leather_leggings") return 2;
+    if (key == "leather_boots") return 1;
+    if (key == "chainmail_helmet") return 2;
+    if (key == "chainmail_chestplate") return 5;
+    if (key == "chainmail_leggings") return 4;
+    if (key == "chainmail_boots") return 1;
+    if (key == "golden_helmet") return 2;
+    if (key == "golden_chestplate") return 5;
+    if (key == "golden_leggings") return 3;
+    if (key == "golden_boots") return 1;
+    if (key == "copper_helmet") return 2;
+    if (key == "copper_chestplate") return 4;
+    if (key == "copper_leggings") return 3;
+    if (key == "copper_boots") return 1;
+    if (key == "iron_helmet") return 2;
+    if (key == "iron_chestplate") return 6;
+    if (key == "iron_leggings") return 5;
+    if (key == "iron_boots") return 2;
+    if (key == "diamond_helmet") return 3;
+    if (key == "diamond_chestplate") return 8;
+    if (key == "diamond_leggings") return 6;
+    if (key == "diamond_boots") return 3;
+    if (key == "netherite_helmet") return 3;
+    if (key == "netherite_chestplate") return 8;
+    if (key == "netherite_leggings") return 6;
+    if (key == "netherite_boots") return 3;
+    if (key == "turtle_helmet") return 2;
+    return 0;
+}
 
 struct CombatantTelemetry {
     float health;

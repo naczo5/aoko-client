@@ -43,6 +43,15 @@ static void TestIsBedBlockId() {
     ExpectTrue(IsBedBlockId("BedBlock"), "BedBlock class-ish");
     ExpectTrue(!IsBedBlockId("bedrock"), "bedrock is not a bed");
     ExpectTrue(!IsBedBlockId("red_bed_block"), "suffix must be _bed");
+    ExpectTrue(IsBedBlockId("minecraft:light_blue_bed"), "multiword color");
+    ExpectTrue(!IsBedBlockId("minecraft:flower_bed"), "flower bed id");
+    ExpectTrue(!IsBedBlockId("flowerbed"), "flowerbed id");
+    ExpectTrue(IsBedBlockClassName("net.minecraft.block.BedBlock"), "bed class");
+    ExpectTrue(!IsBedBlockClassName("net.minecraft.block.FlowerBedBlock"), "flower bed class");
+    ExpectTrue(!IsBedBlockClassName("FlowerBed"), "flower bed class suffix");
+    ExpectEqS("Flw", BedPlateShortLabel("flower_bed"), "flower bed chip");
+    ExpectEqS("Flw", BedPlateShortLabel("flowerbed"), "flowerbed chip");
+    ExpectEqS("Bed", BedPlateShortLabel("red_bed"), "bed chip");
     ExpectTrue(!IsIgnorableBedPlateBlockId("wool"), "wool kept");
     ExpectTrue(IsIgnorableBedPlateBlockId("air"), "air ignored");
     ExpectTrue(IsIgnorableBedPlateBlockId("air_name"), "air_name ignored");

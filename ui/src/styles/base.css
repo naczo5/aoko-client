@@ -1,0 +1,145 @@
+/* Base layer: the type, the spacing, the reset.
+ *
+ * Colours come from the palette. `theme/palette.ts` writes them onto `:root` as custom
+ * properties the moment the host's bootstrap lands, so switching theme is one style write. The
+ * values here are only the first-paint fallback, and they are the default dark theme.
+ */
+
+:root {
+  color-scheme: dark;
+
+  --bg: #1e172c;
+  --panel: #2b213a;
+  --slider-bg: #493959;
+  --slider-fg: #ffc092;
+  --accent: #ffc092;
+  --accent-soft: rgba(255, 192, 146, 0.18);
+  --accent-text: #07101f;
+  --text: #fff3e1;
+  --dim-text: #d2c4dc;
+  --tab-selected: #4a3446;
+  --tab-hover: #3b2d46;
+  --inset: #251c33;
+  --border: rgba(255, 243, 225, 0.14);
+  --hairline: rgba(255, 243, 225, 0.08);
+  --wash: rgba(255, 243, 225, 0.05);
+  --danger: #f0816f;
+  --ok: #6fcf9b;
+  --warn: #e0b25a;
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-float: 0 24px 60px rgba(0, 0, 0, 0.6);
+
+  --font-sans: 'Instrument Sans', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'Cascadia Mono', monospace;
+
+  --radius: 8px;
+  --radius-lg: 14px;
+
+  /* Motion. Three lengths, three curves, and nothing else: a control that answers a press uses
+   * `--fast`, something that moves across the window uses `--base`, a whole view arriving uses
+   * `--slow`. All of them are short enough that a click still feels answered instantly, and the
+   * only thing whose size is ever animated is the tab highlight, which floats over the bar and
+   * so re-flows nothing else. */
+  --fast: 120ms;
+  --base: 170ms;
+  --slow: 220ms;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+}
+
+h1,
+h2,
+h3,
+p,
+ul {
+  margin: 0;
+  font-weight: inherit;
+}
+
+ul {
+  padding: 0;
+  list-style: none;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+code,
+.mono {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--slider-bg) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: var(--slider-bg);
+}
+
+/* One switch for the whole window. Everything below is decoration: the row that enters, the pill
+ * that slides, the thumb that travels. A reader who asked for less motion gets the resting state
+ * of each of them, never a slower version of the same movement.
+ *
+ * The pseudo-elements are named as well, because the module list paints its selection marker
+ * there and a rule that only matched the elements would leave that one still easing. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}

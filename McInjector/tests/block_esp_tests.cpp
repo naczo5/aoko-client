@@ -128,6 +128,63 @@ static void TestScreenProjection()
     ExpectTrue(!lc::ConvertNdcProjectionToViewport(NAN, 0.0, 0.0, 1920, 1080, &result), "invalid projection falls back");
 }
 
+static void TestCameraAngleProjection()
+{
+    float x = 0.0f, y = 0.0f;
+
+    // Facing south (+Z): straight ahead is the viewport center.
+    ExpectTrue(lc::ProjectCameraAnglesToViewport(0.0, 0.0, 10.0, 0.0f, 0.0f, 70.0f, 1920, 1080, 0.1f, &x, &y),
+               "angle ahead projects");
+    ExpectNear(960.0f, x, "angle ahead x");
+    ExpectNear(540.0f, y, "angle ahead y");
+
+    // Facing south, east (+X) is screen-left, not mirrored.
+    ExpectTrue(lc::ProjectCameraAnglesToViewport(10.0, 0.0, 10.0, 0.0f, 0.0f, 70.0f, 1920, 1080, 0.1f, &x, &y),
+               "angle east projects");
+    ExpectTrue(x < 960.0f, "east point is left of center");
+    float eastX = x;
+    ExpectTrue(lc::ProjectCameraAnglesToViewport(-10.0, 0.0, 10.0, 0.0f, 0.0f, 70.0f, 1920, 1080, 0.1f, &x, &y),
+               "angle west projects");
+    ExpectTrue(x > 960.0f, "west point is right of center");
+    ExpectNear(1920.0f - eastX, x, "left/right symmetry");
+
+    // World up stays screen-up.
+    ExpectTrue(lc::ProjectCameraAnglesToViewport(0.0, 10.0, 10.0, 0.0f, 0.0f, 70.0f, 1920, 1080, 0.1f, &x, &y),
+               "angle above projects");
+    ExpectTrue(y < 540.0f, "above point is above center");
+
+    // Yaw 90 faces west; north (-Z) is screen-right.
+    ExpectTrue(lc::ProjectCameraAnglesToViewport(-10.0, 0.0, -10.0, 90.0f, 0.0f, 70.0f, 1920, 1080, 0.1f, &x, &y),
+               "angle yaw west projects");
+    ExpectTrue(x > 960.0f, "north is right when facing west");
+
+    // Looking down 30 degrees lifts a horizontal point above center.
+    ExpectTrue(lc::ProjectCameraAnglesToViewport(0.0, 0.0, 10.0, 0.0f, 30.0f, 70.0f, 1920, 1080, 0.1f, &x, &y),
+               "angle pitched down projects");
+    ExpectTrue(y < 540.0f, "level point is above center when looking down");
+
+    // Behind the camera and straight-down pitch stay finite/predictable.
+    ExpectTrue(!lc::ProjectCameraAnglesToViewport(0.0, 0.0, -10.0, 0.0f, 0.0f, 70.0f, 1920, 1080, 0.1f, &x, &y),
+               "point behind camera rejected");
+    ExpectTrue(lc::ProjectCameraAnglesToViewport(0.0, -10.0, 1.0, 0.0f, 90.0f, 70.0f, 1920, 1080, 0.1f, &x, &y),
+               "straight-down pitch projects");
+    ExpectTrue(y < 540.0f, "south point is above center when looking straight down");
+
+    // Angle projection agrees with the matrix pipeline used by the bridge.
+    struct TestMatrix { float m[16]; };
+    TestMatrix view, proj;
+    const float yaw = 37.0f, pitch = -22.0f, fov = 70.0f;
+    lc::BuildCameraViewMatrix(yaw, pitch, view);
+    ExpectTrue(lc::BuildPerspectiveMatrix(fov, 16.0f / 9.0f, 0.05f, 1024.0f, proj), "perspective builds");
+    float mx = 0.0f, my = 0.0f;
+    ExpectTrue(lc::ProjectPointToViewport<float>(4.0, 1.5, 12.0, view, proj, 1920, 1080, 0.1f, &mx, &my),
+               "matrix projection succeeds");
+    ExpectTrue(lc::ProjectCameraAnglesToViewport(4.0, 1.5, 12.0, yaw, pitch, fov, 1920, 1080, 0.1f, &x, &y),
+               "angle projection succeeds");
+    ExpectNear(mx, x, "matrix and angle x agree");
+    ExpectNear(my, y, "matrix and angle y agree");
+}
+
 int main()
 {
     TestNormalizeId();
@@ -136,6 +193,7 @@ int main()
     TestParsesFromQuotedConfigValue();
     TestCapabilitiesAdvertiseBlockEsp();
     TestScreenProjection();
+    TestCameraAngleProjection();
 
     if (g_failures != 0) {
         std::cerr << "Native block-esp tests failed: " << g_failures << std::endl;

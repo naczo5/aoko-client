@@ -63,6 +63,36 @@ int main() {
     std::vector<unsigned char> helper = cfinject::BuildNativeCallbackClass("lc/aoko/NativePacketHook");
     Check(helper.size() > 40 && helper[0] == 0xca && helper[1] == 0xfe, "runtime helper class generated");
 
+    std::vector<unsigned char> walkingFixture = BuildFixture("onUpdateWalkingPlayer", "()V");
+    cfinject::InjectResult walking = cfinject::InjectVoidMethodCallbackAtEntry(
+        walkingFixture.data(), walkingFixture.size(),
+        {"onUpdateWalkingPlayer", "sendMovementPackets", "sendPosition"},
+        "lc/aoko/NativeWalkingHook", "onEntry", "()V");
+    Check(walking.ok && walking.changed, "void walking method transformed");
+    Check(walking.injectedMethods == 1, "one walking method transformed");
+    Check(!walking.bytes.empty() && walking.bytes[0] == 0xca, "walking fixture retains class magic");
+    bool hasVoidInvoke = false;
+    for (size_t i = 0; i + 3 <= walking.bytes.size(); ++i) {
+        if (walking.bytes[i] == 0xb8) { hasVoidInvoke = true; break; }
+    }
+    Check(hasVoidInvoke, "walking injection emits invokestatic");
+    cfinject::InjectResult walkingAgain = cfinject::InjectVoidMethodCallbackAtEntry(
+        walking.bytes.data(), walking.bytes.size(),
+        {"onUpdateWalkingPlayer", "sendMovementPackets", "sendPosition"},
+        "lc/aoko/NativeWalkingHook", "onEntry", "()V");
+    Check(walkingAgain.ok && !walkingAgain.changed, "walking transform is idempotent");
+    Check(walkingAgain.bytes == walking.bytes, "walking idempotent bytes unchanged");
+
+    std::vector<unsigned char> packetAsWalking = BuildFixture("onUpdateWalkingPlayer", "(Ljava/lang/Object;)V");
+    cfinject::InjectResult wrongDesc = cfinject::InjectVoidMethodCallbackAtEntry(
+        packetAsWalking.data(), packetAsWalking.size(),
+        {"onUpdateWalkingPlayer"}, "lc/aoko/NativeWalkingHook", "onEntry", "()V");
+    Check(!wrongDesc.ok, "descriptor with arguments rejected for void walking hook");
+
+    std::vector<unsigned char> walkingHelper = cfinject::BuildNativeCallbackClass(
+        "lc/aoko/NativeWalkingHook", "onEntry", "()V");
+    Check(walkingHelper.size() > 40 && walkingHelper[0] == 0xca, "walking helper class generated");
+
     std::cout << "classfile_entry_injector_tests: all passed" << std::endl;
     return 0;
 }

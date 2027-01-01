@@ -7,7 +7,7 @@ description: Reduces the knockback you take, on separate horizontal and vertical
 
 ## Version support
 
-1.8.9 · 1.21.x · 26.1 · 26.2 · 26.3
+1.8.9 · 26.1 · 26.2 · 26.3
 
 ## Settings
 
@@ -21,6 +21,7 @@ description: Reduces the knockback you take, on separate horizontal and vertical
 
 - Set **Horizontal**/**Vertical** below 100 to take less knockback on that axis; both at 100 leaves knockback unchanged.
 - **Chance** applies the reduction to only a fraction of hits, which looks less consistent than full cancellation.
+- Works alongside No Hurt Cam. The modern bridge captures a pre-hit baseline, waits briefly for a velocity change, and scales only the delta from that baseline instead of your whole motion vector, so walking or sprinting momentum at the moment of a hit is preserved.
 
 :::danger
 Knockback reduction is detectable. Partial values combined with a lower **Chance** are far less obvious than fully cancelling knockback.

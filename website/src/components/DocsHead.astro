@@ -1,0 +1,18 @@
+---
+import config from 'virtual:starlight/user-config';
+import SocialCard from './SocialCard.astro';
+
+const { entry, head, id } = Astro.locals.starlightRoute;
+const { title, description } = entry.data;
+const hasCustomTitle = entry.data.head?.some((tag) => tag.tag === 'title') ?? false;
+const defaultTitle = id?.startsWith('modules/')
+  ? `${title} | Aoko Minecraft Client Docs`
+  : `${title} | Aoko Client Docs`;
+const renderedHead = hasCustomTitle
+  ? head
+  : head.map((item) => (item.tag === 'title' ? { ...item, content: defaultTitle } : item));
+---
+{renderedHead.map(({ tag: Tag, attrs, content }) =>
+  Tag === 'title' ? <title {...attrs}>{content}</title> : <Tag {...attrs} set:html={content} />
+)}
+<SocialCard title={title} description={description || config.description} />

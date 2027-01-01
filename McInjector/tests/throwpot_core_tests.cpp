@@ -21,8 +21,20 @@ int main()
 
     ExpectEq(3, throwpot::SelectPotSlot(pots),
              "selects lowest hotbar slot holding a healing pot");
-    ExpectEq(7, throwpot::SelectPotSlot(pots) + 4 > 0 ? 7 : throwpot::SelectPotSlot(pots),
-             "selection is stable for the same layout");
+    int doses[9] = {0, 4, 0, 8, 8, 0, 0, 0, 0};
+    for (int missing = 0; missing <= 40; ++missing) {
+        const int expected = missing >= 8 ? 3 : missing >= 4 ? 1 : -1;
+        ExpectEq(expected, throwpot::SelectDose(doses, static_cast<float>(missing), throwpot::Efficient),
+                 "largest fully useful dose, first matching slot");
+    }
+    ExpectEq(-1, throwpot::SelectDose(doses, 3.99f, throwpot::Efficient), "fractional deficit never rounds up");
+    ExpectEq(1, throwpot::SelectDose(doses, 7.99f, throwpot::Efficient), "skip excessive strong dose");
+    ExpectEq(1, throwpot::SelectDose(doses, 1, throwpot::TopOff), "smallest finishing dose");
+    ExpectEq(3, throwpot::SelectDose(doses, 5, throwpot::TopOff), "finish in one splash");
+    ExpectEq(-1, throwpot::SelectDose(doses, 0, throwpot::TopOff), "do not top off full health");
+    doses[1] = 0;
+    ExpectEq(-1, throwpot::SelectDose(doses, 7, throwpot::Efficient), "no suitable dose");
+    ExpectEq(3, throwpot::SelectDose(doses, 7, throwpot::TopOff), "opt-in last partial dose");
 
     bool empty[autorod::kHotbarSlots] = {};
     ExpectEq(autorod::kInvalidSlot, throwpot::SelectPotSlot(empty),

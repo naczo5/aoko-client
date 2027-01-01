@@ -1,15 +1,34 @@
 ---
 name: design-aesthetic
 description: >-
-  Visual design, typography, color palette, atmospheric styling, and UI/UX
+  Sundown pixel art for the website and docs. Visual design, typography and UI/UX
   aesthetic rules for Aoko. Covers TYPE-MOON inspired visual novel aesthetics
   (Witch on the Holy Night / Mahoyo, Tsukihime: A piece of blue glass moon),
   deep midnight backdrops, luminous cyan/blue glass, crimson/coral accents,
-  editorial typography, and cinematic motion across the website, docs, WPF GUI,
+  editorial typography, and cinematic motion across the app GUI
   and overlays.
 ---
 
 # Aoko Visual Design Aesthetic
+
+For the website and docs, use the Web Landing Page & Documentation section below. The blue palette, glass effects and control rules apply to the desktop client and overlay.
+
+## 0. Content and Chrome Rules (apply before any styling)
+
+A control panel is read in a glance while a game runs in another window. Every element has to earn its place. These rules win over every aesthetic rule below.
+
+1. **Ask of every line: does the user want to see this, is it worth knowing, does it need a description?** If any answer is no, delete it.
+2. **No subtitles by default.** Tab headers, cards and settings get a label and nothing under it. A description is allowed only when the name cannot say what the control does or when a wrong setting is costly (a risk warning, a destructive action). Aim for fewer than one in ten controls having one. The deleted WPF client had almost none, and that is the bar.
+3. **No eyebrows.** No small label above a title that repeats the title or its category ("CLICKING" over "Combat", "AUTOCLICKER" over "AutoClicker").
+4. **No stat chips or pills.** Do not show module counts, "N on", "42 modules", version strings, addresses, sequence numbers or state age. The connection state to the game appears once, as plain text with a dot, and nowhere else.
+5. **No developer copy in user text.** Never expose implementation facts ("writes one bit of the config frame", "deleted with the GPUI host", "mocked host", "read by the click loop"). A feature that does not exist yet is hidden, not shown with an explanation.
+6. **No duplicated state.** Title bar, rail footer, tab header and dock must not each restate connected, version or count. One place per fact.
+7. **No telemetry footer.** A permanent status bar full of internal counters is a dev tool. Surface a message only when the user can act on it (missing permission, lost link), as a banner that disappears when resolved.
+8. **Sentence case labels.** No uppercase tracked labels, no monospace for labels. Monospace is for code blocks and, if wanted, numeric readouts.
+9. **Values belong inline.** A slider value is plain text next to its label, not a boxed pill. A key bind is plain text. An unset bind shows nothing until hover or focus, not the word "Unbound".
+10. **Pick controls by option count.** Three or fewer options is a segmented control. A dropdown is for long lists.
+11. **Surfaces are earned.** No card inside a card, no border and shadow around every module. Rows with hairline dividers beat boxes for lists.
+12. **Default theme is Sundown.** Keep the plum and peach palette consistent across the desktop and overlay.
 
 ## 1. Core Heritage & Creative Philosophy
 
@@ -101,6 +120,8 @@ MONOSPACE        JetBrains Mono / Fira Code
 
 ### Typographic Rules
 
+**App GUI exception.** Inside the desktop GUI use one sans family, sentence case and normal tracking. A serif brand mark with a tracked mono "CLIENT" beside it reads as templated.
+
 1. **Title Case & Spacing:**
    - Visual Novel Subtitles & Eyebrow Badges: Use wide letter-spacing (`letter-spacing: 0.12em` to `0.25em`), uppercase, font size `0.75rem`–`0.85rem` (e.g. `A PIECE OF BLUE GLASS MOON`, `ARCHITECTURE OVERVIEW`).
    - Brand Logo: Understated lowercase (`aoko` or `aoko client`) with high-contrast serif font weight.
@@ -158,26 +179,17 @@ Layer web pages and visual presentations using depth planes:
 
 ### A. Web Landing Page & Documentation (`website/`)
 
-- **Hero Composition:** Cinematic framing with a celestial moon or starry sky, elegant headline, quick-action CTA button, and terminal preview pill.
-- **Buttons:**
-  - *Primary CTA:* Gradient fill (`linear-gradient(135deg, #7f9eff, #5d80e6)`), dark text (`#050b17`), crisp rounded corners (`8px`), soft luminous shadow (`box-shadow: 0 4px 20px rgba(127, 158, 255, 0.35)`).
-  - *Secondary / Ghost Button:* Transparent fill, border `1px solid var(--line)`, starlight text (`#edf3f7`), subtle blue hover sheen.
-- **Code & Terminal Snippets:**
-  - Mac/terminal header bar with subtle red/yellow/green starlight dots.
-  - Background `rgba(8, 20, 31, 0.92)` with crisp hairline border and starlight prompt markers (`PS C:\>`).
+- **Sundown.** Pair the stepped A and small star in `src/assets/aoko.svg` with the lowercase wordmark. Keep the mark legible at favicon size.
+- **Composition.** Left-align the title and download action against a peach sky. Keep the low pixel sun, lake and pine silhouettes to the right, below the copy on phones. Draw the static landscape with `src/lib/landscape.ts` on resize.
+- **Palette.** Use plum ink (#30203f) on the sky, warm white (#fff2df) on deep plum (#211931), with peach (#ffbf91) and lilac (#d0b4ff) accents. Keep the Starlight light and dark themes readable.
+- **Type.** Use bold, tightly spaced lowercase sans for the wordmark and headline. Use sentence case for actions, plain sans for body copy and monospace for commands.
+- **Downloads.** Link to public GitHub Releases and use the compatibility guide for platform and Minecraft version requirements.
+- **Public site.** Keep the preview, module descriptions, setup, source and changelog current. Check the public release before sharing compatibility claims.
 
-### B. WPF Desktop Loader (`Aoko/App.xaml`, `MainWindow.xaml`)
+### B. Desktop GUI (Tauri `ui/`)
 
-- **Root Window:** `#0A0B0F` solid background with `#12141A` inner card panels.
-- **Accent Theme:** Coral/crimson accent (`#C7625A`) paired with slate-indigo fills (`#181B22`, `#2A2F38`).
-- **Sliders (`DarkSlider`):**
-  - Track: Thin, rounded `#181B22` bar.
-  - Active fill: Accent brush (`#C7625A` or `#7F9EFF`).
-  - Thumb: Sleek vertical pill with subtle drop shadow that scales smoothly on hover/drag (`ScaleX=1.4, ScaleY=1.15`).
-- **Module Switches (`ModuleSwitch`):**
-  - Pill track with smooth spring animation on toggle.
-  - Thumb transitions smoothly to white on active state with accent glow.
-- **Scrollbars:** Ultra-thin (4px) minimalist track with glowing accent thumb (`CornerRadius="2"`, subtle drop shadow).
+- **Accent Theme:** Sundown uses peach and lilac accents on plum surfaces.
+- **Tauri GUI (`ui/`):** top bar with the nine tab names, no sidebar and no footer. Module tabs are a list (name and switch per row) beside a detail pane for the selected module. One sans family (Instrument Sans), sentence case, large slider readouts, segmented controls for three options or fewer. The default palette is `Sundown`. Every built-in palette goes through the same tokens, so any of them works. The connection status in the bar is also the way to pick a game window.
 
 ### C. In-Game Overlay & ImGui HUD (`McInjector/`)
 
@@ -217,7 +229,8 @@ Layer web pages and visual presentations using depth planes:
 2. **Chunky, High-Contrast Borders:** Never use solid 2px+ white or bright colored borders. Always use semi-transparent 1px hairlines (`rgba(142, 177, 204, 0.18)`).
 3. **Over-Cluttered Dashboard Bento Boxes:** Avoid filling every pixel with unrelated stat boxes, arbitrary badges, and decorative fluff. Embrace intentional whitespace.
 4. **Flat Grey-on-Black:** Avoid sterile `#111111` or `#1E1E1E` without depth. Layer rich navy-slate tones and ambient radial lighting.
-5. **Noisy Textures & Heavy Drop Shadows:** Avoid grainy retro noise overlays or harsh solid drop shadows. Use diffused atmospheric ambient shadows.
+5. **Template chrome:** tracked uppercase eyebrows, pill-shaped neon status chips, subtitles that restate the title, monospace micro-labels, `A · B · C` meta strings, and a footer of internal counters.
+6. **Noisy Textures & Heavy Drop Shadows:** Avoid grainy retro noise overlays or harsh solid drop shadows. Use diffused atmospheric ambient shadows.
 
 ---
 
@@ -225,10 +238,11 @@ Layer web pages and visual presentations using depth planes:
 
 When building or reviewing any visual surface in Aoko:
 
-- [ ] **Palette Harmony:** Primary colors adhere to midnight navy (`#050B17`), blue glass (`#7F9EFF`), starlight (`#EDF3F7`), and coral/crimson accents (`#C7625A` / `#F43F5E`).
-- [ ] **Typography:** Display serif or tracked uppercase headers paired with crisp sans body copy.
-- [ ] **Glassmorphism:** Frosted panels use semi-transparency, blur, 1px hairlines, and top specular highlights.
+- [ ] **Section 0 passed:** every line justified, no subtitles or eyebrows, no chips, no developer copy, each fact shown once.
+- [ ] **Palette Harmony:** Use the Sundown colors for the website and docs. Respect the active palette in the app and overlay.
+- [ ] **Typography:** Website: bold sans headline and readable body text. App GUI: one sans family, sentence case.
+- [ ] **Glassmorphism:** Where the design uses frosted panels, use semi-transparency, blur, 1px hairlines, and top specular highlights.
 - [ ] **Contrast & Legibility:** Text is effortlessly legible on dark surfaces without harsh blinding white glare.
 - [ ] **Micro-Interactions:** Hover states and transitions are smooth, tactile, and fast (<250ms).
 - [ ] **Atmospheric Depth:** Backgrounds possess depth (radial light, subtle starlight, moonlight haze).
-- [ ] **Platform Consistency:** Visual identity feels unified across website, docs, WPF GUI, and overlays.
+- [ ] **Platform Consistency:** Website and docs use Sundown. The app and overlays retain their own palette.

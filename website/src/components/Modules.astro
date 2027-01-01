@@ -1,0 +1,516 @@
+---
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+interface ModuleItem {
+  name: string;
+  guide: string;
+  summary: string;
+}
+
+interface ModuleGroup {
+  id: string;
+  name: string;
+  span?: 'wide';
+  items: ModuleItem[];
+}
+
+const groups: ModuleGroup[] = [
+  {
+    id: 'combat',
+    name: 'Combat',
+    items: [
+      { name: 'AutoClicker', guide: 'modules/combat/autoclicker', summary: 'Randomized left-click CPS with chest and block filters.' },
+      { name: 'Right Click', guide: 'modules/combat/autoclicker', summary: 'Hold-to-place right-clicker with configurable speed.' },
+      { name: 'Aim Assist', guide: 'modules/combat/aim-assist', summary: 'Smooth aim pull with target filters and adaptive mode.' },
+      { name: 'Triggerbot', guide: 'modules/combat/triggerbot', summary: 'Cooldown-synced attacks with falling-crit gating.' },
+      { name: 'Auto Rod', guide: 'modules/combat/auto-rod', summary: 'One-press fishing rod cast and automatic weapon return.' },
+      { name: 'Throwpot', guide: 'modules/utility/throwpot', summary: 'Chains healing splash potions and returns your slot.' },
+      { name: 'AutoHeal', guide: 'modules/utility/autoheal', summary: 'Triggers healing potions below your health threshold.' },
+      { name: 'Hit Delay Fix', guide: 'modules/utility/hit-delay-fix', summary: 'Removes the 1.8.9 client miss penalty without packets.' },
+      { name: 'Jump Reset', guide: 'modules/beta/jump-reset', summary: 'Jumps on knockback ticks with randomized delay and hold filters.' },
+    ],
+  },
+  {
+    id: 'utility',
+    name: 'Utility',
+    items: [
+      { name: 'SpeedBridge', guide: 'modules/movement/speedbridge', summary: 'Edge-sneak bridging assist with timing and condition gates.' },
+      { name: 'Sprint', guide: 'modules/movement/sprint', summary: 'Keeps sprint active automatically while moving forward.' },
+      { name: 'Discord Rich Presence', guide: 'integration/discord-rpc', summary: 'Shows your active client status on Discord.' },
+      { name: 'GTB Helper', guide: 'modules/utility/gtb-helper', summary: 'Solves Hypixel Guess The Build hints in real time.' },
+      { name: 'Pixel Party Assist', guide: 'modules/movement/pixelparty-assist', summary: 'Highlights the nearest matching floor color.' },
+      { name: 'Chest Stealer', guide: 'modules/utility/chest-stealer', summary: 'Loots open chests with configurable human delays.' },
+      { name: 'Refill', guide: 'modules/utility/refill', summary: 'Moves potions and gapples into open hotbar slots.' },
+      { name: 'AutoTool', guide: 'modules/utility/auto-tool', summary: 'Switches to the fastest hotbar tool when mining.' },
+      { name: 'Block In', guide: 'modules/utility/block-in', summary: 'Places quick cover around you from your hotbar.' },
+      { name: 'Clutch', guide: 'modules/utility/clutch', summary: 'Places a block against a ledge to catch a fall.' },
+      { name: 'Panic', guide: 'panic', summary: 'Disables every module and closes the app in one bind.' },
+    ],
+  },
+  {
+    id: 'render',
+    name: 'Render',
+    span: 'wide',
+    items: [
+      { name: 'Nametags', guide: 'modules/visual/nametags', summary: 'Armor, health, held items and live opacity preview.' },
+      { name: 'Nick Hider', guide: 'modules/utility/nick-hider', summary: 'Replaces your username across HUD overlays.' },
+      { name: 'Fight Status', guide: 'modules/visual/fight-status', summary: 'Live fight advantage meter beside your opponent.' },
+      { name: 'Chest ESP', guide: 'modules/visual/chest-esp', summary: '2D or 3D outlines on chests and storage containers.' },
+      { name: 'Block ESP', guide: 'modules/visual/block-esp', summary: 'Highlights chosen ore and block types through walls.' },
+      { name: 'BedPlates', guide: 'modules/visual/bedplates', summary: 'Shows defense layers around Bedwars beds.' },
+      { name: 'Fireball Warning', guide: 'modules/visual/fireball-warning', summary: 'Alerts when a nearby player aims a fireball.' },
+      { name: 'Closest Player', guide: 'modules/visual/closest-player', summary: 'HUD card tracking target distance, health and gear.' },
+      { name: 'Radar', guide: 'modules/visual/radar', summary: 'Top-down minimap showing nearby players.' },
+      { name: 'Player ESP', guide: 'modules/visual/player-esp', summary: '2D and 3D bounding boxes with health bars.' },
+      { name: 'Pointers', guide: 'modules/visual/pointers', summary: 'Directional arrows around your crosshair for off-screen players.' },
+      { name: 'Fullbright', guide: 'modules/visual/fullbright', summary: 'Brightens caves and night, restoring gamma on exit.' },
+      { name: 'Freecam', guide: 'modules/visual/freecam', summary: 'Detaches the camera locally to scout terrain.' },
+      { name: 'Base Finder', guide: 'modules/visual/base-finder', summary: 'Clusters player storage in loaded chunks with tracers.' },
+      { name: 'Mascots', guide: 'modules/visual/mascots', summary: 'Animated HUD characters that react to your movement.' },
+      { name: 'Trajectories', guide: 'modules/beta/trajectories', summary: 'Predicts bow, pearl and potion flight arcs with impact rings.' },
+      { name: 'TNT Timer', guide: 'modules/visual/tnt-timer', summary: 'Shrinking fuse countdown ring above primed TNT.' },
+      { name: 'Hit Particles', guide: 'modules/visual/hit-particles', summary: 'Spawns stars, sparks or rings when hits land.' },
+      { name: 'Jump Circles', guide: 'modules/visual/jump-circles', summary: 'Leaves fading rings on the ground where you jump.' },
+      { name: 'Break Progress', guide: 'modules/beta/break-progress', summary: 'Displays mining percentage over blocks being broken.' },
+      { name: 'Module List', guide: 'modules/visual/module-list', summary: 'Eight HUD styles with live tags and optional motion.' },
+      { name: 'HUD Editor', guide: 'modules/visual/hud-editor', summary: 'Drag and scale every HUD panel directly in-game.' },
+      { name: 'AntiDebuff', guide: 'modules/utility/antidebuff', summary: 'Clears blindness, nausea and darkness screen effects.' },
+    ],
+  },
+  {
+    id: 'risky',
+    name: 'Risky',
+    items: [
+      { name: 'Backtrack', guide: 'modules/combat/backtrack', summary: 'Delays target movement packets briefly during combat.' },
+      { name: 'Reach', guide: 'modules/combat/reach', summary: 'Extends melee attack reach within configurable limits.' },
+      { name: 'Velocity', guide: 'modules/combat/velocity', summary: 'Reduces horizontal and vertical knockback taken.' },
+    ],
+  },
+  {
+    id: 'beta',
+    name: 'Beta',
+    items: [
+      { name: 'AutoTotem', guide: 'modules/combat/autototem', summary: 'Refills your offhand totem on 26.x with Legit or Packet swaps.' },
+      { name: 'AutoMace', guide: 'modules/combat/auto-mace', summary: 'Triggers smash attacks while falling on modern versions.' },
+      { name: 'Hit Select', guide: 'modules/beta/hit-select', summary: 'Holds swings while the target is still invulnerable.' },
+      { name: 'WTap', guide: 'modules/combat/wtap', summary: 'Resets sprint on hit to keep knockback high.' },
+      { name: 'Murder Mystery', guide: 'modules/beta/murder-mystery', summary: 'Tags murderers and bow holders in Hypixel Murder Mystery.' },
+      { name: 'No Hurt Cam', guide: 'modules/visual/no-hurt-cam', summary: 'Stops camera shake when you take damage.' },
+      { name: 'Fast Place', guide: 'modules/utility/fast-place', summary: 'Reduces right-click placement cooldown.' },
+      { name: 'No Jump Delay', guide: 'modules/beta/no-jump-delay', summary: 'Removes the delay between consecutive jumps.' },
+    ],
+  },
+];
+
+const tabOrder = ['combat', 'render', 'utility', 'risky', 'beta'];
+const tabGroups = tabOrder
+  .map((id) => groups.find((group) => group.id === id))
+  .filter((group): group is ModuleGroup => Boolean(group));
+const totalCount = groups.reduce((sum, group) => sum + group.items.length, 0);
+---
+<section id="modules" class="modules-section" data-reveal>
+  <div class="wrap">
+    <div class="modules-head">
+      <div>
+        <h2>Modules</h2>
+        <p>Click any module to open its guide and settings.</p>
+      </div>
+      <label class="module-search">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
+          <circle cx="7" cy="7" r="4.8" />
+          <path d="m10.8 10.8 3.6 3.6" stroke-linecap="round" />
+        </svg>
+        <input
+          id="module-filter"
+          type="search"
+          placeholder={`Filter ${totalCount} modules...`}
+          autocomplete="off"
+          aria-label="Filter modules by name or description"
+        />
+        <kbd aria-hidden="true">/</kbd>
+      </label>
+    </div>
+
+    <div class="tab-bar" role="tablist" aria-label="Module categories">
+      <button type="button" role="tab" class="tab active" data-tab="all" aria-selected="true">
+        All <span class="count">{totalCount}</span>
+      </button>
+      {tabGroups.map((group) => (
+        <button type="button" role="tab" class="tab" data-tab={group.id} aria-selected="false">
+          {group.name} <span class="count">{group.items.length}</span>
+        </button>
+      ))}
+    </div>
+
+    <div class="groups-grid" data-view="all">
+      {groups.map((group) => (
+        <div
+          class:list={['group-panel', { wide: group.span === 'wide', beta: group.id === 'beta' }]}
+          data-group={group.id}
+        >
+          <div class="group-head">
+            <h3>{group.name}</h3>
+            <span class="group-count">{group.items.length}</span>
+          </div>
+          <ul class="module-list">
+            {group.items.map((item) => (
+              <li
+                data-module-item
+                data-search={`${item.name} ${item.summary} ${group.name}`.toLowerCase()}
+              >
+                <a class="module-card" href={`${base}/${item.guide}/`}>
+                  <span class="module-top">
+                    <span class="module-name">{item.name}</span>
+                    <span class="module-arrow" aria-hidden="true">↗</span>
+                  </span>
+                  <span class="module-summary">{item.summary}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+
+    <div class="empty-state" hidden>
+      <p>No modules match <strong id="empty-query"></strong>.</p>
+      <button type="button" id="reset-filter">Show all modules</button>
+    </div>
+  </div>
+</section>
+
+<script>
+  const section = document.querySelector<HTMLElement>('#modules');
+  const grid = section?.querySelector<HTMLElement>('.groups-grid');
+  const tabs = Array.from(section?.querySelectorAll<HTMLButtonElement>('[data-tab]') ?? []);
+  const panels = Array.from(section?.querySelectorAll<HTMLElement>('[data-group]') ?? []);
+  const input = section?.querySelector<HTMLInputElement>('#module-filter');
+  const emptyState = section?.querySelector<HTMLElement>('.empty-state');
+  const emptyQuery = section?.querySelector<HTMLElement>('#empty-query');
+  const resetButton = section?.querySelector<HTMLButtonElement>('#reset-filter');
+
+  let activeTab = 'all';
+
+  function updateModules() {
+    const query = (input?.value ?? '').trim().toLowerCase();
+    const focusedView = activeTab !== 'all' || query.length > 0;
+    if (grid) grid.dataset.view = focusedView ? 'focused' : 'all';
+
+    let visibleTotal = 0;
+
+    for (const panel of panels) {
+      const groupId = panel.dataset.group ?? '';
+      const tabMatches = activeTab === 'all' || groupId === activeTab;
+      let groupVisible = 0;
+
+      const items = panel.querySelectorAll<HTMLLIElement>('[data-module-item]');
+      for (const item of items) {
+        const hay = item.dataset.search ?? '';
+        const matches = tabMatches && (!query || hay.includes(query));
+        item.hidden = !matches;
+        if (matches) groupVisible++;
+      }
+
+      panel.hidden = groupVisible === 0;
+      visibleTotal += groupVisible;
+    }
+
+    if (emptyState) emptyState.hidden = visibleTotal > 0;
+    if (emptyQuery) emptyQuery.textContent = input?.value.trim() ?? '';
+  }
+
+  for (const tab of tabs) {
+    tab.addEventListener('click', () => {
+      activeTab = tab.dataset.tab ?? 'all';
+      for (const other of tabs) {
+        const selected = other === tab;
+        other.classList.toggle('active', selected);
+        other.setAttribute('aria-selected', String(selected));
+      }
+      updateModules();
+    });
+  }
+
+  input?.addEventListener('input', updateModules);
+
+  resetButton?.addEventListener('click', () => {
+    if (input) input.value = '';
+    activeTab = 'all';
+    for (const tab of tabs) {
+      const selected = tab.dataset.tab === 'all';
+      tab.classList.toggle('active', selected);
+      tab.setAttribute('aria-selected', String(selected));
+    }
+    updateModules();
+    input?.focus();
+  });
+
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+    const tag = (document.activeElement?.tagName ?? '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    event.preventDefault();
+    input?.focus();
+    input?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+</script>
+
+<style>
+  .modules-section {
+    background: var(--night);
+  }
+  .modules-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 18px 28px;
+  }
+  .modules-head p {
+    margin-top: 8px;
+  }
+  .module-search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: min(320px, 100%);
+    padding: 0 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border-strong);
+    background: var(--night-deep);
+    color: var(--muted);
+    transition: border-color 180ms ease;
+  }
+  .module-search:focus-within {
+    border-color: var(--sun);
+    color: var(--sun);
+  }
+  .module-search input {
+    width: 100%;
+    padding: 11px 10px;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 14px;
+    outline: none;
+  }
+  .module-search input::placeholder {
+    color: var(--muted);
+  }
+  .module-search kbd {
+    flex: none;
+    padding: 2px 7px;
+    border-radius: 5px;
+    border: 1px solid var(--border-strong);
+    background: var(--night);
+    color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 12px;
+  }
+  .tab-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 24px 0 22px;
+  }
+  .tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 14px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--night-deep);
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: bold;
+    transition: transform 160ms ease, background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+  }
+  .tab:hover {
+    color: var(--text);
+    border-color: var(--border-strong);
+    background: var(--surface);
+  }
+  .tab.active {
+    background: var(--sun);
+    border-color: var(--sun);
+    color: var(--ink);
+    box-shadow: 0 3px var(--button-shadow);
+  }
+  .tab .count {
+    font-size: 12px;
+    opacity: 0.78;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .groups-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+  .groups-grid[data-view='focused'] {
+    grid-template-columns: 1fr;
+  }
+  .group-panel {
+    padding: 18px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--night-deep);
+  }
+  .group-panel.wide,
+  .groups-grid[data-view='focused'] .group-panel {
+    grid-column: 1 / -1;
+  }
+  .group-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .group-head h3 {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0;
+    font-family: Arial, sans-serif;
+    font-size: 20px;
+    letter-spacing: -0.04em;
+    color: var(--text);
+  }
+  .group-head h3::before {
+    content: '';
+    width: 9px;
+    height: 9px;
+    background: var(--sun);
+    box-shadow: 4px -4px var(--square-shadow);
+    margin-left: 2px;
+  }
+  .group-panel.beta .group-head h3 {
+    color: var(--beta-muted);
+  }
+  .group-panel.beta .group-head h3::before {
+    background: transparent;
+    box-shadow: 0 0 0 2px var(--beta-muted);
+  }
+  .group-count {
+    margin-left: auto;
+    font-size: 12.5px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .module-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 168px), 1fr));
+    gap: 8px;
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .group-panel.wide .module-list {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 184px), 1fr));
+  }
+  .groups-grid[data-view='focused'] .module-list {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+    gap: 10px;
+  }
+  .module-card {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    height: 100%;
+    padding: 11px 13px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--night);
+    color: var(--text);
+    text-decoration: none;
+    transition: border-color 160ms ease, transform 160ms ease, background-color 160ms ease, color 160ms ease;
+  }
+  .module-card:hover {
+    border-color: var(--sun);
+    background: var(--surface);
+    color: var(--sun);
+    transform: translateY(-2px);
+    text-decoration: none;
+  }
+  .module-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 14.5px;
+    font-weight: bold;
+  }
+  .module-arrow {
+    color: var(--muted);
+    font-size: 13px;
+    transition: transform 160ms ease, color 160ms ease;
+  }
+  .module-card:hover .module-arrow {
+    color: var(--sun);
+    transform: translate(2px, -2px);
+  }
+  .module-summary {
+    display: none;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+  .groups-grid[data-view='focused'] .module-card {
+    padding: 13px 15px;
+  }
+  .groups-grid[data-view='focused'] .module-summary {
+    display: block;
+  }
+  .empty-state {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 14px;
+    padding: 20px 22px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--night-deep);
+  }
+  .empty-state p {
+    color: var(--text);
+  }
+  .empty-state[hidden] {
+    display: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .groups-grid[data-view='focused'] .module-card {
+      animation: tile-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @keyframes tile-in {
+      from {
+        opacity: 0;
+        transform: translateY(6px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+  }
+  @media (max-width: 860px) {
+    .groups-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-width: 560px) {
+    .module-search {
+      width: 100%;
+    }
+    .module-search kbd {
+      display: none;
+    }
+    .group-panel {
+      padding: 14px;
+    }
+  }
+</style>

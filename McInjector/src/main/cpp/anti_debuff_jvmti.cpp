@@ -2,6 +2,7 @@
 
 #include "effect_check_rewriter.h"
 #include "nick_hider_jvmti.h"
+#include "jni_core/calamus_189.h"
 
 #include <windows.h>
 #include <jvmti.h>
@@ -18,6 +19,18 @@ static volatile LONG s_installed = 0;
 static volatile LONG s_armed = 0;
 static volatile LONG s_injected = 0;
 static volatile LONG s_callbacksInFlight = 0;
+// Arm() is called from the bridge's module tick, which runs every 50 ms. One
+// loaded-class sweep is a JVMTI VM operation plus one signature allocation per
+// class - 38 041 of them on a modded 1.8.9 client - so a client whose target class
+// is never found must not sweep on every call. A 1.8.9 OneClient smoke test logged
+// 6 318 "no supported fog-effect class" lines in one session, i.e. the sweep ran on
+// every tick for the whole session; the VM operations behind it are what left the
+// game thread waiting. One attempt per kSweepRetryMs still picks up a fog class that
+// only loads later.
+static const DWORD kSweepRetryMs = 30000;
+static volatile LONG s_attempted = 0;
+static volatile LONG s_loggedArmFailure = 0;
+static DWORD s_nextAttemptAtMs = 0;
 static int s_hookToken = 0;
 static jclass s_helperClass = nullptr;
 static jobject s_blindness = nullptr;
@@ -38,13 +51,25 @@ static void Log(const std::string& message) {
     if (s_log) s_log(message);
 }
 
+static const char* const kTargetClasses[] = {
+    "net/minecraft/class_758$class_7286",
+    "net/minecraft/class_7286",
+    "net/minecraft/client/renderer/FogRenderer$MobEffectFogFunction",
+    "net/minecraft/client/renderer/fog/environment/MobEffectFogEnvironment",
+    "net/minecraft/client/renderer/EntityRenderer",
+    nullptr
+};
+
+// Matched through calamus189::MatchesClass, not strcmp: a Calamus gen2 1.8.9
+// client renames EntityRenderer to net/minecraft/unmapped/C_<hash>, so none of the
+// literal spellings above appears in its metadata. The strcmp form matched nothing
+// on such a client, which is what left Arm() sweeping forever.
 static bool IsTargetClassName(const char* name) {
     if (!name) return false;
-    return std::strcmp(name, "net/minecraft/class_758$class_7286") == 0 ||
-        std::strcmp(name, "net/minecraft/class_7286") == 0 ||
-        std::strcmp(name, "net/minecraft/client/renderer/FogRenderer$MobEffectFogFunction") == 0 ||
-        std::strcmp(name, "net/minecraft/client/renderer/fog/environment/MobEffectFogEnvironment") == 0 ||
-        std::strcmp(name, "net/minecraft/client/renderer/EntityRenderer") == 0;
+    for (int i = 0; kTargetClasses[i]; ++i) {
+        if (calamus189::MatchesClass(name, kTargetClasses[i])) return true;
+    }
+    return false;
 }
 
 static bool IsTargetSignature(const char* signature) {
@@ -289,9 +314,22 @@ bool Arm(JNIEnv* env, jobject gameClassLoader) {
         return false;
     if (InterlockedCompareExchange(&s_armed, 0, 0) != 0) return true;
     if (!lc::IsNickHiderJvmtiInstalled() || !lc::HasJvmtiRetransform()) {
-        Log("AntiDebuff render hook: JVMTI retransformation unavailable");
+        if (InterlockedExchange(&s_loggedArmFailure, 1) == 0)
+            Log("AntiDebuff render hook: JVMTI retransformation unavailable");
         return false;
     }
+
+    // One arming attempt per kSweepRetryMs. Every step below allocates JVM-wide
+    // resources - a helper class defined into the game loader, a class-file broker
+    // token, and one signature per loaded class for the sweep - and Arm() is called
+    // from a 50 ms tick, so an attempt that keeps failing must not repeat on the next
+    // one. The class-file hook below still picks up a target class that loads later;
+    // the next attempt only re-reads the classes that were already there.
+    const DWORD now = GetTickCount();
+    if (InterlockedCompareExchange(&s_attempted, 0, 0) != 0 && now < s_nextAttemptAtMs)
+        return false;
+    s_nextAttemptAtMs = now + kSweepRetryMs;
+    InterlockedExchange(&s_attempted, 1);
 
     if (!s_helperClass) {
         jclass helper = FindOrDefineHelper(env, gameClassLoader);
@@ -328,6 +366,7 @@ bool Arm(JNIEnv* env, jobject gameClassLoader) {
 
     jvmtiEnv* jvmti = lc::SharedJvmtiEnv();
     if (!jvmti) return false;
+
     jint classCount = 0;
     jclass* classes = nullptr;
     if (jvmti->GetLoadedClasses(&classCount, &classes) != JVMTI_ERROR_NONE || !classes)
@@ -351,9 +390,18 @@ bool Arm(JNIEnv* env, jobject gameClassLoader) {
     }
     jvmti->Deallocate(reinterpret_cast<unsigned char*>(classes));
     if (!transformed || InterlockedCompareExchange(&s_injected, 0, 0) == 0) {
-        Log(targets.empty()
-            ? "AntiDebuff render hook: no supported fog-effect class is loaded"
-            : "AntiDebuff render hook: retransformation completed without a rewrite");
+        // Once: the sweep is time-boxed now, so repeating the line would only
+        // re-state the same fact on every retry.
+        if (InterlockedExchange(&s_loggedArmFailure, 1) == 0) {
+            if (targets.empty()) {
+                Log(std::string("AntiDebuff render hook: no supported fog-effect class is loaded"
+                    " yet; retrying the loaded-class sweep every ")
+                    + std::to_string(kSweepRetryMs / 1000)
+                    + " s, blindness fog stays on the glFogf fallback until it arms");
+            } else {
+                Log("AntiDebuff render hook: retransformation completed without a rewrite");
+            }
+        }
         return false;
     }
 
@@ -429,6 +477,9 @@ bool Shutdown(JNIEnv* env) {
     s_helperClass = nullptr;
     InterlockedExchange(&s_armed, 0);
     InterlockedExchange(&s_injected, 0);
+    InterlockedExchange(&s_attempted, 0);
+    InterlockedExchange(&s_loggedArmFailure, 0);
+    s_nextAttemptAtMs = 0;
     InterlockedExchange(&s_installed, 0);
     s_vm = nullptr;
     s_log = nullptr;

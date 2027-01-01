@@ -1,0 +1,5 @@
+node_modules/
+dist/
+
+# the screenshot gate writes here
+shots/

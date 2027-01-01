@@ -1,0 +1,28 @@
+[package]
+name = "aoko-protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Wire protocol, game state, profile and module catalog for the Aoko host. No OS or UI dependencies."
+
+[features]
+# Compiles `src/perf.rs` (the counting global allocator) into the library, so
+# another crate's tests can measure allocations against this crate's own. This
+# crate's own tests always compile it via `cfg(test)`.
+perf-harness = []
+
+[[bench]]
+# Hand-rolled timing loop, no framework: `harness = false` so `cargo bench` runs
+# `main`. Five cases do not justify pulling in criterion.
+name = "protocol"
+harness = false
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+# Offline-account UUID derivation via `md5::compute`. The 0.7 line is the one
+# the account-switcher port targets (the crate has no 7.x release).
+md5 = "0.7"
+

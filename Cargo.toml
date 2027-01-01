@@ -1,0 +1,74 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/aoko-protocol",
+    "crates/aoko-platform",
+    "crates/aoko-core",
+    "crates/aoko-tauri",
+]
+
+[workspace.package]
+version = "13.1.0"
+edition = "2021"
+rust-version = "1.100.0"
+license = "GPL-3.0-only"
+repository = "https://github.com/naczo5/aoko-client"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+# Installed by the `aoko-tauri` host, which is what turns the workspace's `tracing` output into logs.
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing = "0.1"
+
+# Pre-declared so parallel crate owners never have to edit this file. A crate
+# opts in with `dep = { workspace = true }`; only the workspace owner adds a new
+# entry here. Versions are exercised by `cargo check --workspace`.
+arc-swap = "1"            # cheap snapshot publication for coalesced telemetry
+crossbeam-channel = "0.5" # bounded channels for coalesced callbacks
+parking_lot = "0.12"      # short critical sections without poisoning
+tempfile = "3"            # scratch dirs for persistence tests (dev-dependency)
+ureq = { version = "2", features = ["json"] } # blocking HTTP for Microsoft/Xbox auth flows
+
+# Windows platform implementation.
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_Storage_FileSystem",
+] }
+
+# Linux platform implementation.
+x11rb = "0.13"
+libc = "0.2"
+
+aoko-protocol = { path = "crates/aoko-protocol" }
+aoko-platform = { path = "crates/aoko-platform" }
+aoko-core = { path = "crates/aoko-core" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+# A WebView host and a headless runtime are both slow enough to notice at
+# opt-level 0, and fast enough to compile per crate at these levels during
+# iteration.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.bench]
+lto = "thin"
+codegen-units = 1

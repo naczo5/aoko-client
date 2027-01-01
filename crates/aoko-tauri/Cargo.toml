@@ -1,0 +1,46 @@
+[package]
+name = "aoko-tauri"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Tauri v2 desktop host for the Aoko runtime."
+
+[[bin]]
+name = "aoko-tauri"
+path = "src/main.rs"
+
+[lib]
+name = "aoko_tauri"
+path = "src/lib.rs"
+
+[features]
+# The packaged build. `tauri build` compiles this crate with `--features custom-protocol`
+# and fails if the feature does not exist; without it the binary loads `devUrl` at
+# runtime instead of the `ui/dist` bytes compiled into the executable, which is the
+# difference between a window that needs `vite` running and one that ships alone.
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# The thin host: every gameplay decision lives in `aoko-core`, every OS call in
+# `aoko-platform`, every wire and profile type in `aoko-protocol`. Nothing here reads a
+# file, dials a socket or simulates an input event.
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+aoko-protocol = { workspace = true }
+aoko-platform = { workspace = true }
+aoko-core = { workspace = true }
+
+[dev-dependencies]
+# `tempfile` serves the config-store and host tests, which need a scratch directory.
+tempfile = { workspace = true }
+# The IPC contract test reads the TypeScript declarations and compares them with the
+# DTOs compiled here; `serde_json` it needs is already a normal dependency.

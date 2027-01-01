@@ -1,18 +1,340 @@
 ---
-import fs from 'node:fs';
-import path from 'node:path';
-import { getReleases, latestVersionLabel } from '../lib/releases';
+import '../styles/landing.css';
+import SiteHead from '../components/SiteHead.astro';
+import SiteNav from '../components/SiteNav.astro';
+import Preview from '../components/Preview.astro';
+import Modules from '../components/Modules.astro';
+import Mark from '../assets/aoko.svg';
+import { KOFI_URL, RELEASES_PAGE, REPO_URL } from '../lib/links.mjs';
+import { downloadCountLabel, getReleases } from '../lib/releases';
 
-const file = path.resolve('./src/landing.html');
-let html = fs.readFileSync(file, 'utf-8');
-
-const version = latestVersionLabel(await getReleases());
-const versionPattern = /(<span>version<\/span><span class="v" id="release-version">)[^<]*(<\/span>)/;
-if (!versionPattern.test(html)) {
-	console.warn('[index] Could not find the release version placeholder in src/landing.html.');
-} else {
-	html = html.replace(versionPattern, `$1${version}$2`);
-}
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const downloadCount = downloadCountLabel(await getReleases());
+const gameplayClip = `${base}/clips/gameplay.mp4`;
+const gameplayPoster = `${base}/clips/gameplay.jpg`;
 ---
+<!doctype html>
+<html lang="en">
+  <head>
+    <SiteHead
+      title="Aoko Client | Free Injectable Minecraft Utility Client"
+      description="Free, open-source injectable Minecraft utility client for Windows and Linux."
+      socialTitle="Aoko for Minecraft"
+      socialDescription="Customise your Minecraft HUD, keybinds and profiles on Windows or Linux."
+      themeColor="#211931"
+    />
+    <meta name="google-site-verification" content="ZZdr1FGTu6RYIZhQh-97Liqhwfw265ZZbpxIA8KkSCk" />
+  </head>
+  <body>
+    <SiteNav home="#top">
+      <a href="#preview">Preview</a>
+      <a href="#modules">Modules</a>
+      <a href="#getting-started">Install</a>
+      <a href="#faq">FAQ</a>
+      <a href={`${base}/getting-started/`}>Docs</a>
+      <a href={`${base}/changelog/`}>Changelog</a>
+    </SiteNav>
+    <header id="top">
+      <canvas data-sky aria-hidden="true"></canvas>
+      <div class="wrap">
+        <div class="intro">
+          <h1>aoko client</h1>
+          <p>Free, open-source injectable Minecraft utility client for Windows and Linux.</p>
+          <div class="compatibility">
+            <span>
+              <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+                <path d="M8 1 15 4.5v7L8 15 1 11.5v-7zM1 4.5 8 8l7-3.5M8 8v7" />
+              </svg>
+              Minecraft 1.8.9 and 26.1–26.4.1
+            </span>
+            <a href="https://github.com/Polyfrost/OneLauncher">
+              <svg aria-hidden="true" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M7 0h2v4h2v2h2v1h3v2h-3v1h-2v2H9v4H7v-4H5v-2H3V9H0V7h3V6h2V4h2z" />
+              </svg>
+              Optimised for OneClient
+            </a>
+          </div>
+          <div class="download-actions">
+            <a class="button" href={RELEASES_PAGE}>
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M9 0v12m-5-5 5 5 5-5M2 12v4h14v-4" />
+              </svg>
+              <span class="download-label">
+                Download Aoko
+                {downloadCount && <span class="download-count">{downloadCount} GitHub downloads</span>}
+              </span>
+            </a>
+            <a class="button scoop-button" href="#scoop">Install with Scoop</a>
+          </div>
+        </div>
+      </div>
+      <button class="motion-toggle" type="button" aria-label="Pause landscape animation" hidden>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+          <path class="pause" d="M3 2h4v12H3zm6 0h4v12H9z" />
+          <path class="play" d="M3 1h2v1h2v2h3v2h3v1h2v2h-2v1h-3v2h-3v2H5v1H3z" />
+        </svg>
+      </button>
+    </header>
+    <main>
+      <Preview />
+      <Modules />
+      <section id="getting-started" class="install-section" data-reveal>
+        <div class="install-bg" aria-hidden="true">
+          <video
+            class="install-video"
+            id="install-video"
+            src={gameplayClip}
+            poster={gameplayPoster}
+            width="960"
+            height="504"
+            muted
+            loop
+            playsinline
+            preload="auto"
+          ></video>
+          <div class="install-veil"></div>
+        </div>
+        <div class="wrap install-grid">
+          <div class="install-steps">
+            <h2>Getting started</h2>
+            <p class="install-lede">Extract, launch Minecraft, and attach in seconds on Windows or Linux.</p>
+            <ol class="steps-list">
+              <li>
+                <span class="step-num" aria-hidden="true">01</span>
+                <div>
+                  <strong>Download or install via Scoop</strong>
+                  <p>Grab the Windows x64 or Linux x86_64 archive from <a href={RELEASES_PAGE}>GitHub Releases</a> and keep all files together.</p>
+                </div>
+              </li>
+              <li>
+                <span class="step-num" aria-hidden="true">02</span>
+                <div>
+                  <strong>Start Minecraft</strong>
+                  <p>Join a server or world on 1.8.9 or 26.1–26.4.1. Both OpenGL and Vulkan are detected automatically.</p>
+                </div>
+              </li>
+              <li>
+                <span class="step-num" aria-hidden="true">03</span>
+                <div>
+                  <strong>Connect & bind</strong>
+                  <p>Run <code>Aoko.exe</code> or <code>./Aoko</code>, click <strong>Connect</strong>, and assign keys to your modules.</p>
+                </div>
+              </li>
+            </ol>
+            <a class="guide-link" href={`${base}/getting-started/`}>Full setup & compatibility guide ↗</a>
+          </div>
 
-<Fragment set:html={html} />
+          <div class="install-card" id="scoop">
+            <div class="install-tabs" role="tablist" aria-label="Install method">
+              <button type="button" role="tab" class="install-tab active" data-install-tab="scoop" aria-selected="true">Scoop</button>
+              <button type="button" role="tab" class="install-tab" data-install-tab="windows" aria-selected="false">Windows</button>
+              <button type="button" role="tab" class="install-tab" data-install-tab="linux" aria-selected="false">Linux</button>
+            </div>
+
+            <div class="install-pane" data-install-pane="scoop">
+              <p>Install and update the stable Windows release from PowerShell with <a href="https://scoop.sh/">Scoop</a>.</p>
+              <div class="install">
+                <div class="install-bar">
+                  <span class="install-shell">PowerShell</span>
+                  <button type="button" id="scoop-copy" aria-live="polite">Copy</button>
+                </div>
+                <pre id="scoop-text"><code>scoop bucket add aoko {REPO_URL}
+scoop install aoko</code></pre>
+              </div>
+              <p class="pane-note">Update later with <code>scoop update aoko</code>. Profiles stay in <code>%AppData%\Aoko</code>.</p>
+            </div>
+
+            <div class="install-pane" data-install-pane="windows" hidden>
+              <p>Download <code>Aoko.zip</code> from GitHub Releases and extract the entire folder before running <code>Aoko.exe</code>.</p>
+              <div class="pane-box">
+                <code>Aoko.exe · bridge.dll · bridge_261.dll</code>
+              </div>
+              <a class="pane-cta" href={RELEASES_PAGE}>Open GitHub Releases ↗</a>
+            </div>
+
+            <div class="install-pane" data-install-pane="linux" hidden>
+              <p>Native Wayland on Hyprland and KDE Plasma, plus X11/XWayland fallback for 1.8.9. Run <code>./Aoko</code> as the same user as Minecraft.</p>
+              <div class="pane-box">
+                <code>Aoko · bridge.so · bridge_261.so</code>
+              </div>
+              <a class="pane-cta" href={`${base}/getting-started/#linux`}>Linux permissions & setup ↗</a>
+            </div>
+          </div>
+        </div>
+        <button class="install-video-toggle" type="button" aria-label="Pause background gameplay" hidden>
+          <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="currentColor">
+            <path class="pause-icon" d="M3 2h4v12H3zm6 0h4v12H9z" />
+            <path class="play-icon" d="M4 2l10 6-10 6z" />
+          </svg>
+        </button>
+      </section>
+      <section id="faq" data-reveal>
+        <div class="wrap">
+          <h2>FAQ</h2>
+          <div class="faq-list">
+            <details>
+              <summary>How do I know it’s safe?</summary>
+              <p><a href={REPO_URL}>Aoko’s source is public on GitHub</a>.
+                You can inspect the code and build it yourself, or ask an AI to review it for security risks,
+                explain what data Aoko reads, stores, or sends, and link to the relevant files.
+                The <a href={`${base}/gui/accounts/`}>account manager guide</a> covers what account data is saved locally.</p>
+            </details>
+            <details id="environments">
+              <summary>Which Minecraft versions and launchers work?</summary>
+              <p>Aoko supports Minecraft 1.8.9 and 26.1–26.4.1. See the{' '}
+                <a href={`${base}/getting-started/#compatibility`}>compatibility table</a> for launchers and loaders.</p>
+            </details>
+            <details>
+              <summary>Which operating systems does Aoko support?</summary>
+              <p>Aoko runs on Windows 10 and 11 (x64) and 64-bit Linux (x86_64).
+                The <a href={`${base}/getting-started/#linux`}>Linux setup guide</a> covers Wayland and X11.</p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <a class="brand" href="#top"><Mark aria-hidden="true" />aoko</a>
+      <div class="links">
+        <a href={REPO_URL}>GitHub ↗</a>
+        <a href={`${base}/changelog/`}>Changelog</a>
+        <a href={KOFI_URL}>Ko-fi ↗</a>
+        <a href="#top">Back to top ↑</a>
+      </div>
+      <small>Use at your own risk. Aoko is not affiliated with Mojang, Microsoft, Polyfrost or Lunar Client.</small>
+    </footer>
+    <script>
+      import { animateLandscape } from '../lib/landscape';
+
+      animateLandscape();
+
+      const installTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-install-tab]'));
+      const installPanes = Array.from(document.querySelectorAll<HTMLElement>('[data-install-pane]'));
+      const scoopCard = document.getElementById('scoop');
+
+      function selectInstallTab(name: string, pulse = false) {
+        for (const tab of installTabs) {
+          const active = tab.dataset.installTab === name;
+          tab.classList.toggle('active', active);
+          tab.setAttribute('aria-selected', String(active));
+        }
+        for (const pane of installPanes) {
+          pane.hidden = pane.dataset.installPane !== name;
+        }
+        if (pulse && scoopCard) {
+          scoopCard.classList.remove('pulse');
+          void scoopCard.offsetWidth;
+          scoopCard.classList.add('pulse');
+        }
+      }
+
+      for (const tab of installTabs) {
+        tab.addEventListener('click', () => selectInstallTab(tab.dataset.installTab ?? 'scoop'));
+      }
+
+      function showSection() {
+        const hash = location.hash.slice(1);
+        if (hash === 'scoop') {
+          selectInstallTab('scoop', true);
+        }
+        const panel = document.getElementById(hash)?.closest('details');
+        if (panel) {
+          panel.open = true;
+        }
+      }
+
+      showSection();
+      window.addEventListener('hashchange', showSection);
+      document.querySelector<HTMLAnchorElement>('.scoop-button')?.addEventListener('click', () => {
+        selectInstallTab('scoop', true);
+      });
+
+      const copy = document.getElementById('scoop-copy');
+      copy?.addEventListener('click', async () => {
+        const text = document.getElementById('scoop-text')?.textContent ?? '';
+        try {
+          await navigator.clipboard.writeText(text);
+          copy.textContent = 'Copied';
+          copy.classList.add('copied');
+        } catch {
+          copy.textContent = 'Press Ctrl+C';
+        }
+        setTimeout(() => {
+          copy.textContent = 'Copy';
+          copy.classList.remove('copied');
+        }, 1600);
+      });
+
+      // Background 60fps gameplay loop behind Getting Started (play only while visible).
+      const installSection = document.getElementById('getting-started');
+      const installVideo = document.getElementById('install-video') as HTMLVideoElement | null;
+      const videoToggle = document.querySelector<HTMLButtonElement>('.install-video-toggle');
+      if (installSection && installVideo) {
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+        let inView = false;
+        let userPaused = reduced.matches;
+
+        function syncInstallVideo() {
+          const shouldPlay = !userPaused && !reduced.matches && inView && !document.hidden;
+          if (shouldPlay) {
+            installVideo!.play().catch(() => {});
+          } else {
+            installVideo!.pause();
+          }
+          if (videoToggle) {
+            videoToggle.hidden = reduced.matches;
+            const paused = !shouldPlay || installVideo!.paused;
+            videoToggle.classList.toggle('paused', paused);
+            videoToggle.setAttribute('aria-label', paused ? 'Play background gameplay' : 'Pause background gameplay');
+          }
+        }
+
+        installVideo.addEventListener('play', () => {
+          videoToggle?.classList.remove('paused');
+          videoToggle?.setAttribute('aria-label', 'Pause background gameplay');
+        });
+        installVideo.addEventListener('pause', () => {
+          videoToggle?.classList.add('paused');
+          videoToggle?.setAttribute('aria-label', 'Play background gameplay');
+        });
+
+        videoToggle?.addEventListener('click', () => {
+          userPaused = !installVideo.paused;
+          syncInstallVideo();
+        });
+
+        if ('IntersectionObserver' in window) {
+          new IntersectionObserver(
+            ([entry]) => {
+              inView = entry.isIntersecting;
+              syncInstallVideo();
+            },
+            { threshold: 0.1 },
+          ).observe(installSection);
+        }
+        document.addEventListener('visibilitychange', syncInstallVideo);
+        reduced.addEventListener('change', syncInstallVideo);
+        syncInstallVideo();
+      }
+
+      // Scroll-triggered section reveals (respects reduced motion).
+      const revealEls = Array.from(document.querySelectorAll<HTMLElement>('[data-reveal]'));
+      if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches && 'IntersectionObserver' in window) {
+        const observer = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (!entry.isIntersecting) continue;
+              entry.target.classList.add('is-visible');
+              observer.unobserve(entry.target);
+            }
+          },
+          { rootMargin: '0px 0px -8% 0px', threshold: 0.04 },
+        );
+        for (const el of revealEls) {
+          el.classList.add('reveal-ready');
+          observer.observe(el);
+        }
+      }
+    </script>
+  </body>
+</html>

@@ -1,4 +1,4 @@
-// render_backend.cpp — Vulkan overlay backend for bridge_261.dll (Lunar 26.2+).
+// render_backend.cpp — Vulkan overlay backend shared by both bridges.
 //
 // The game may present frames through OpenGL (wglSwapBuffers, hooked in bridge_261.cpp)
 // or Vulkan (vulkan-1.dll). We auto-detect at runtime: whichever present path fires
@@ -102,11 +102,13 @@ static bool ClaimBackend(GfxBackendKind kind) {
     return prev == (LONG)GfxBackendKind::Unknown || prev == (LONG)kind;
 }
 
-void RenderBackend_NotifyOpenGlFrame(HWND /*hwnd*/) {
+bool RenderBackend_NotifyOpenGlFrame(HWND /*hwnd*/) {
     if (ClaimBackend(GfxBackendKind::OpenGL)) {
         static bool logged = false;
-        if (!logged) { logged = true; RbLog("Active render backend claimed: OpenGL (wglSwapBuffers)."); }
+        if (!logged) { logged = true; RbLog("Active render backend claimed: OpenGL."); }
+        return true;
     }
+    return false;
 }
 
 // ============================================================================
@@ -506,10 +508,13 @@ HWND RenderBackend_FindGameWindow() {
     HWND found = search.known ? search.known : search.fallback;
     if (found && found != cached) {
         char cls[256] = {};
-        char title[128] = {};
         GetClassNameA(found, cls, sizeof(cls) - 1);
-        GetWindowTextA(found, title, sizeof(title) - 1);
-        RbLog(std::string("Game window located: class='") + cls + "' title='" + title + "'" +
+        char hwndBuf[32] = {};
+        _snprintf(hwndBuf, sizeof(hwndBuf), "%p", (void*)found);
+        // Do not call GetWindowTextA here: it sends synchronous WM_GETTEXT to the
+        // window owner thread, which deadlocks when a Vulkan present worker (e.g.
+        // Polydium PresentThread) runs while the client thread waits on the frame.
+        RbLog(std::string("Game window located: class='") + cls + "' hwnd=" + hwndBuf +
               (search.known ? "" : " (process-based fallback; unknown toolkit class)"));
     }
     s_cached.store(found);
@@ -566,13 +571,75 @@ static bool RenderOverlayIntoImage(HWND hwnd, uint32_t imageIndex,
                                    const VkSemaphore* appWaitSems, uint32_t appWaitCount,
                                    VkSemaphore* outSignal) {
     if (Bridge_OverlayRenderingDisabled()) return false;
-    if (!Bridge_EnsureImGuiPlatform(hwnd)) return false;
-    if (!EnsureOverlayResources(hwnd)) return false;
-    if (imageIndex >= g_framebuffers.size()) return false;
+    static bool s_diagEntry = false, s_diagPlatform = false, s_diagResources = false;
+    static bool s_diagIndex = false, s_diagNoDraw = false, s_diagEmpty = false;
+    static bool s_diagBegin = false, s_diagEnd = false, s_diagSubmitFail = false;
+    static bool s_diagDraw = false, s_diagSubmitOk = false;
+
+    if (!s_diagEntry) {
+        s_diagEntry = true;
+        char b[192];
+        _snprintf(b, sizeof(b),
+                  "Vulkan overlay: present callback entered (image=%u format=%d extent=%ux%u waitSemaphores=%u queue=%p).",
+                  imageIndex, (int)g_swapFormat, g_swapExtent.width, g_swapExtent.height,
+                  appWaitCount, (void*)g_queue);
+        RbLog(b);
+    }
+    if (!Bridge_EnsureImGuiPlatform(hwnd)) {
+        if (!s_diagPlatform) { s_diagPlatform = true; RbLog("Vulkan overlay: ImGui platform not ready (hwnd/bootstrap failed)."); }
+        return false;
+    }
+    if (!EnsureOverlayResources(hwnd)) {
+        if (!s_diagResources) {
+            s_diagResources = true;
+            char b[224];
+            _snprintf(b, sizeof(b),
+                      "Vulkan overlay: resources unavailable (outOfDate=%d device=%p swapchain=%p queue=%p physical=%p family=%u funcs=%d).",
+                      g_swapchainOutOfDate ? 1 : 0, (void*)g_device, (void*)g_swapchain,
+                      (void*)g_queue, (void*)g_physicalDevice, g_queueFamily,
+                      g_deviceFuncsLoaded ? 1 : 0);
+            RbLog(b);
+        }
+        return false;
+    }
+    if (imageIndex >= g_framebuffers.size()) {
+        if (!s_diagIndex) {
+            s_diagIndex = true;
+            char b[128];
+            _snprintf(b, sizeof(b), "Vulkan overlay: image index %u out of range (framebuffers=%u).",
+                      imageIndex, (unsigned)g_framebuffers.size());
+            RbLog(b);
+        }
+        return false;
+    }
 
     ImGui_ImplVulkan_NewFrame();
     ImDrawData* drawData = Bridge_BuildOverlayDrawData((int)g_swapExtent.width, (int)g_swapExtent.height);
-    if (!drawData) return false;
+    if (!drawData) {
+        if (!s_diagNoDraw) { s_diagNoDraw = true; RbLog("Vulkan overlay: Bridge_BuildOverlayDrawData returned null (transition/gating/display size)."); }
+        return false;
+    }
+    if (drawData->TotalVtxCount > 0) {
+        if (!s_diagDraw) {
+            s_diagDraw = true;
+            char b[224];
+            _snprintf(b, sizeof(b),
+                      "Vulkan overlay: first non-empty draw data display=%.0fx%.0f scale=%.2fx%.2f vtx=%d idx=%d cmdLists=%d.",
+                      drawData->DisplaySize.x, drawData->DisplaySize.y,
+                      drawData->FramebufferScale.x, drawData->FramebufferScale.y,
+                      drawData->TotalVtxCount, drawData->TotalIdxCount, drawData->CmdLists.Size);
+            RbLog(b);
+        }
+    } else if (!s_diagEmpty) {
+        s_diagEmpty = true;
+        char b[192];
+        _snprintf(b, sizeof(b),
+                  "Vulkan overlay: first draw data is empty (display=%.0fx%.0f scale=%.2fx%.2f cmdLists=%d).",
+                  drawData->DisplaySize.x, drawData->DisplaySize.y,
+                  drawData->FramebufferScale.x, drawData->FramebufferScale.y,
+                  drawData->CmdLists.Size);
+        RbLog(b);
+    }
 
     VkFence fence = g_fences[imageIndex];
     p_vkWaitForFences(g_device, 1, &fence, VK_TRUE, UINT64_MAX);
@@ -584,7 +651,16 @@ static bool RenderOverlayIntoImage(HWND hwnd, uint32_t imageIndex,
     VkCommandBufferBeginInfo bi = {};
     bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (p_vkBeginCommandBuffer(cmd, &bi) != VK_SUCCESS) return false;
+    VkResult vr = p_vkBeginCommandBuffer(cmd, &bi);
+    if (vr != VK_SUCCESS) {
+        if (!s_diagBegin) {
+            s_diagBegin = true;
+            char b[96];
+            _snprintf(b, sizeof(b), "Vulkan overlay: vkBeginCommandBuffer failed (%d).", (int)vr);
+            RbLog(b);
+        }
+        return false;
+    }
 
     VkRenderPassBeginInfo rp = {};
     rp.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
@@ -597,7 +673,16 @@ static bool RenderOverlayIntoImage(HWND hwnd, uint32_t imageIndex,
     ImGui_ImplVulkan_RenderDrawData(drawData, cmd, VK_NULL_HANDLE);
 
     p_vkCmdEndRenderPass(cmd);
-    if (p_vkEndCommandBuffer(cmd) != VK_SUCCESS) return false;
+    vr = p_vkEndCommandBuffer(cmd);
+    if (vr != VK_SUCCESS) {
+        if (!s_diagEnd) {
+            s_diagEnd = true;
+            char b[96];
+            _snprintf(b, sizeof(b), "Vulkan overlay: vkEndCommandBuffer failed (%d).", (int)vr);
+            RbLog(b);
+        }
+        return false;
+    }
 
     std::vector<VkPipelineStageFlags> waitStages(appWaitCount, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
     VkSemaphore signal = g_renderCompleteSems[imageIndex];
@@ -611,7 +696,24 @@ static bool RenderOverlayIntoImage(HWND hwnd, uint32_t imageIndex,
     si.pCommandBuffers = &cmd;
     si.signalSemaphoreCount = 1;
     si.pSignalSemaphores = &signal;
-    if (p_vkQueueSubmit(g_queue, 1, &si, fence) != VK_SUCCESS) return false;
+    vr = p_vkQueueSubmit(g_queue, 1, &si, fence);
+    if (vr != VK_SUCCESS) {
+        if (!s_diagSubmitFail) {
+            s_diagSubmitFail = true;
+            char b[128];
+            _snprintf(b, sizeof(b), "Vulkan overlay: vkQueueSubmit failed (%d) queue=%p image=%u.",
+                      (int)vr, (void*)g_queue, imageIndex);
+            RbLog(b);
+        }
+        return false;
+    }
+    if (!s_diagSubmitOk) {
+        s_diagSubmitOk = true;
+        char b[160];
+        _snprintf(b, sizeof(b), "Vulkan overlay: first overlay submit succeeded (image=%u signal=%p waits=%u).",
+                  imageIndex, (void*)signal, appWaitCount);
+        RbLog(b);
+    }
 
     *outSignal = signal;
     return true;
@@ -625,10 +727,10 @@ static void CaptureLiveDevice(VkDevice device) {
     if (g_device == device) return;
     g_device = device;
     g_deviceFuncsLoaded = LoadDeviceFuncs(device);
-    if (g_queue == VK_NULL_HANDLE && g_deviceFuncsLoaded && p_vkGetDeviceQueue &&
-        g_queueFamily != vkoverlay::kInvalidFamily) {
-        p_vkGetDeviceQueue(device, g_queueFamily, 0, &g_queue);
-    }
+    // The present queue is captured authoritatively from vkQueuePresentKHR. Do not
+    // guess it with vkGetDeviceQueue(dummy family, index 0): the game may use a
+    // different family/queue index (26.x creates separate graphics/compute/transfer
+    // queues), and submitting the overlay to the wrong queue silently renders nothing.
 }
 
 static VkResult VKAPI_PTR Hooked_vkAcquireNextImageKHR(
@@ -674,6 +776,18 @@ static VkResult VKAPI_PTR Hooked_vkCreateSwapchainKHR(
             g_swapExtent = pCreateInfo->imageExtent;
             g_swapExtentKnown = true;
             g_swapchainOutOfDate = false;
+        } else {
+            // A wrapper (Polydium/OneClient style) created the swapchain on a
+            // device other than the captured one. The swapchain is not adopted:
+            // overlay resources are built with g_device's function table
+            // (BuildSwapchainResources queries images through g_device), so a
+            // foreign-device swapchain cannot be rendered into safely. Log the
+            // mismatch and the pause state so a stuck overlay is diagnosable.
+            char b[224];
+            _snprintf(b, sizeof(b),
+                      "Vulkan: vkCreateSwapchainKHR succeeded on a different device than captured (create=%p captured=%p); swapchain not adopted, overlay out-of-date pause=%d.",
+                      device, g_device, g_swapchainOutOfDate ? 1 : 0);
+            RbLog(b);
         }
         if (!g_diagCreateSc) {
             g_diagCreateSc = true;
@@ -695,14 +809,15 @@ static VkResult VKAPI_PTR Hooked_vkQueuePresentKHR(VkQueue queue, const VkPresen
     if (Bridge_OverlayRenderingDisabled())
         return o_vkQueuePresentKHR(queue, pPresentInfo);
 
-    ClaimBackend(GfxBackendKind::Vulkan);
+    if (!ClaimBackend(GfxBackendKind::Vulkan)) return o_vkQueuePresentKHR(queue, pPresentInfo);
     if (!g_diagPresent) { g_diagPresent = true; RbLog("Vulkan: vkQueuePresentKHR firing (Vulkan present path active)."); }
 
     VkSemaphore overlaySignal = VK_NULL_HANDLE;
     bool overlayOk = false;
     {
         VkLockGuard lk;
-        if (g_queue == VK_NULL_HANDLE) g_queue = queue;   // capture the present/graphics queue
+        // The present queue is authoritative and shared with the game's submission.
+        g_queue = queue;
 
         if (g_device != VK_NULL_HANDLE && pPresentInfo->swapchainCount > 0) {
             uint32_t imageIndex = UINT32_MAX;
@@ -720,6 +835,15 @@ static VkResult VKAPI_PTR Hooked_vkQueuePresentKHR(VkQueue queue, const VkPresen
                 if (hwnd)
                     overlayOk = RenderOverlayIntoImage(hwnd, imageIndex,
                         pPresentInfo->pWaitSemaphores, pPresentInfo->waitSemaphoreCount, &overlaySignal);
+            } else {
+                static bool s_diagNoSc = false;
+                if (!s_diagNoSc) {
+                    s_diagNoSc = true;
+                    char b[192];
+                    _snprintf(b, sizeof(b), "Vulkan overlay: present swapchain did not match tracked swapchain (%p vs %p).",
+                              (void*)pPresentInfo->pSwapchains[0], (void*)g_swapchain);
+                    RbLog(b);
+                }
             }
         }
     }
@@ -732,6 +856,19 @@ static VkResult VKAPI_PTR Hooked_vkQueuePresentKHR(VkQueue queue, const VkPresen
         result = o_vkQueuePresentKHR(queue, &present);
     } else {
         result = o_vkQueuePresentKHR(queue, pPresentInfo);
+    }
+
+    {
+        static bool s_diagPresentResult = false;
+        if (!s_diagPresentResult) {
+            s_diagPresentResult = true;
+            char b[192];
+            _snprintf(b, sizeof(b),
+                      "Vulkan overlay: first present result=%d overlay=%d appWaitSemaphores=%u signal=%p.",
+                      (int)result, overlayOk ? 1 : 0, pPresentInfo->waitSemaphoreCount,
+                      (void*)overlaySignal);
+            RbLog(b);
+        }
     }
 
     // A rejected present can leave the overlay's signal semaphore in a state that is not
@@ -889,9 +1026,11 @@ static bool CreateDummyObjectsAndResolveTrampolines(
     *destroyScAddr  = (void*)g_vkGetDeviceProcAddr(g_dummyDevice, "vkDestroySwapchainKHR");
     *destroyDevAddr = (void*)g_vkGetDeviceProcAddr(g_dummyDevice, "vkDestroyDevice");
 
-    char b[160];
-    _snprintf(b, sizeof(b), "Vulkan: dummy device ready (queueFamily=%u present=%p acquire=%p createSc=%p).",
-              g_queueFamily, *presentAddr, *acquireAddr, *createScAddr);
+    VkPhysicalDeviceProperties chosenProps = {};
+    if (getProps) getProps(g_physicalDevice, &chosenProps);
+    char b[256];
+    _snprintf(b, sizeof(b), "Vulkan: dummy device ready (gpu='%s' queueFamily=%u present=%p acquire=%p createSc=%p).",
+              chosenProps.deviceName, g_queueFamily, *presentAddr, *acquireAddr, *createScAddr);
     RbLog(b);
     return *presentAddr && *acquireAddr && *createScAddr && *destroyScAddr && *destroyDevAddr;
 }
@@ -911,15 +1050,17 @@ static bool InstallHook(void* target, void* detour, void** original, int slot) {
 bool RenderBackend_InitHooks() {
     if (!IsVulkanHookEnabled()) return false;
     if (Bridge_OverlayRenderingDisabled()) {
-        RbLog("Vulkan: overlay rendering disabled by AOKO_BRIDGE261_NO_OVERLAY.");
+        RbLog("Vulkan: overlay rendering disabled by bridge configuration.");
         return false;
     }
     if (g_hookTargets[0]) return true;
     InterlockedExchange(&g_vkRenderCleanupRequested, 0);
 
     g_vulkanDll = GetModuleHandleA("vulkan-1.dll");
+#ifdef _WIN32
     if (!g_vulkanDll) g_vulkanDll = LoadLibraryA("vulkan-1.dll");
-    if (!g_vulkanDll) { RbLog("Vulkan: vulkan-1.dll not present; Vulkan overlay disabled."); return false; }
+#endif
+    if (!g_vulkanDll) { RbLog("Vulkan: vulkan library not loaded; Vulkan overlay disabled."); return false; }
 
     g_vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)GetProcAddress(g_vulkanDll, "vkGetInstanceProcAddr");
     if (!g_vkGetInstanceProcAddr) { RbLog("Vulkan: vkGetInstanceProcAddr export missing."); return false; }

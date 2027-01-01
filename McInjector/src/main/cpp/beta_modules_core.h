@@ -1,7 +1,8 @@
 #pragma once
 // Pure logic shared by bridge.cpp (1.8.9) and bridge_261.cpp (1.21 / 26.x) for the
-// Beta modules: Jump Reset, Trajectories, Murder Mystery and Break Progress.
+// Beta modules: Trajectories, Murder Mystery and Break Progress.
 // No JNI here; the bridges feed plain values in. Covered by tests/beta_modules_tests.cpp.
+// Jump Reset decisions live in jump_reset_core.h.
 
 #include <cmath>
 #include <cstddef>
@@ -10,32 +11,6 @@
 
 namespace lc {
 namespace beta {
-
-// ── Jump Reset ──────────────────────────────────────────────────────────────
-struct JumpResetInput {
-    int hurtTime;       // current local-player hurtTime
-    int prevHurtTime;   // hurtTime seen on the previous Jump Reset sample
-    bool onGround;
-    bool movingForward; // W held
-    bool guiOpen;
-    int chance;         // 0..100
-    int roll;           // uniform 0..99
-};
-
-// True on the first sample of a new hit (hurtTime rose), when a jump would
-// actually leave the ground and the chance roll passes.
-inline bool ShouldJumpReset(const JumpResetInput& in) {
-    if (in.guiOpen || !in.onGround || !in.movingForward) return false;
-    if (in.hurtTime <= 0 || in.hurtTime <= in.prevHurtTime) return false;
-    if (in.chance <= 0) return false;
-    if (in.chance >= 100) return true;
-    return in.roll < in.chance;
-}
-
-// Hold the jump key long enough for one client tick to read it (50 ms tick).
-static const unsigned int kJumpResetHoldMs = 70;
-// Stop retrying a failed release after this long so the key cannot stay stuck.
-static const unsigned int kJumpResetReleaseGiveUpMs = 1000;
 
 // ── Trajectories ────────────────────────────────────────────────────────────
 enum ProjectileKind {
@@ -92,9 +67,7 @@ struct TrajectoryResult {
     TrajPoint impact;
 };
 
-// Launch direction in Minecraft angles (yaw 0 = +Z, pitch + = down), matching
-// vanilla shootFromRotation: the pitch offset only bends Y and the vector is
-// not renormalized, so offset throws (potions) are slightly slower.
+// Launch direction in Minecraft angles (yaw 0 = +Z, pitch + = down).
 inline void LaunchDirection(float yawDeg, float pitchDeg, float pitchOffsetDeg,
                             double* dx, double* dy, double* dz) {
     const double r = 3.14159265358979323846 / 180.0;
@@ -105,15 +78,23 @@ inline void LaunchDirection(float yawDeg, float pitchDeg, float pitchOffsetDeg,
     *dz = std::cos(yaw) * std::cos(pitch);
 }
 
-// Steps the projectile like the vanilla entity tick (move, drag, gravity) and
-// stops at the first solid block, below the world floor, or after maxSteps.
+// A full-draw arrow can outlast the usual horizon from an elevated position.
+inline int TrajectorySteps(ProjectileKind kind) {
+    return kind == PROJECTILE_BOW ? 320 : 160;
+}
+
+// Steps the projectile (move, drag, gravity) until impact, the world floor,
+// or maxSteps. Bow previews can add the shooter's movement at launch.
 // isSolid(bx, by, bz) is only called when the block coordinate changes.
 template <typename SolidFn>
 inline TrajectoryResult SimulateTrajectory(double startX, double startY, double startZ,
                                            float yawDeg, float pitchDeg,
                                            const ProjectileParams& params,
                                            SolidFn isSolid, int maxSteps = 160,
-                                           double minY = -64.0) {
+                                           double minY = -64.0,
+                                           double shooterVx = 0.0,
+                                           double shooterVy = 0.0,
+                                           double shooterVz = 0.0) {
     TrajectoryResult out;
     out.hitBlock = false;
     out.impact.x = startX; out.impact.y = startY; out.impact.z = startZ;
@@ -121,7 +102,9 @@ inline TrajectoryResult SimulateTrajectory(double startX, double startY, double 
 
     double dx = 0, dy = 0, dz = 0;
     LaunchDirection(yawDeg, pitchDeg, params.pitchOffset, &dx, &dy, &dz);
-    double mx = dx * params.speed, my = dy * params.speed, mz = dz * params.speed;
+    double mx = dx * params.speed + shooterVx;
+    double my = dy * params.speed + shooterVy;
+    double mz = dz * params.speed + shooterVz;
     double x = startX, y = startY, z = startZ;
     out.points.push_back({ x, y, z });
 

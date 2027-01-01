@@ -1,0 +1,3 @@
+interface:
+  display_name: "Gameplay Module Development"
+  short_description: "Specify and test Aoko module behavior"

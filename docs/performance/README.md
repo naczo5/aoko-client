@@ -62,10 +62,8 @@ Record the Aoko commit, runtime/client version, bridge DLL family, renderer,
 resolution, hardware, scene name, capture duration, and diagnostics setting.
 Do not include player names, aliases, server addresses, profile secrets, or raw
 bridge logs in a checked-in summary.  Diagnostics are opt-in. Set
-`AOKO_PERF_DIAGNOSTICS=1` before starting the loader; it propagates the flag
-through the normal configuration heartbeat so an already-running bridge enables
-native counters on its next update. Summaries themselves are safe to keep when
-redacted.
+`AOKO_PERF_DIAGNOSTICS=1` before starting the loader to enable host and bridge
+counters (`sync_config` forwards the flag in `perfDiagnostics`). Keep only redacted summaries in Git.
 
 The plan's minimum comparison set is FPS/frame-time percentiles, process CPU,
 working set, state bandwidth/message rate, managed parse time, native scan and

@@ -130,7 +130,8 @@ inline bool ShiftStackMapFirstFrame(const unsigned char* data, size_t len, uint1
     return true;
 }
 
-inline bool ShiftCodeAttribute(const unsigned char* data, size_t len, uint16_t methodRef,
+inline bool ShiftCodeAttribute(const unsigned char* data, size_t len,
+                               bool passObjectArgument, uint16_t methodRef,
                                const std::vector<CpEntry>& cp,
                                const std::string& owner, const std::string& callback,
                                const std::string& callbackDesc,
@@ -144,20 +145,28 @@ inline bool ShiftCodeAttribute(const unsigned char* data, size_t len, uint16_t m
     }
     const unsigned char* code = nullptr;
     if (!r.take(codeLen, code)) return false;
-    if (codeLen >= 4 && code[0] == 0x2b && code[1] == 0xb8) {
-        uint16_t existing = (uint16_t)((code[2] << 8) | code[3]);
-        if (IsCallbackRef(cp, existing, owner, callback, callbackDesc)) {
-            PutBytes(out, data, len);
-            changed = false;
-            return true;
+
+    const size_t prefixLen = passObjectArgument ? 4 : 3;
+    const size_t existingAt = passObjectArgument ? 2 : 1;
+    if (codeLen >= prefixLen) {
+        const bool shapeOk = passObjectArgument
+            ? (code[0] == 0x2b && code[1] == 0xb8)
+            : (code[0] == 0xb8);
+        if (shapeOk) {
+            uint16_t existing = (uint16_t)((code[existingAt] << 8) | code[existingAt + 1]);
+            if (IsCallbackRef(cp, existing, owner, callback, callbackDesc)) {
+                PutBytes(out, data, len);
+                changed = false;
+                return true;
+            }
         }
     }
 
     PutU2(out, maxStack < 1 ? 1 : maxStack);
     PutU2(out, maxLocals);
-    PutU4(out, codeLen + 4);
-    PutU1(out, 0x2b); // aload_1: first instance-method argument is the packet
-    PutU1(out, 0xb8); // invokestatic helper.onPacket(Object)
+    PutU4(out, (uint32_t)(codeLen + prefixLen));
+    if (passObjectArgument) PutU1(out, 0x2b); // aload_1: first instance-method argument
+    PutU1(out, 0xb8); // invokestatic helper.callback
     PutU2(out, methodRef);
     PutBytes(out, code, codeLen);
 
@@ -169,8 +178,9 @@ inline bool ShiftCodeAttribute(const unsigned char* data, size_t len, uint16_t m
         if (!r.u2(start) || !r.u2(end) || !r.u2(handler) || !r.u2(type)) {
             error = "truncated exception-table entry"; return false;
         }
-        PutU2(out, (uint16_t)(start + 4)); PutU2(out, (uint16_t)(end + 4));
-        PutU2(out, (uint16_t)(handler + 4)); PutU2(out, type);
+        PutU2(out, (uint16_t)(start + prefixLen));
+        PutU2(out, (uint16_t)(end + prefixLen));
+        PutU2(out, (uint16_t)(handler + prefixLen)); PutU2(out, type);
     }
 
     uint16_t attrCount = 0;
@@ -189,7 +199,7 @@ inline bool ShiftCodeAttribute(const unsigned char* data, size_t len, uint16_t m
             for (uint16_t j = 0; j < count; ++j) {
                 uint16_t start = 0, line = 0;
                 if (!ar.u2(start) || !ar.u2(line)) { error = "truncated line entry"; return false; }
-                PutU2(shifted, (uint16_t)(start + 4)); PutU2(shifted, line);
+                PutU2(shifted, (uint16_t)(start + prefixLen)); PutU2(shifted, line);
             }
         } else if (name == "LocalVariableTable" || name == "LocalVariableTypeTable") {
             Reader ar(body, attrLen); uint16_t count = 0;
@@ -198,11 +208,11 @@ inline bool ShiftCodeAttribute(const unsigned char* data, size_t len, uint16_t m
             for (uint16_t j = 0; j < count; ++j) {
                 uint16_t start = 0, span = 0, ni = 0, di = 0, slot = 0;
                 if (!ar.u2(start) || !ar.u2(span) || !ar.u2(ni) || !ar.u2(di) || !ar.u2(slot)) { error = "truncated local-variable entry"; return false; }
-                PutU2(shifted, (uint16_t)(start + 4)); PutU2(shifted, span);
+                PutU2(shifted, (uint16_t)(start + prefixLen)); PutU2(shifted, span);
                 PutU2(shifted, ni); PutU2(shifted, di); PutU2(shifted, slot);
             }
         } else if (name == "StackMapTable") {
-            if (!ShiftStackMapFirstFrame(body, attrLen, 4, shifted, error)) return false;
+            if (!ShiftStackMapFirstFrame(body, attrLen, (uint16_t)prefixLen, shifted, error)) return false;
         } else {
             PutBytes(shifted, body, attrLen);
         }
@@ -241,11 +251,13 @@ inline bool PacketDescriptor(const std::string& desc) {
 
 } // namespace detail
 
-inline InjectResult InjectPacketCallbackAtEntry(const unsigned char* data, size_t len,
-                                                const std::vector<std::string>& methodNames,
-                                                const std::string& helperOwner,
-                                                const std::string& callbackName = "onPacket",
-                                                const std::string& callbackDesc = "(Ljava/lang/Object;)V") {
+inline InjectResult InjectCallbackAtEntryImpl(const unsigned char* data, size_t len,
+                                              const std::vector<std::string>& methodNames,
+                                              const std::string& helperOwner,
+                                              const std::string& callbackName,
+                                              const std::string& callbackDesc,
+                                              bool passObjectArgument,
+                                              bool requirePacketDescriptor) {
     using namespace detail;
     InjectResult result;
     if (!data || len < 10) { result.error = "class file is empty or truncated"; return result; }
@@ -296,14 +308,16 @@ inline InjectResult InjectPacketCallbackAtEntry(const unsigned char* data, size_
         uint16_t ma = 0, mn = 0, md = 0, attrs = 0;
         if (!r.u2(ma) || !r.u2(mn) || !r.u2(md) || !r.u2(attrs)) { result.error = "truncated method"; return result; }
         PutU2(out, ma); PutU2(out, mn); PutU2(out, md); PutU2(out, attrs);
-        const bool target = (ma & 0x0008) == 0 && NameMatches(Utf8(cp, mn), methodNames) && PacketDescriptor(Utf8(cp, md));
+        const bool target = (ma & 0x0008) == 0 && NameMatches(Utf8(cp, mn), methodNames) &&
+            (requirePacketDescriptor ? PacketDescriptor(Utf8(cp, md)) : Utf8(cp, md) == "()V");
         for (uint16_t j = 0; j < attrs; ++j) {
             uint16_t ai = 0; uint32_t al = 0; const unsigned char* body = nullptr;
             if (!r.u2(ai) || !r.u4(al) || !r.take(al, body)) { result.error = "truncated method attribute"; return result; }
             if (target && Utf8(cp, ai) == "Code") {
                 matchedCode = true;
                 std::vector<unsigned char> shifted; bool changed = false;
-                if (!ShiftCodeAttribute(body, al, methodRef, cp, helperOwner, callbackName, callbackDesc, shifted, changed, result.error)) return result;
+                if (!ShiftCodeAttribute(body, al, passObjectArgument, methodRef, cp,
+                        helperOwner, callbackName, callbackDesc, shifted, changed, result.error)) return result;
                 PutU2(out, ai); PutU4(out, (uint32_t)shifted.size()); PutBytes(out, shifted.data(), shifted.size());
                 if (changed) { ++result.injectedMethods; result.changed = true; }
             } else {
@@ -326,7 +340,9 @@ inline InjectResult InjectPacketCallbackAtEntry(const unsigned char* data, size_
         return result;
     }
     if (!result.changed) {
-        result.error = "no validated packet-send method matched";
+        result.error = requirePacketDescriptor
+            ? "no validated packet-send method matched"
+            : "no validated void instance method matched";
         return result;
     }
     result.ok = true;
@@ -334,8 +350,27 @@ inline InjectResult InjectPacketCallbackAtEntry(const unsigned char* data, size_
     return result;
 }
 
+inline InjectResult InjectPacketCallbackAtEntry(const unsigned char* data, size_t len,
+                                                const std::vector<std::string>& methodNames,
+                                                const std::string& helperOwner,
+                                                const std::string& callbackName = "onPacket",
+                                                const std::string& callbackDesc = "(Ljava/lang/Object;)V") {
+    return InjectCallbackAtEntryImpl(data, len, methodNames, helperOwner,
+        callbackName, callbackDesc, true, true);
+}
+
+inline InjectResult InjectVoidMethodCallbackAtEntry(const unsigned char* data, size_t len,
+                                                    const std::vector<std::string>& methodNames,
+                                                    const std::string& helperOwner,
+                                                    const std::string& callbackName,
+                                                    const std::string& callbackDesc = "()V") {
+    return InjectCallbackAtEntryImpl(data, len, methodNames, helperOwner,
+        callbackName, callbackDesc, false, false);
+}
+
 inline std::vector<unsigned char> BuildNativeCallbackClass(const std::string& internalName,
-                                                           const std::string& callbackName = "onPacket") {
+                                                           const std::string& callbackName = "onPacket",
+                                                           const std::string& callbackDesc = "(Ljava/lang/Object;)V") {
     using namespace detail;
     std::vector<unsigned char> out;
     PutU4(out, 0xCAFEBABE); PutU2(out, 0); PutU2(out, 52); PutU2(out, 7);
@@ -345,8 +380,7 @@ inline std::vector<unsigned char> BuildNativeCallbackClass(const std::string& in
     PutU1(out, 1); PutU2(out, (uint16_t)objectName.size()); PutBytes(out, (const unsigned char*)objectName.data(), objectName.size());
     PutU1(out, 7); PutU2(out, 3);
     PutU1(out, 1); PutU2(out, (uint16_t)callbackName.size()); PutBytes(out, (const unsigned char*)callbackName.data(), callbackName.size());
-    const std::string desc = "(Ljava/lang/Object;)V";
-    PutU1(out, 1); PutU2(out, (uint16_t)desc.size()); PutBytes(out, (const unsigned char*)desc.data(), desc.size());
+    PutU1(out, 1); PutU2(out, (uint16_t)callbackDesc.size()); PutBytes(out, (const unsigned char*)callbackDesc.data(), callbackDesc.size());
     PutU2(out, 0x0031); PutU2(out, 2); PutU2(out, 4); // public final super
     PutU2(out, 0); PutU2(out, 0); // interfaces, fields
     PutU2(out, 1); PutU2(out, 0x0109); PutU2(out, 5); PutU2(out, 6); PutU2(out, 0); // public static native

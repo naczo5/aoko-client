@@ -1,0 +1,355 @@
+/* The pages: sections, forms, stats, the palette board, the game window list. */
+
+.section + .section,
+.section + .palettes,
+.stats + .section {
+  margin-top: 36px;
+}
+
+.section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.section__title {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.section__body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 110px auto;
+  gap: 8px;
+}
+
+.configrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.configrow .field {
+  flex: 1;
+  min-width: 140px;
+}
+
+.status-line,
+.empty,
+.version {
+  color: var(--dim-text);
+}
+
+.version {
+  margin-top: 36px;
+  font-size: 13px;
+}
+
+/* ---------------------------------------------------------------- stats */
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 36px;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stat__label,
+.stat__sub {
+  color: var(--dim-text);
+}
+
+.stat__value {
+  font-size: 34px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-viewport {
+  min-width: 0;
+  overflow-x: auto;
+  padding-bottom: 8px;
+}
+
+.chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  height: 200px;
+}
+
+.chart__col {
+  display: flex;
+  flex: 1 0 2rem;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: stretch;
+  gap: 6px;
+  height: 100%;
+}
+
+.chart__bar {
+  min-height: 2px;
+  border-radius: 4px 4px 0 0;
+  background: var(--accent);
+  transform-origin: bottom center;
+  /* The columns grow out of the baseline one after the other, which is what makes a histogram
+   * read as measured rather than as a printed picture. `--stagger` comes from the column. */
+  animation: bar-grow var(--slow) var(--ease) both;
+  animation-delay: min(calc(var(--stagger, 0) * 12ms), 140ms);
+}
+
+@keyframes bar-grow {
+  from {
+    opacity: 0;
+    transform: scaleY(0.2);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.chart__tick {
+  color: var(--dim-text);
+  font-size: 12px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- palette board */
+
+.palettes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 10px;
+}
+
+.palette {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  text-align: left;
+  transition:
+    background var(--base) var(--ease),
+    border-color var(--base) var(--ease),
+    transform var(--fast) var(--ease);
+}
+
+.palette:hover {
+  background: var(--wash);
+  transform: translateY(-1px);
+}
+
+.palette:active {
+  transform: translateY(0) scale(0.99);
+}
+
+.palette[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+
+.palette__preview {
+  position: relative;
+  display: block;
+  height: 46px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.palette__panel {
+  position: absolute;
+  inset: 12px 8px 0 8px;
+  border-radius: 6px 6px 0 0;
+}
+
+.palette__accent {
+  position: absolute;
+  top: 18px;
+  left: 14px;
+  width: 36px;
+  height: 6px;
+  border-radius: 3px;
+}
+
+.palette__name {
+  padding: 0 4px 2px;
+  font-weight: 500;
+}
+
+/* ---------------------------------------------------------------- game windows */
+
+.targets {
+  display: flex;
+  flex-direction: column;
+}
+
+.target {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 6px 4px;
+  transition: background var(--base) var(--ease);
+  animation: row-in var(--base) var(--ease) both;
+  animation-delay: min(calc(var(--stagger, 0) * 18ms), 160ms);
+}
+
+.target:hover {
+  background: var(--wash);
+}
+
+.target + .target {
+  border-top: 1px solid var(--hairline);
+}
+
+.target[data-likely='false'] .target__name {
+  color: var(--dim-text);
+}
+
+.target__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.target__version,
+.target__confidence {
+  color: var(--dim-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- module extras */
+
+/* The panic card's manual trigger. It is the one action a module pane holds, and the only control
+ * in the window that ends the session, so it is the one block tinted at rest: the danger token is
+ * mixed into the panel exactly the way the message strip mixes it, which keeps the tint legible on
+ * both the dark and the light palette. */
+.panic {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 60ch;
+  padding: 18px 20px;
+  border: 1px solid color-mix(in srgb, var(--danger) 34%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--danger) 9%, var(--panel));
+}
+
+.panic .button {
+  padding: 9px 18px;
+  border: 1px solid color-mix(in srgb, var(--danger) 48%, transparent);
+  background: color-mix(in srgb, var(--danger) 16%, var(--inset));
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.panic__note {
+  color: var(--text);
+}
+
+.panic__state {
+  color: var(--dim-text);
+  font-size: 13px;
+}
+
+.readout {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 16px;
+  align-items: baseline;
+}
+
+.readout__label {
+  color: var(--dim-text);
+}
+
+.readout__mono {
+  font-size: 13px;
+}
+
+.blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.blocks__title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.blocks__list {
+  display: flex;
+  flex-direction: column;
+}
+
+.blocks__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+}
+
+.blocks__row + .blocks__row {
+  border-top: 1px solid var(--hairline);
+}
+
+.blocks__name {
+  flex: 1;
+  min-width: 0;
+}
+
+.blocks__swatch {
+  flex: none;
+  width: 26px;
+  height: 18px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  transition: transform var(--fast) var(--ease), border-color var(--base) var(--ease);
+}
+
+.blocks__swatch:hover {
+  border-color: var(--accent);
+  transform: scale(1.06);
+}
+
+.blocks__swatch:active {
+  transform: scale(0.97);
+}
+
+.blocks__add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.blocks__add .field {
+  flex: 1;
+}

@@ -1,0 +1,319 @@
+---
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const screenshot = `${base}/screenshots/client.png`;
+const animation = `${base}/screenshots/gui.gif`;
+
+const highlights = [
+  {
+    title: 'Combat & PvP',
+    detail: 'AutoClicker, Aim Assist, Triggerbot, Auto Rod and Throwpot.',
+    href: '#modules',
+    tab: 'combat',
+  },
+  {
+    title: 'HUD & visuals',
+    detail: 'Nametags, ESP, Radar, BedPlates and live HUD editing.',
+    href: `${base}/modules/visual/hud-editor/`,
+  },
+  {
+    title: 'Profiles & keybinds',
+    detail: 'Save per-server configs, share binds and trigger Panic.',
+    href: `${base}/profiles-keybinds/`,
+  },
+  {
+    title: 'Themes & search',
+    detail: '21 themes, 8 module list styles and Ctrl+K search.',
+    href: `${base}/integration/gui-customization/`,
+  },
+];
+---
+<section id="preview" class="preview-section" data-reveal>
+  <div class="wrap showcase">
+    <div class="showcase-copy">
+      <h2>Inside Aoko</h2>
+      <p>Configure combat, render, utility, keybinds and themes from one desktop window. Changes sync live in-game.</p>
+      <ul class="highlights">
+        {highlights.map((item) => (
+          <li>
+            <a href={item.href} data-jump-tab={item.tab}>
+              <span class="highlight-head">
+                <strong>{item.title}</strong>
+                <span class="arrow" aria-hidden="true">↗</span>
+              </span>
+              <span class="highlight-detail">{item.detail}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </div>
+    <div class="deck">
+      <button class="preview-open" type="button" aria-label="Open animated Aoko preview">
+        <img src={screenshot} width="1200" height="720" alt="Aoko’s AutoClicker panel in Sundown" />
+        <span class="play-badge" aria-hidden="true">
+          <svg width="11" height="12" viewBox="0 0 11 12" fill="currentColor">
+            <path d="M1 1.2v9.6L10 6z" />
+          </svg>
+          <span>Watch GUI preview</span>
+        </span>
+      </button>
+    </div>
+  </div>
+  <dialog class="preview-dialog" aria-label="Animated Aoko preview">
+    <div class="preview-frame">
+      <div class="preview-bar">
+        <span>Aoko preview</span>
+        <div class="preview-controls">
+          <span class="esc-hint" aria-hidden="true">Esc to close</span>
+          <button class="preview-close" type="button" aria-label="Close preview">×</button>
+        </div>
+      </div>
+      <div class="preview-stage">
+        <img data-animation={animation} width="1200" height="720" alt="Aoko’s modules, search and settings" />
+      </div>
+    </div>
+  </dialog>
+</section>
+<script>
+  const dialog = document.querySelector<HTMLDialogElement>('.preview-dialog');
+  const opener = document.querySelector<HTMLButtonElement>('.preview-open');
+  const closer = document.querySelector<HTMLButtonElement>('.preview-close');
+  const animation = dialog?.querySelector<HTMLImageElement>('[data-animation]');
+
+  opener?.addEventListener('click', () => {
+    if (!dialog || !animation) return;
+    animation.src = animation.dataset.animation ?? '';
+    dialog.showModal();
+  });
+  closer?.addEventListener('click', () => dialog?.close());
+  dialog?.addEventListener('click', (event) => {
+    if (event.target === dialog) dialog.close();
+  });
+  dialog?.addEventListener('close', () => animation?.removeAttribute('src'));
+
+  document.querySelectorAll<HTMLAnchorElement>('[data-jump-tab]').forEach((link) => {
+    link.addEventListener('click', () => {
+      const targetTab = link.dataset.jumpTab;
+      if (!targetTab) return;
+      document.querySelector<HTMLButtonElement>(`#modules [data-tab="${targetTab}"]`)?.click();
+    });
+  });
+</script>
+<style>
+  .preview-section {
+    background: var(--night-band);
+  }
+  .showcase {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr);
+    align-items: center;
+    gap: clamp(28px, 4.5vw, 56px);
+  }
+  .showcase-copy p {
+    margin-top: 14px;
+    line-height: 1.55;
+  }
+  .highlights {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    list-style: none;
+    padding: 0;
+    margin: 24px 0 0;
+  }
+  .highlights a {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    height: 100%;
+    padding: 13px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--night-deep);
+    text-decoration: none;
+    transition: border-color 160ms ease, transform 160ms ease, background-color 160ms ease;
+  }
+  .highlights a:hover {
+    border-color: var(--sun);
+    background: var(--surface);
+    transform: translateY(-2px);
+    text-decoration: none;
+  }
+  .highlight-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 14px;
+    color: var(--text);
+  }
+  .highlight-head .arrow {
+    color: var(--sun);
+    font-size: 13px;
+    transition: transform 160ms ease;
+  }
+  .highlights a:hover .arrow {
+    transform: translate(2px, -2px);
+  }
+  .highlight-detail {
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+  .deck {
+    position: relative;
+    display: grid;
+    align-items: center;
+  }
+  .preview-open {
+    position: relative;
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 2px solid var(--border-strong);
+    border-radius: 12px;
+    background: var(--night-deep);
+    cursor: pointer;
+    overflow: hidden;
+    box-shadow: 8px 8px 0 #120d1d;
+    transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+  }
+  .preview-open:hover {
+    border-color: var(--sun);
+    transform: translate(-2px, -2px);
+    box-shadow: 10px 10px 0 #120d1d;
+  }
+  .preview-open img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .play-badge {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 14px;
+    border-radius: 8px;
+    background: var(--sun);
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: bold;
+    box-shadow: 0 3px var(--button-shadow);
+    transition: transform 160ms ease, background-color 160ms ease;
+  }
+  .preview-open:hover .play-badge {
+    background: #ffd1ae;
+    transform: translateY(-2px);
+  }
+  .preview-dialog {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    width: min(860px, 84vw);
+    max-width: none;
+    max-height: 86vh;
+    padding: 0;
+    border: 2px solid var(--border-strong);
+    border-radius: 14px;
+    background: var(--night-deep);
+    overflow: hidden;
+    box-shadow: 0 24px 70px #080410cc;
+    color: var(--text);
+  }
+  .preview-dialog::backdrop {
+    background: rgba(16, 10, 27, 0.78);
+  }
+  .preview-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 48px;
+    padding: 6px 12px 6px 18px;
+    border-bottom: 1px solid var(--border);
+    background: var(--night);
+    color: var(--text);
+    font-size: 14px;
+    font-weight: bold;
+  }
+  .preview-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .esc-hint {
+    font-size: 12px;
+    font-weight: normal;
+    color: var(--muted);
+  }
+  .preview-stage {
+    background: #140f20;
+  }
+  .preview-dialog img {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: calc(86vh - 50px);
+    object-fit: contain;
+  }
+  .preview-close {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    color: var(--text);
+    background: var(--surface);
+    border-radius: 8px;
+    font-size: 24px;
+    line-height: 1;
+  }
+  .preview-close:hover {
+    background: var(--border-strong);
+    color: var(--sun);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .preview-dialog[open] {
+      animation: preview-enter 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+    .preview-dialog[open]::backdrop {
+      animation: backdrop-enter 200ms ease both;
+    }
+    @keyframes preview-enter {
+      from {
+        opacity: 0;
+        transform: translateY(18px) scale(0.94);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+    @keyframes backdrop-enter {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+  }
+  @media (max-width: 920px) {
+    .showcase {
+      grid-template-columns: 1fr;
+      gap: 24px;
+    }
+    .preview-dialog {
+      width: 92vw;
+    }
+  }
+  @media (max-width: 560px) {
+    .highlights {
+      grid-template-columns: 1fr;
+    }
+    .esc-hint {
+      display: none;
+    }
+    .play-badge {
+      right: 10px;
+      bottom: 10px;
+      padding: 7px 12px;
+      font-size: 12px;
+    }
+  }
+</style>

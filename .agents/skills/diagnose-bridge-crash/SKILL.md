@@ -17,16 +17,20 @@ signature. Mapping misses must fail open; they are not crashes.
 
 ### Step 1: Bridge debug logs
 
-Written next to the loaded DLL (`Aoko\bin\Debug\net8.0-windows\` or publish root):
+Look beside the loaded DLL for `bridge_debug.log` (1.8.9) or
+`bridge_261_debug.log` (1.21.x and 26.x). On Windows, the host writes
+`logs\aoko.log` beside the executable (`%AppData%\Aoko\logs\aoko.log` only when
+that directory is not writable). Use `RUST_LOG=debug` for more host detail.
 
-* `bridge_debug.log` — 1.8.9
-* `bridge_261_debug.log` — 1.21 / 26.1 / 26.2 / 26.3
-* `loader_ui_debug.log` — C# UI lifecycle
+Note two log pitfalls before trusting timestamps or timings:
 
-```powershell
-Get-Content ".\Aoko\bin\Debug\net8.0-windows\bridge_261_debug.log" -Tail 60 -ErrorAction SilentlyContinue
-Get-Content ".\Aoko\bin\Debug\net8.0-windows\bridge_debug.log" -Tail 60 -ErrorAction SilentlyContinue
-```
+- `bridge.cpp`'s `MainThread started | built <date> <time>` banner uses `__DATE__`/`__TIME__`, so it reflects when `bridge.cpp` was last compiled (incremental builds may skip it when only other TUs change).
+- In `aoko.log`, `parse≈969ms/s` includes blocking wait time in `crates/aoko-core/src/runtime/ingest/pump.rs` (`client.pump()`), so high `parse` ms/s reflects idle socket waiting rather than CPU saturation.
+
+Correlate the loaded DLL, game version and last observed action with the fault.
+Use action history only if the tested build actually provides it. Keep raw dumps,
+tokens and session data out of [known bugs](../../../docs/known-bugs.md).
+Record a sanitized frame, reproducer and confidence level there for new findings.
 
 ### Step 2: JVM crash dumps (`hs_err_pid*.log`)
 
@@ -92,6 +96,15 @@ Minecraft 26.3 replaced GLFW with SDL3 (window class `SDL_app`, not `GLFW30`). T
 overlay locates the game window via `RenderBackend_FindGameWindow()`; a log line
 `Game window located: class=...` confirms it. If it never appears, the overlay
 has no window and nothing renders.
+
+On 1.8.9 Polydium Vulkan, never call `GetWindowTextA` (or other synchronous
+`WM_*` queries) inside `PresentThread` / `RenderBackend_FindGameWindow()`: it
+AB-BA deadlocks against Minecraft's `Client thread` waiting inside
+`PresentThread.await()` (5 s timeout).
+
+If `node scripts/build-release.mjs` fails to rename `dist\Aoko` with `EBUSY`,
+close `Aoko.exe` and Minecraft first so running binaries and injected DLLs
+release their locks.
 
 ### E. Mapping / Yarn-Mojmap miss (not a crash)
 

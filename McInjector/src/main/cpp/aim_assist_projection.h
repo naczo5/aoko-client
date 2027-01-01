@@ -17,11 +17,19 @@ inline bool SelectClosestBodyPoint(
     int viewportHeight,
     Projector projector,
     float* outScreenX,
-    float* outScreenY)
+    float* outScreenY,
+    int area = 0)
 {
     if (viewportWidth <= 0 || viewportHeight <= 0 || !outScreenX || !outScreenY)
         return false;
 
+    // 0 closest, 1 center, 2 head, 3 chest, 4 pelvis, 5 closest inset.
+    if (area >= 1 && area <= 4) {
+        static const double heights[] = { 0, 0.90, 1.62, 1.30, 0.75 };
+        return projector(baseX, baseY + heights[area], baseZ, outScreenX, outScreenY)
+            && std::isfinite(*outScreenX) && std::isfinite(*outScreenY);
+    }
+    const double inset = area == 5 ? 0.65 : 1.0;
     static const double xOffsets[] = { -0.30, 0.0, 0.30 };
     static const double zOffsets[] = { -0.30, 0.0, 0.30 };
     static const double yOffsets[] = { 0.15, 0.55, 0.95, 1.35, 1.75 };
@@ -39,9 +47,9 @@ inline bool SelectClosestBodyPoint(
                 float screenX = 0.0f;
                 float screenY = 0.0f;
                 if (!projector(
-                        baseX + xOffset,
-                        baseY + yOffset,
-                        baseZ + zOffset,
+                        baseX + xOffset * inset,
+                        baseY + (area == 5 ? 0.9 + (yOffset - 0.9) * inset : yOffset),
+                        baseZ + zOffset * inset,
                         &screenX,
                         &screenY)) {
                     continue;

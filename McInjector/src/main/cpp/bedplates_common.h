@@ -25,17 +25,26 @@ enum BedFacingIndex {
 
 inline bool IsBedBlockId(const std::string& rawId) {
     std::string id = BlockEspNormalizeId(rawId);
-    if (id.empty()) return false;
-    if (id == "bed" || id == "bedblock") return true;
-    // Colored beds: red_bed, white_bed, ...
-    const std::string suffix = "_bed";
-    if (id.size() > suffix.size()
-        && id.compare(id.size() - suffix.size(), suffix.size(), suffix) == 0) {
-        return true;
+    if (id == "bed" || id == "bedblock" || id == "bed_name") return true;
+    if (id.size() <= 4 || id.compare(id.size() - 4, 4, "_bed") != 0) return false;
+    static const char* const beds[] = {
+        "white_bed", "orange_bed", "magenta_bed", "light_blue_bed",
+        "yellow_bed", "lime_bed", "pink_bed", "gray_bed",
+        "light_gray_bed", "cyan_bed", "purple_bed", "blue_bed",
+        "brown_bed", "green_bed", "red_bed", "black_bed"
+    };
+    for (const char* bed : beds) {
+        if (id == bed) return true;
     }
-    // Some runtimes surface "tile.bed.name" → "bed_name" after normalize.
-    if (id == "bed_name" || id.rfind("bed_", 0) == 0) return true;
     return false;
+}
+
+// Class.getName() includes the package. FlowerBedBlock is a separate block.
+inline bool IsBedBlockClassName(const std::string& name) {
+    const size_t dot = name.rfind('.');
+    const size_t start = dot == std::string::npos ? 0 : dot + 1;
+    return name.compare(start, std::string::npos, "BedBlock") == 0
+        || name.compare(start, std::string::npos, "Bed") == 0;
 }
 
 // Blocks that must never appear on a BedPlate (air variants, empty).
@@ -258,7 +267,8 @@ inline std::string BedPlateShortLabel(const std::string& rawId) {
         if (id.find("lime") != std::string::npos) return "LWl";
         return "Wl";
     }
-    if (id.find("bed") != std::string::npos) return "Bed";
+    if (IsBedBlockId(id)) return "Bed";
+    if (id == "flower_bed" || id == "flowerbed") return "Flw";
     if (id.find("stone") != std::string::npos) return "Stn";
     if (id.find("dirt") != std::string::npos) return "Drt";
     if (id.find("sand") != std::string::npos) return "Snd";
@@ -276,6 +286,124 @@ inline std::string BedPlateShortLabel(const std::string& rawId) {
             out.push_back(out.empty() ? (char)std::toupper((unsigned char)c) : (char)std::tolower((unsigned char)c));
     }
     return out.empty() ? "?" : out;
+}
+
+// A bed head/foot pair as recorded by a chunk scan. Both bridges store these
+// in their per-chunk caches with the same shape.
+struct BedPlateCandidate {
+    int x, y, z;
+};
+
+// Per-chunk bed candidate list, keyed by lc::ChunkKey in each bridge's
+// std::map<long long, BedPlatesChunkCache>.
+struct BedPlatesChunkCache {
+    std::vector<BedPlateCandidate> beds;
+};
+
+// Shared body of the per-bridge PublishBedPlatesFromCache{18,121} publishers:
+// canonicalize the cached bed pairs, sort by distance, cap the plate count,
+// then sample the shell blocks around each bed and aggregate the visible ids.
+// Still no JNI here - the bridge supplies a block-id resolver for its runtime,
+// the log sink, the optional diagnostics suffix and the publish step (the swap
+// under the bridge's list mutex). RenderDataT is the bridge's plate record
+// (int x, y, z; double dist; std::vector<std::string> blocks).
+template <typename RenderDataT, typename ResolveBlockId, typename LogFn, typename PublishFn>
+inline void PublishBedPlatesFromCache(const std::map<long long, BedPlatesChunkCache>& cache,
+                                      double px, double py, double pz,
+                                      unsigned long now, int scanned,
+                                      const std::string& diagSuffix,
+                                      ResolveBlockId resolveBlockId,
+                                      LogFn log,
+                                      PublishFn publish) {
+    static thread_local std::vector<BedPlateCandidate> allBeds;
+    allBeds.clear();
+    for (auto& kv : cache)
+        for (auto& b : kv.second.beds) allBeds.push_back(b);
+
+    auto hasBedAt = [&](int x, int y, int z) -> bool {
+        for (auto& b : allBeds) if (b.x == x && b.y == y && b.z == z) return true;
+        return false;
+    };
+
+    struct CanonicalBed { int x, y, z; int facing; double dist; };
+    static thread_local std::vector<CanonicalBed> canonical;
+    canonical.clear();
+    for (auto& b : allBeds) {
+        bool hasNegX = hasBedAt(b.x - 1, b.y, b.z);
+        bool hasNegZ = hasBedAt(b.x, b.y, b.z - 1);
+        if (!BedPlatesIsCanonicalHalf(hasNegX, hasNegZ)) continue;
+        int ox = 0, oz = 0;
+        if (hasBedAt(b.x + 1, b.y, b.z)) ox = 1;
+        else if (hasBedAt(b.x - 1, b.y, b.z)) ox = -1;
+        else if (hasBedAt(b.x, b.y, b.z + 1)) oz = 1;
+        else if (hasBedAt(b.x, b.y, b.z - 1)) oz = -1;
+        int facing = (ox == 0 && oz == 0) ? 0 : BedFacingFromFootOffset(ox, oz);
+        double ddx = ((double)b.x + 0.5) - px;
+        double ddy = (double)b.y - py;
+        double ddz = ((double)b.z + 0.5) - pz;
+        CanonicalBed cb;
+        cb.x = b.x; cb.y = b.y; cb.z = b.z; cb.facing = facing;
+        cb.dist = std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
+        canonical.push_back(cb);
+    }
+    std::sort(canonical.begin(), canonical.end(),
+              [](const CanonicalBed& a, const CanonicalBed& b) { return a.dist < b.dist; });
+    const size_t kMaxBedPlates = 32;
+    if (canonical.size() > kMaxBedPlates) canonical.resize(kMaxBedPlates);
+
+    std::vector<RenderDataT> result;
+    result.reserve(canonical.size());
+    static thread_local std::vector<BedPlateSample> samples;
+    for (auto& bed : canonical) {
+        CollectBedPlateSamples(bed.x, bed.y, bed.z, bed.facing, samples);
+        BedPlateCountState counts;
+        for (auto& s : samples) {
+            std::string id;
+            if (resolveBlockId(s.x, s.y, s.z, id)) {
+                counts.incrementBlock(s.layer, id);
+            }
+        }
+        counts.sortLayersByFrequency();
+        std::vector<std::string> visible;
+        counts.collectVisibleBlockIds(visible);
+        RenderDataT d;
+        d.x = bed.x; d.y = bed.y; d.z = bed.z;
+        d.dist = bed.dist;
+        d.blocks = visible;
+        result.push_back(std::move(d));
+    }
+
+    // Diagnostics, not telemetry: this publisher runs every scan tick while a bed is
+    // in range, and the old form logged every 2 s regardless of whether anything had
+    // changed - identical "BedPlates: halves=.." repeats dominated both bridges' logs.
+    // Log a change only (nametag logger's static last-logged value) with the 2 s floor,
+    // so a flapping count cannot spam. Not behind the perf switch: a user's log is the
+    // only evidence we get from a session we cannot reproduce.
+    static unsigned long s_lastBedDiagMs = 0;
+    static int s_lastBedHalves = -1;
+    static int s_lastBedPlates = -1;
+    static int s_lastBedChunks = -1;
+    static int s_lastBedScanned = -1;
+    if (now - s_lastBedDiagMs > 2000) {
+        const int halves = (int)allBeds.size();
+        const int plates = (int)result.size();
+        const int chunks = (int)cache.size();
+        if (halves != s_lastBedHalves || plates != s_lastBedPlates ||
+            chunks != s_lastBedChunks || scanned != s_lastBedScanned) {
+            s_lastBedDiagMs = now;
+            s_lastBedHalves = halves;
+            s_lastBedPlates = plates;
+            s_lastBedChunks = chunks;
+            s_lastBedScanned = scanned;
+            log("BedPlates: halves=" + std::to_string(halves)
+                + " plates=" + std::to_string(plates)
+                + " cachedChunks=" + std::to_string(chunks)
+                + " scannedThisTick=" + std::to_string(scanned)
+                + diagSuffix);
+        }
+    }
+
+    publish(result);
 }
 
 } // namespace lc

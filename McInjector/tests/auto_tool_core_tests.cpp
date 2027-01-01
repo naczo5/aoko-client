@@ -219,6 +219,61 @@ int main()
     ExpectBool(true, act.switchSlot, "Bedwars mode does not block weapon swap when hitting entity on a chest");
     ExpectEq(1, act.targetSlot, "Switches to weapon slot 1");
 
+    // Test 15: with Swap back off, completing the swap releases hotbar ownership
+    state.Reset();
+    cfg.bedwarsMode = false;
+    cfg.swapBack = false;
+    cfg.onlyWhileSneaking = false;
+    cfg.requireMouseDown = true;
+    input.currentSlot = 0;
+    input.mouseDown = true;
+    input.isBlockHit = true;
+    input.isEntityHit = false;
+    input.bestToolSlot = 2;
+    input.bestWeaponSlot = -1;
+    input.nowMs = 8000;
+    act = autotool::UpdateAutoToolState(state, cfg, input);
+    ExpectBool(false, act.switchSlot, "swap-to delay starts with Swap back off");
+    input.nowMs = 8050;
+    act = autotool::UpdateAutoToolState(state, cfg, input);
+    ExpectBool(true, act.switchSlot, "swaps to the tool with Swap back off");
+    input.currentSlot = 2;
+    input.bestToolSlot = 2;
+    input.nowMs = 8100;
+    act = autotool::UpdateAutoToolState(state, cfg, input);
+    ExpectBool(false, act.switchSlot, "stays on the tool while still targeted");
+    ExpectBool(false, state.swapped, "Swap back off releases swapped after landing");
+    ExpectEq(-1, state.originalSlot, "Swap back off clears originalSlot after landing");
+    input.bestToolSlot = 4;
+    input.nowMs = 8150;
+    act = autotool::UpdateAutoToolState(state, cfg, input);
+    ExpectBool(true, act.switchSlot, "Swap back off still retargets a new block immediately while LMB is held");
+    ExpectEq(4, act.targetSlot, "Fast retarget switches from slot 2 to slot 4");
+
+    // Test 16: a manual slot change cancels the pending swap-back
+    state.Reset();
+    cfg.swapBack = true;
+    input.currentSlot = 0;
+    input.mouseDown = true;
+    input.isBlockHit = true;
+    input.bestToolSlot = 2;
+    input.nowMs = 9000;
+    act = autotool::UpdateAutoToolState(state, cfg, input);
+    input.nowMs = 9050;
+    act = autotool::UpdateAutoToolState(state, cfg, input);
+    ExpectBool(true, act.switchSlot, "swaps to tool before manual-change test");
+    input.currentSlot = 2;
+    input.mouseDown = false;
+    input.nowMs = 9100;
+    act = autotool::UpdateAutoToolState(state, cfg, input);
+    ExpectBool(true, state.swapBackPending, "swap-back starts after releasing LMB");
+    input.currentSlot = 5; // player manually scrolled elsewhere
+    input.nowMs = 9500;
+    act = autotool::UpdateAutoToolState(state, cfg, input);
+    ExpectBool(false, act.switchSlot, "manual slot change cancels swap-back");
+    ExpectBool(false, state.swapBackPending, "manual slot change clears swapBackPending");
+    ExpectBool(false, state.swapped, "manual slot change clears swapped");
+
     if (g_failures != 0) {
         std::cerr << "Auto Tool core tests failed: " << g_failures << std::endl;
         return 1;

@@ -1,10 +1,10 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import { DISCORD_URL, REPO_URL } from './src/lib/links.mjs';
 
 // The site is published to GitHub Pages at https://naczo5.github.io/aoko-client/
-// The hand-rolled landing page lives in `src/landing.html` and is served at the site
-// root ("/aoko-client/") by `src/pages/index.astro`.
+// The landing page is `src/pages/index.astro`, served at the site root ("/aoko-client/").
 // Starlight owns the documentation routes underneath it (e.g. /getting-started/, /modules/...).
 export default defineConfig({
   site: 'https://naczo5.github.io',
@@ -13,41 +13,21 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'aoko docs',
-      description:
-        'Documentation for aoko client — an open-source utility client for Lunar Client and standalone Minecraft instances (1.8.9 Forge, modern Fabric).',
-      tagline: 'Open-source utility client for Lunar Client & standalone Minecraft instances (1.8.9, 1.21.x, 26.1, 26.2).',
-      logo: {
-        src: './src/assets/logo.svg',
-        alt: 'aoko client',
-      },
-      customCss: ['./src/styles/docs.css'],
-      head: [
-        {
-          tag: 'link',
-          attrs: { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
-        },
-        {
-          tag: 'link',
-          attrs: { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: 'anonymous' },
-        },
-        {
-          tag: 'link',
-          attrs: {
-            rel: 'stylesheet',
-            href: 'https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=JetBrains+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap',
-          },
-        },
-      ],
+      logo: { src: './src/assets/aoko.svg', alt: '' },
+      favicon: '/favicon.ico',
+      description: 'Set up Aoko for Minecraft, configure modules and customise your keybinds.',
+      head: [{ tag: 'meta', attrs: { property: 'og:site_name', content: 'Aoko Docs' } }],
       // Link the docs back to the landing page (served at the site root).
       social: [
+        { icon: 'discord', label: 'Discord', href: DISCORD_URL },
         {
           icon: 'github',
           label: 'GitHub',
-          href: 'https://github.com/naczo5/aoko-client',
+          href: REPO_URL,
         },
       ],
-      // A small link back to the marketing landing page served at the site root.
-      components: {},
+      components: { Head: './src/components/DocsHead.astro' },
+      customCss: ['./src/styles/docs.css'],
       sidebar: [
         {
           label: 'Basics',
@@ -55,6 +35,14 @@ export default defineConfig({
             { label: 'Getting started', slug: 'getting-started' },
             { label: 'Profiles & keybinds', slug: 'profiles-keybinds' },
             { label: 'Panic', slug: 'panic' },
+          ],
+        },
+        {
+          label: 'External GUI',
+          items: [
+            { label: 'Module search', slug: 'gui/module-search' },
+            { label: 'Accounts', slug: 'gui/accounts' },
+            { label: 'Servers', slug: 'gui/servers' },
           ],
         },
         {
@@ -67,9 +55,10 @@ export default defineConfig({
                 { label: 'Aim Assist', slug: 'modules/combat/aim-assist' },
                 { label: 'Triggerbot', slug: 'modules/combat/triggerbot' },
                 { label: 'Auto Rod', slug: 'modules/combat/auto-rod' },
+                { label: 'Backtrack', slug: 'modules/combat/backtrack' },
                 { label: 'Reach', slug: 'modules/combat/reach' },
                 { label: 'Velocity', slug: 'modules/combat/velocity' },
-                { label: 'AutoTotem', slug: 'modules/combat/autototem' },
+                { label: 'Jump Reset', slug: 'modules/beta/jump-reset' },
               ],
             },
             {
@@ -89,6 +78,18 @@ export default defineConfig({
                 { label: 'Block ESP', slug: 'modules/visual/block-esp' },
                 { label: 'BedPlates', slug: 'modules/visual/bedplates' },
                 { label: 'Fireball Warning', slug: 'modules/visual/fireball-warning' },
+                { label: 'Radar', slug: 'modules/visual/radar' },
+                { label: 'Player ESP', slug: 'modules/visual/player-esp' },
+                { label: 'Pointers', slug: 'modules/visual/pointers' },
+                { label: 'Fullbright', slug: 'modules/visual/fullbright' },
+                { label: 'Freecam', slug: 'modules/visual/freecam' },
+                { label: 'Base Finder', slug: 'modules/visual/base-finder' },
+                { label: 'Mascots', slug: 'modules/visual/mascots' },
+                { label: 'Trajectories', slug: 'modules/beta/trajectories' },
+                { label: 'TNT Timer', slug: 'modules/visual/tnt-timer' },
+                { label: 'Hit Particles', slug: 'modules/visual/hit-particles' },
+                { label: 'Jump Circles', slug: 'modules/visual/jump-circles' },
+                { label: 'Break Progress', slug: 'modules/beta/break-progress' },
                 { label: 'Module List & Logo', slug: 'modules/visual/module-list' },
                 { label: 'HUD Editor', slug: 'modules/visual/hud-editor' },
               ],
@@ -105,22 +106,30 @@ export default defineConfig({
                 { label: 'AutoHeal', slug: 'modules/utility/autoheal' },
                 { label: 'GTB Helper', slug: 'modules/utility/gtb-helper' },
                 { label: 'AntiDebuff', slug: 'modules/utility/antidebuff' },
+                { label: 'Block In', slug: 'modules/utility/block-in' },
+                { label: 'Clutch', slug: 'modules/utility/clutch' },
+                { label: 'Sprint', slug: 'modules/movement/sprint' },
               ],
             },
             {
               label: 'Beta',
               items: [
-                { label: 'Kill Aura', slug: 'modules/combat/killaura' },
-                { label: 'Jump Reset', slug: 'modules/beta/jump-reset' },
+                { label: 'AutoTotem', slug: 'modules/combat/autototem' },
+                { label: 'AutoMace', slug: 'modules/combat/auto-mace' },
                 { label: 'Hit Select', slug: 'modules/beta/hit-select' },
                 { label: 'WTap', slug: 'modules/combat/wtap' },
-                { label: 'Trajectories', slug: 'modules/beta/trajectories' },
                 { label: 'Murder Mystery', slug: 'modules/beta/murder-mystery' },
-                { label: 'Break Progress', slug: 'modules/beta/break-progress' },
                 { label: 'No Hurt Cam', slug: 'modules/visual/no-hurt-cam' },
-                { label: 'TNT Timer', slug: 'modules/visual/tnt-timer' },
                 { label: 'Fast Place', slug: 'modules/utility/fast-place' },
-                { label: 'Sprint', slug: 'modules/movement/sprint' },
+                { label: 'No Jump Delay', slug: 'modules/beta/no-jump-delay' },
+              ],
+            },
+            {
+              label: 'Developer mode',
+              items: [
+                { label: 'Kill Aura', slug: 'modules/combat/killaura' },
+                { label: 'AutoCrystal', slug: 'modules/combat/autocrystal' },
+                { label: 'Anchor Aura', slug: 'modules/combat/anchoraura' },
               ],
             },
           ],
@@ -135,7 +144,9 @@ export default defineConfig({
         {
           // A page under src/pages/ rather than a docs collection entry, so it links by path.
           label: 'Project',
-          items: [{ label: 'Changelog', link: '/changelog' }],
+          items: [
+            { label: 'Changelog', link: '/changelog/' },
+          ],
         },
       ],
     }),

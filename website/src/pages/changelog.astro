@@ -1,21 +1,21 @@
 ---
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
-import { REPO_URL, formatReleaseDate, getReleases } from '../lib/releases';
+import { RELEASES_PAGE } from '../lib/links.mjs';
+import { formatReleaseDate, getReleases } from '../lib/releases';
 
 const releases = await getReleases();
 ---
 
 <StarlightPage
 	frontmatter={{
-		title: 'Changelog',
-		description: 'Every published aoko client release, pulled from GitHub at build time.',
+		title: 'Aoko changelog',
+		description: 'Browse Aoko releases, including fixes and Minecraft version support.',
+		head: [{ tag: 'title', content: 'Aoko Changelog | Minecraft Client Releases' }],
 		tableOfContents: false,
 	}}
 >
 	<p class="lede">
-		Release notes for every published aoko client build, generated from the
-		<a href={`${REPO_URL}/releases`}>GitHub releases feed</a> when this site is built. Drafts are
-		hidden; pre-releases are marked.
+		Find builds on <a href={RELEASES_PAGE}>GitHub Releases</a>.
 	</p>
 
 	{
@@ -23,7 +23,7 @@ const releases = await getReleases();
 			<aside class="empty">
 				<p>Release notes could not be loaded at build time.</p>
 				<p>
-					Read them on <a href={`${REPO_URL}/releases`}>GitHub</a> instead.
+					Read them on <a href={RELEASES_PAGE}>GitHub</a>.
 				</p>
 			</aside>
 		) : (

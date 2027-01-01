@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   update-manifest:
+    if: github.repository == 'naczo5/aoko-client'
     runs-on: ubuntu-latest
     steps:
       - name: Check out the bucket branch

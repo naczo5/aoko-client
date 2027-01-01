@@ -1,5 +1,7 @@
 # GameState field budgets
 
+> Historical performance planning reference from the managed host. Verify current budgets and diagnostics against the Rust and native implementations.
+
 This is the compatibility and scheduling contract for the V1 `state` message
 received by `GameStateClient`.  The bridge still sends one newline-delimited
 JSON object, so these budgets describe when a field needs to be refreshed; they

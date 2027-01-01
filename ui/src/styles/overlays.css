@@ -1,0 +1,246 @@
+/* The overlays: the search sheet, the game window picker (same sheet), the colour picker. */
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+  background: rgba(6, 12, 28, 0.5);
+  animation: scrim-in var(--base) var(--ease) both;
+}
+
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.sheet {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 92vw);
+  max-height: 70vh;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-float);
+  animation: sheet-in var(--slow) var(--ease) both;
+}
+
+/* A sheet is lowered into place rather than popped: it starts a hair small and a few pixels high,
+ * which reads as coming from the bar it was opened from. The picker is the same sheet shape. */
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.sheet__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.sheet__title {
+  flex: 1;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.sheet__input {
+  flex: 1;
+  padding: 6px 4px;
+  border: 0;
+  background: none;
+  font-size: 16px;
+  outline: none;
+}
+
+.sheet__input::placeholder {
+  color: var(--dim-text);
+}
+
+.sheet__results {
+  flex: 1;
+  min-height: 0;
+  padding: 6px;
+  overflow-y: auto;
+}
+
+.hit {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 42px;
+  padding: 0 10px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: background var(--fast) var(--ease);
+  /* Rows that a keystroke adds fade in where they land; rows that survive the keystroke keep
+   * their node, so typing does not make the whole list flicker. */
+  animation: row-in var(--fast) var(--ease) both;
+}
+
+.hit:hover {
+  background: var(--wash);
+}
+
+.hit[data-active='true'] {
+  background: var(--accent-soft);
+}
+
+.hit__main {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.hit__name {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hit__name mark {
+  background: none;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.hit__where,
+.hit__unavailable {
+  color: var(--dim-text);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.sheet__results .empty {
+  padding: 12px;
+}
+
+/* ---------------------------------------------------------------- colour picker */
+
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 340px;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-float);
+  animation: sheet-in var(--slow) var(--ease) both;
+}
+
+.picker__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.picker__title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.picker__hex {
+  color: var(--dim-text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.picker__square {
+  position: relative;
+  height: 160px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.picker__dot {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.picker__hue {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    #ff0000 0%,
+    #ffff00 17%,
+    #00ff00 33%,
+    #00ffff 50%,
+    #0000ff 67%,
+    #ff00ff 83%,
+    #ff0000 100%
+  );
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.picker__hue::-webkit-slider-thumb {
+  width: 8px;
+  height: 16px;
+  border: 2px solid #fff;
+  border-radius: 3px;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.picker__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, auto);
+  align-items: center;
+  gap: 8px;
+}
+
+.picker__channel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.picker__channel-name {
+  color: var(--dim-text);
+  font-size: 10px;
+}
+
+.picker__channel-value {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.picker__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

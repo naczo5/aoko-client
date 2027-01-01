@@ -13,7 +13,9 @@
  */
 #include <winsock2.h>
 #include <windows.h>
+#ifdef _WIN32
 #include <tlhelp32.h>
+#endif
 #include <jni.h>
 #include <jvmti.h>
 #include <string>
@@ -28,8 +30,10 @@
 #include <sstream>
 #include <cmath>
 #include <cstring>
+#include <new>
 #include <GL/gl.h>
 #include "gl_loader.h"
+#include "win_sync.h"
 #include "MinHook.h"
 #include "imgui.h"
 #include "imgui_impl_win32.h"
@@ -37,18 +41,41 @@
 #include "json_config_reader.h"
 #include "bounded_newline_buffer.h"
 #include "auto_rod_core.h"
+#include "auto_mace_core.h"
 #include "throwpot_core.h"
 #include "auto_tool_core.h"
+#include "auto_totem_core.h"
+#include "auto_crystal_core.h"
+#include "anchor_aura_core.h"
+#include "jump_reset_core.h"
+#include "sprint_wtap_core.h"
+#include "exclusive_resource_arbiter.h"
 #include "bridge_capabilities.h"
+#include "bridge_transport.h"
+#include "transport/account_dispatch.h"
+#include "transport/action_ack.h"
+#include "transport/config_parse.h"
+#include "transport/connection.h"
+#include "transport/socket_server.h"
+#include "transport/state_json.h"
+#ifdef __linux__
+#include "linux_compat/frame.h"
+#endif
 #include "nick_hider.h"
 #include "nick_hider_jvmti.h"
 #include "anti_debuff_jvmti.h"
+#include "freecam_jvmti.h"
+#include "render_frame_jvmti.h"
+#include "render_frame_snapshot.h"
 #include "hud_layout.h"
 #include "overlay_ui.h"
+#include "auto_crystal_overlay.h"
+#include "display_health.h"
 #include "beta_modules_core.h"
 #include "combat_target.h"
 #include "module_status.h"
 #include "block_esp_common.h"
+#include "modules/base_finder_module.h"
 #include "chest_esp_common.h"
 #include "chunk_scan_common.h"
 #include "bedplates_common.h"
@@ -59,59 +86,77 @@
 #include "screen_projection.h"
 #include "telemetry_schedule.h"
 #include "native_perf_diagnostics.h"
+#include "bridge_log.h"
 #include "mapping_probe_gate.h"
 #include "jni_core/scoped_env.h"
 #include "jni_core/local_frame.h"
-#include "jni_core/resolver.h"
 #include "jni_core/helper_bridge.h"
+#include "jni_core/account_command_router.h"
+#include "jni_core/class_hints.h"
+#include "jni_core/text.h"
+#include "jni_core/lookup.h"
+#include "aim_assist_filters.h"
 #include "render_backend.h"
 #include "kill_aura_core.h"
+#include "kill_aura_gate_state.h"
+#include "bridge_config.h"
 #include "kill_aura_premotion.h"
 #include "silent_aura_aim.h" // temporary for non-engine JNI geometry helpers
+#include "game/bridge_context.h"
+#include "game/mc_121.h"
+#include "modules/anti_debuff.h"
+#include "modules/auto_rod.h"
+#include "modules/auto_tool.h"
+#include "modules/block_in.h"
+#include "modules/clutch.h"
+#include "modules/fast_place.h"
+#include "modules/hit_delay_fix.h"
+#include "modules/module_host.h"
+#include "modules/jump_reset.h"
+#include "modules/backtrack.h"
+#include "modules/reach.h"
+#include "modules/speed_bridge.h"
+#include "modules/sprint_wtap.h"
+#include "modules/throw_pot.h"
+#include "modules/trigger_conflict.h"
+#include "modules/velocity.h"
+#include "game/mc_121_config.h"
+#include "game/mc_121_runtime.h"
+#include "game/mc_121_combat.h"
+#include "game/mc_121_container.h"
+#include "modules/anchor_aura.h"
+#include "modules/auto_crystal.h"
+#include "modules/auto_mace.h"
+#include "modules/auto_totem.h"
+#include "modules/kill_aura.h"
+#include "modules/overlays/overlay_theme.h"
+#include "modules/overlays/overlay_font.h"
+#include "modules/overlays/overlay_projection.h"
+#include "modules/overlays/overlay_hud.h"
+#include "modules/overlays/overlay_mascots.h"
+#include "modules/overlays/overlay_cards.h"
+#include "modules/overlays/visual_observer.h"
+#include "modules/overlays/overlay_effects.h"
+#include "modules/overlays/overlay_esp.h"
 
-// MinGW's <GL/gl.h> may not declare modern GL enums used with glGetIntegerv.
-#ifndef GL_CURRENT_PROGRAM
-#define GL_CURRENT_PROGRAM 0x8B8D
-#endif
-#ifndef GL_ACTIVE_TEXTURE
-#define GL_ACTIVE_TEXTURE 0x84E0
-#endif
-#ifndef GL_TEXTURE_BINDING_2D
-#define GL_TEXTURE_BINDING_2D 0x8069
-#endif
-#ifndef GL_ARRAY_BUFFER
-#define GL_ARRAY_BUFFER 0x8892
-#endif
-#ifndef GL_ELEMENT_ARRAY_BUFFER
-#define GL_ELEMENT_ARRAY_BUFFER 0x8893
-#endif
-#ifndef GL_ARRAY_BUFFER_BINDING
-#define GL_ARRAY_BUFFER_BINDING 0x8894
-#endif
-#ifndef GL_ELEMENT_ARRAY_BUFFER_BINDING
-#define GL_ELEMENT_ARRAY_BUFFER_BINDING 0x8895
-#endif
-#ifndef GL_VERTEX_ARRAY_BINDING
-#define GL_VERTEX_ARRAY_BINDING 0x85B5
-#endif
-#ifndef GL_PIXEL_UNPACK_BUFFER
-#define GL_PIXEL_UNPACK_BUFFER 0x88EC
-#endif
-#ifndef GL_PIXEL_UNPACK_BUFFER_BINDING
-#define GL_PIXEL_UNPACK_BUFFER_BINDING 0x88EF
-#endif
+using lc::game::MainHandSwing121;
+using lc::game::CombatCall121;
+using lc::game::ResolveMainHandSwing121;
+using lc::game::CanSwingAttack121;
+using lc::game::SwingMainHand121;
+using lc::game::EnsureAttackSwingPacket121;
+using aoko::ui::OverlayTheme;
+using aoko::ui::ResolveOverlayTheme;
+using aoko::ui::BuildOverlayUiTheme;
 
 // Custom extension in our vendored imgui_impl_opengl3.cpp
 void ImGui_ImplOpenGL3_SetSkipGLDeletes(bool skip);
 
 // Forward decls (some helpers are defined later in this translation unit)
-static void Log(const std::string& msg);
-static jclass LoadClassWithLoader(JNIEnv* env, jobject cl, const char* name);
-static std::string GetClassNameFromClass(JNIEnv* env, jclass cls);
 static std::string CallTextToString(JNIEnv* env, jobject textObj);
 static std::string GetStablePlayerName(JNIEnv* env, jobject playerObj);
 static bool LooksLikeFakePlayerLine(const std::string& name);
-static bool IsWorldTransitionActive();
+static void RefreshSilentAuraMouseSensitivity(JNIEnv* env);
 
 static bool g_trace261Enabled = false;
 
@@ -135,267 +180,35 @@ static bool TraceDecision261(const char* fn, const char* branch, bool decision) 
 #define TRACE261_BRANCH(branch, taken) TraceBranch261(__FUNCTION__, (branch), (taken))
 #define TRACE261_IF(branch, expr) TraceDecision261(__FUNCTION__, (branch), (expr))
 
-// ===================== MUTEX =====================
-class Mutex {
-    CRITICAL_SECTION cs;
-public:
-    Mutex()  { InitializeCriticalSection(&cs); }
-    ~Mutex() { DeleteCriticalSection(&cs); }
-    void lock()   { EnterCriticalSection(&cs); }
-    void unlock() { LeaveCriticalSection(&cs); }
-};
-class LockGuard {
-    Mutex& m;
-public:
-    LockGuard(Mutex& m) : m(m) { m.lock(); }
-    ~LockGuard() { m.unlock(); }
-};
-
 // ===================== CONFIG (mirrors C# Clicker state) =====================
-struct Config {
-    bool  armed          = false;
-    bool  clicking       = false;
-    float minCPS         = 10.0f;
-    float maxCPS         = 14.0f;
-    bool  jitter         = false;
-    bool  clickInChests  = false;
-    bool  aimAssist      = false;
-    bool  triggerbot     = false;
-    // KillAura mirrors OpenMyau-Plus fc7c95d. Runtime adapters consume this
-    // version-neutral configuration; no unsupported mode is silently remapped.
-    bool  killAura = false;
-    bool  killAuraRecordCps = false;
-    int   killAuraMode = killaura::TARGET_SWITCH;
-    int   killAuraSort = killaura::SORT_HEALTH;
-    int   killAuraAutoBlock = killaura::BLOCK_HYPIXEL;
-    int   killAuraAttackTick = 0;
-    bool  killAuraAutoBlockRequirePress = false;
-    float killAuraAutoBlockCps = 8.0f;
-    float killAuraAutoBlockRange = 6.0f;
-    float killAuraSwingRange = 3.5f;
-    float killAuraAttackRange = 3.0f;
-    int   killAuraFov = 360;
-    int   killAuraMinCps = 14;
-    int   killAuraMaxCps = 14;
-    int   killAuraSwitchDelayMs = 150;
-    int   killAuraRotMode = killaura::ROT_SILENT;
-    float killAuraDeadZone = 0.5f;
-    float killAuraMaxTurnSpeed = 25.0f;
-    float killAuraMinTurnSpeed = 5.0f;
-    float killAuraAcceleration = 2.5f;
-    float killAuraDeceleration = 1.5f;
-    bool  killAuraUseOvershoot = true;
-    float killAuraOvershootStrength = 5.0f;
-    float killAuraOvershootRecovery = 0.2f;
-    float killAuraNoiseStrength = 0.2f;
-    bool  killAuraVisualizeAim = true;
-    bool  killAuraSmoothBack = true;
-    int   killAuraMoveFix = killaura::MOVE_FIX_SILENT;
-    int   killAuraSmoothing = 0;
-    int   killAuraRavenSmoothing = 0;
-    int   killAuraRavenPredictTicks = 0;
-    int   killAuraRavenYawRandom = 0;
-    float killAuraGrokMaxSkew = 12.0f;
-    int   killAuraAngleStep = 90;
-    bool  killAuraThroughWalls = true;
-    bool  killAuraRequirePress = false;
-    bool  killAuraAllowMining = true;
-    bool  killAuraWeaponsOnly = true;
-    bool  killAuraAllowTools = false;
-    bool  killAuraInventoryCheck = true;
-    bool  killAuraBotCheck = true;
-    bool  killAuraPlayers = true;
-    bool  killAuraBosses = false;
-    bool  killAuraMobs = false;
-    bool  killAuraAnimals = false;
-    bool  killAuraGolems = false;
-    bool  killAuraSilverfish = false;
-    bool  killAuraTeams = true;
-    bool  killAuraShowTarget = false;
-    bool  killAuraDebugHealth = false;
-    bool  killAuraRandomize = true;
-    float killAuraRandomizeRange = 0.4f;
-    float killAuraYRandomize = 0.3f;
-    float killAuraLbHorizontalSpeed = 180.0f;
-    float killAuraLbVerticalSpeed = 180.0f;
-    float killAuraLbSmooth = 0.5f;
-    bool  killAuraLbPredict = true;
-    float killAuraLbPredictSize = 1.0f;
-    bool  killAuraLbRandomize = true;
-    float killAuraLbRandomRange = 0.5f;
-    float killAuraLbHorizontalSearch = 0.5f;
-    float killAuraLbBodyMin = 0.1f;
-    float killAuraLbBodyMax = 0.9f;
-    bool  nametags       = false;
-    bool  nickHiderEnabled = false;
-    std::string nickHiderAlias;
-    bool  chestEsp       = false;
-    bool  chestStealer   = false;
-    int   chestStealerDelayMs = 120;
-    bool  chestStealerMenuCheck = true;
-    bool  chestStealerTitleCheck = true;
-    bool  chestStealerCustomItemsCheck = true;
-    bool  chestStealerPhysicalCheck = true;
-    bool  refill         = false;
-    int   refillDelayMs  = 120;
-    bool  blockEsp       = false;
-    bool  blockEspBoxes  = true;
-    bool  blockEspTracers = false;
-    bool  blockEspHud    = true;
-    int   blockEspMaxCount = 64;
-    int   blockEspRange  = 4;
-    bool  bedPlates = false;
-    bool  bedPlatesShowDistance = true;
-    int   bedPlatesRange = 4; // chunks, clamp 1..8
-    bool  fireballWarning = false;
-    bool  fireballWarningBox = true;
-    bool  fireballWarningArrow = true;
-    bool  fireballWarningSound = true;
-    int   keybindFireballWarning = 0;
-    bool  fastPlace = false;
-    int   keybindFastPlace = 0;
-    bool  noHurtCam = false;
-    int   keybindNoHurtCam = 0;
-    bool  sprint = false;
-    int   keybindSprint = 0;
-    bool  tntTimer = false;
-    int   keybindTntTimer = 0;
-    bool  wTap = false;
-    int   keybindWTap = 0;
-    bool  jumpReset = false;
-    int   jumpResetChance = 80;
-    int   keybindJumpReset = 0;
-    bool  hitSelect = false;
-    int   keybindHitSelect = 0;
-    bool  trajectories = false;
-    int   keybindTrajectories = 0;
-    bool  murderMystery = false;
-    int   keybindMurderMystery = 0;
-    bool  breakProgress = false;
-    int   keybindBreakProgress = 0;
-    bool  showModuleList = true;
-    bool  closestPlayer  = false;
-    bool  fightStatus    = false;
-    int   keybindFightStatus = 0;
-    bool  nametagHealth  = true;
-    bool  nametagArmor   = true;
-    bool  nametagShowHeldItem = true;
-    bool  supportsStatePatches = false;
-    bool  nametagHideVanilla = false;
-    int   nametagRange = 4; // chunks, clamp 1..8
-    int   chestEspRange = 4; // chunks, clamp 1..8
-    bool  rightClick     = false;
-    int   moduleListStyle = 0;
-    bool  showLogo       = true;
-    std::string guiTheme = "Default";
-    float rightMinCPS    = 10.0f;
-    float rightMaxCPS    = 14.0f;
-    bool  rightBlockOnly = false;
-    bool  breakBlocks    = false;
-    bool  speedBridge    = false;
-    bool  speedBridgeBlockOnly = true;
-    int   speedBridgeDelayMs = 85;
-    bool  speedBridgeHoldingShiftOnly = true;
-    bool  speedBridgeLookingDownOnly = true;
-    bool  gtbHelper      = false;
-    int   gtbCount       = 0;
-    std::string gtbHint;
-    std::string gtbPreview;
-    bool  reachEnabled   = false;
-    float reachMin       = 3.0f;
-    float reachMax       = 6.0f;
-    int   reachChance    = 100;
-    int   reachChanceMode = 0;
-    bool  reachOnlyWhileSprinting = false;
-    bool  reachDisableInWater = false;
-    bool  reachVerticalCheck = false;
-    bool  velocityEnabled = false;
-    int   velocityHorizontal = 100;
-    int   velocityVertical = 100;
-    int   velocityChance = 100;
-    int   reloadMappingsNonce = 0;
-    bool  autoTotemEnabled = false;
-    int   autoTotemMode = 0; // 0=Smart, 1=Strict
-    int   autoTotemHealth = 10;
-    bool  autoTotemElytra = true;
-    int   autoTotemDelay = 0;
-    int   autoTotemBehaviorMode = 0; // 0=Ghost (inventory only), 1=Anarchy
-    bool  antiDebuffEnabled = false;
-    bool  hitDelayFixEnabled = false;
-    bool  throwpotEnabled = false;
-    bool  autoHealEnabled = false;
-    int   autoHealHealth = 17;
-    int   autoHealDelayMs = 500;
-    bool  autoRodEnabled = false;
-    int   autoRodSlotMode = 0;
-    bool  autoRodVerifyForcedSlot = true;
-    int   autoRodExtensionTicks = autorod::kUseToRestoreTicks;
-    bool  autoRodHoldToExtend = false;
-    int   keybindAutoRod = 0;
-    int   keybindThrowpot = 0;
-    bool  autoToolEnabled = false;
-    bool  autoToolSwapWeapon = true;
-    bool  autoToolInstantSwap = true;
-    int   autoToolSwapToDelay = 50;
-    bool  autoToolSwapBack = false;
-    int   autoToolSwapBackDelay = 350;
-    bool  autoToolRequireMouseDown = true;
-    bool  autoToolOnlySneaking = false;
-    bool  autoToolBedwarsMode = true;
-    int   keybindAutoTool = 0;
-    bool  pixelPartyAssist = false;
-    int   pixelPartyScanRadius = 28;
-    bool  pixelPartyAutoLook = false;
-    bool  pixelPartyAutoWalk = false;
-    bool  hudEditor = false;
-};
-static Config g_config;
-static Mutex  g_configMutex;
+using Config = lc::game::ModernConfig;
+Config g_config;
+Mutex g_configMutex;
+static aoko::ui::VisualObserver g_visuals;
+static lc::game::BridgeContext g_bridgeContext;
 
-struct AutoRodRequest {
-    bool enabled;
-    int slotMode;
-    bool verifyForcedSlot;
-    int extensionTicks;
-    bool holdToExtend;
+// Shared gameplay modules (Slice 3). Declared before ParseConfig because the
+// socket action/config handlers enqueue and clear requests through them.
+static lc::game::VelocityModule g_velocityModule(lc::game::VelocityMode::ModernPending);
+static lc::game::AntiDebuffModule g_antiDebuffModule;
+static lc::game::BacktrackModule g_backtrack;
+static lc::game::ReachModule g_reachModule;
+lc::game::AutoToolModule g_autoToolModule;
+static lc::game::AutoRodModule g_autoRodModule;
+static lc::game::ThrowPotModule g_throwPotModule;
+static lc::game::AutoHealModule g_autoHealModule;
+lc::game::BlockInModule g_blockInModule;
+lc::game::ClutchModule g_clutchModule;
 
-    AutoRodRequest(bool enabledValue, int slotModeValue, bool verifyValue,
-                   int extensionTicksValue = autorod::kUseToRestoreTicks,
-                   bool holdToExtendValue = false)
-        : enabled(enabledValue), slotMode(slotModeValue), verifyForcedSlot(verifyValue),
-          extensionTicks(extensionTicksValue), holdToExtend(holdToExtendValue) {}
-};
-static const size_t kAutoRodQueueLimit = 16;
-static std::deque<AutoRodRequest> g_autoRodQueue;
-static Mutex g_autoRodQueueMutex;
-static volatile LONG g_autoRodReleaseRequested = 0;
-// Throwpot one-shot request flag (defined here; used by ParseConfig below).
-static volatile LONG g_throwPotRequested = 0;
-// AutoHeal transaction state is defined with the other module transactions;
-// declared here because ParseConfig clears it when the module is disabled.
-struct AutoHealTransaction121;
-static Mutex g_autoHealTransactionMutex121;
-static void ClearAutoHealTransactionLocked121();
-
-static void ClearAutoRodQueue() {
-    LockGuard lk(g_autoRodQueueMutex);
-    g_autoRodQueue.clear();
+// Compatibility predicates for unmigrated modules that still arbitrate against
+// the shared hotbar transactions.
+bool IsAutoRodTransactionActive121() { return g_autoRodModule.busy(); }
+bool IsThrowPotTransactionActive121() {
+    // Match the old transaction predicate: a press that is merely queued is
+    // not yet a transaction until the ThrowPot worker consumes it.
+    return g_throwPotModule.busy() && !g_throwPotModule.requestPending();
 }
-
-static void QueueAutoRodRequest(const AutoRodRequest& request) {
-    LockGuard lk(g_autoRodQueueMutex);
-    if (g_autoRodQueue.size() >= kAutoRodQueueLimit) g_autoRodQueue.pop_front();
-    g_autoRodQueue.push_back(request);
-}
-
-static bool TryPopAutoRodRequest(AutoRodRequest* out) {
-    if (!out) return false;
-    LockGuard lk(g_autoRodQueueMutex);
-    if (g_autoRodQueue.empty()) return false;
-    *out = g_autoRodQueue.front();
-    g_autoRodQueue.pop_front();
-    return true;
-}
+bool IsAutoHealTransactionActive121() { return g_autoHealModule.busy(); }
 // Block ESP parsed targets (populated in ParseConfig, read by scan thread).
 static std::vector<lc::BlockEspTargetDef> g_blockEspTargets;
 static Mutex g_blockEspTargetsMutex;
@@ -403,8 +216,118 @@ static volatile LONG g_blockEspTargetsVersion = 0;
 static lc::HudLayout g_hudLayout = lc::HudLayout::DefaultLayout();
 static lc::HudEditorState g_hudEditor;
 static Mutex g_hudEditorMutex;
+static std::vector<aoko::ui::HudEditorElement> g_directDragElements121;
+static aoko::ui::MascotAnimator g_mascotAoko121(aoko::ui::kMascotAoko);
+static aoko::ui::MascotAnimator g_mascotAlice121(aoko::ui::kMascotAlice);
 static volatile LONG g_forceGlobalJniRemap_121 = 0;
-static void SetNativePerfDiagnosticsEnabled(bool enabled);
+// UpdateJniState runs under g_jniRemapMtx; a loading-screen transition is
+// scheduled by FastPollThreadProc only after releasing that lock so Premotion's
+// bounded callback drain can never hold g_jniRemapMtx.
+static volatile LONG g_pendingLoadingTransition121 = 0;
+// Bounded wait for client-thread actions before JNI globals are torn down or
+// remapped. Never INFINITE: callers defer and retry when this times out.
+static const DWORD kClientActionIdleWaitMs121 = 500;
+static lc::transport::LastActionState g_lastActionState;
+// Runs accountCommand / serverCommand on the inbound socket thread and queues the
+// commandResult for that same thread to write back.
+static void HandleAccountCommand(const std::string& packetType,
+                                 const lc::SimpleJsonConfigReader& reader);
+
+struct PendingSlotClick121 {
+    int windowId = -1;
+    int slot = -1;
+    int button = 0;
+    int mode = 1;
+    int requestId = 0;
+    int retries = 0;
+};
+static Mutex g_pendingSlotClickMutex121;
+static std::deque<PendingSlotClick121> g_pendingSlotClicks121;
+#ifdef __linux__
+static std::atomic<int> g_pendingHostRightClicks121{0};
+static bool QueueHostRightClick121() {
+    int cur = g_pendingHostRightClicks121.load(std::memory_order_relaxed);
+    while (cur < 4) {
+        if (g_pendingHostRightClicks121.compare_exchange_weak(
+                cur, cur + 1, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+            return true;
+        }
+    }
+    return false;
+}
+static bool TakeHostRightClick121() {
+    int cur = g_pendingHostRightClicks121.load(std::memory_order_relaxed);
+    while (cur > 0) {
+        if (g_pendingHostRightClicks121.compare_exchange_weak(
+                cur, cur - 1, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
+static void ClearPendingSlotClicks121() {
+    LockGuard lk(g_pendingSlotClickMutex121);
+    g_pendingSlotClicks121.clear();
+#ifdef __linux__
+    g_pendingHostRightClicks121.store(0, std::memory_order_release);
+#endif
+}
+
+static void DrainPendingSlotClick121(JNIEnv* env) {
+    if (!env || !g_mcInstance) return;
+    if (IsWorldTransitionActive()) {
+        ClearPendingSlotClicks121();
+        return;
+    }
+    PendingSlotClick121 req;
+    {
+        LockGuard lk(g_pendingSlotClickMutex121);
+        if (g_pendingSlotClicks121.empty()) return;
+        req = g_pendingSlotClicks121.front();
+        g_pendingSlotClicks121.pop_front();
+    }
+    jobject scr = GetCurrentScreenObject(env, g_mcInstance);
+    const bool screenOpen = scr != nullptr;
+    if (scr) env->DeleteLocalRef(scr);
+    const int status = lc::game::SubmitSlotClick121(
+        env, req.windowId, req.slot, req.button, req.mode, screenOpen);
+    if (status == 3) {
+        // Client-action queue busy or its bounded wait elapsed. The click has not
+        // been committed; keep it pending instead of dropping it. The host loop
+        // already counts a queued click as done, so a dropped retry here leaves
+        // the item behind until its cooldown expires (the "needs several tries"
+        // chest-stealer symptom on the Wayland bridge-click path).
+        if (req.retries < 12) {
+            LockGuard lk(g_pendingSlotClickMutex121);
+            if (g_pendingSlotClicks121.size() < 16) {
+                ++req.retries;
+                g_pendingSlotClicks121.push_front(req);
+                return;
+            }
+        }
+        static DWORD s_lastRetryExhaustedLogMs = 0;
+        const DWORD logNow = GetTickCount();
+        if (logNow - s_lastRetryExhaustedLogMs >= 2000) {
+            s_lastRetryExhaustedLogMs = logNow;
+            Log("SlotClick: busy/timeout retries exhausted (window=" + std::to_string(req.windowId)
+                + " slot=" + std::to_string(req.slot) + " request=" + std::to_string(req.requestId) + ").");
+        }
+        g_lastActionState.Set(req.requestId, "rejected");
+        return;
+    }
+    if (status == 0) {
+        static int s_rejectDiagLogs = 0;
+        if (s_rejectDiagLogs < 8) {
+            ++s_rejectDiagLogs;
+            Log("SlotClick: rejected (window=" + std::to_string(req.windowId)
+                + " slot=" + std::to_string(req.slot) + " request=" + std::to_string(req.requestId)
+                + " screenOpen=" + (screenOpen ? "1" : "0") + ").");
+        }
+    }
+    g_lastActionState.Set(req.requestId, status == 2 ? "ok" : (status == 1 ? "queued" : "rejected"));
+}
 
 // ===================== CONFIG PARSER =====================
 static void ParseConfig(const std::string& line) {
@@ -412,34 +335,112 @@ static void ParseConfig(const std::string& line) {
     lc::SimpleJsonConfigReader reader(line);
 
     const std::string packetType = reader.GetString("type");
+    if (packetType == "accountCommand" || packetType == "serverCommand") {
+        // Over-long command lines are answered by InboundCommandTracker; never let
+        // one reach the helper, even if the transport still delivered it.
+        if (line.size() > AccountCommandRouter::kCommandLineLimit) return;
+        HandleAccountCommand(packetType, reader);
+        return;
+    }
+    if (packetType == "notify") {
+        g_bridgeContext.notify(
+            lc::ParseNotifyLevel(reader.GetString("level")),
+            reader.GetString("source"),
+            reader.GetString("title"),
+            reader.GetString("message"));
+        return;
+    }
     if (packetType == "moduleAction") {
+        const int requestId = reader.GetInt("requestId", 0);
         if (reader.GetString("action") == "autoRod") {
             const std::string phase = reader.GetString("phase");
             if (phase == "release") {
-                InterlockedExchange(&g_autoRodReleaseRequested, 1);
+                g_autoRodModule.requestRelease();
             } else if (reader.GetBool("enabled")) {
-                InterlockedExchange(&g_autoRodReleaseRequested, 0);
-                QueueAutoRodRequest(AutoRodRequest(
+                g_autoRodModule.enqueue(lc::game::AutoRodRequest(
                     true,
                     lc::ClampInt(reader.GetInt("slotMode", 0), 0, 9),
                     reader.GetBool("verifyForcedSlot", true),
                     lc::ClampInt(reader.GetInt("extensionTicks", autorod::kUseToRestoreTicks),
                                  autorod::kMinExtensionTicks, autorod::kMaxExtensionTicks),
                     reader.GetBool("holdToExtend", false)));
+                g_lastActionState.Set(requestId, "queued");
+            } else {
+                g_autoRodModule.cancelRequests();
+                g_lastActionState.Set(requestId, "cancelled");
             }
         } else if (reader.GetString("action") == "throwPot") {
             // One-shot press; no hold/release semantics.
-            if (reader.GetBool("enabled", true))
-                InterlockedExchange(&g_throwPotRequested, 1);
+            if (reader.GetBool("enabled", true)) {
+                const bool queued = g_throwPotModule.request();
+                Log(queued ? "Throwpot: press queued by the host." : "Throwpot: press dropped while busy.");
+                g_lastActionState.Set(requestId, queued ? "queued" : "rejected");
+            } else {
+                g_lastActionState.Set(requestId, "rejected");
+            }
+        } else if (reader.GetString("action") == "blockIn") {
+            if (reader.GetBool("enabled", true)) {
+                bool blockInEnabled = false;
+                { LockGuard lk(g_configMutex); blockInEnabled = g_config.blockInEnabled; }
+                if (!blockInEnabled) {
+                    g_blockInModule.cancelPending(g_bridgeContext);
+                    Log("BlockIn: press rejected (module disabled).");
+                    g_lastActionState.Set(requestId, "rejected");
+                } else {
+                    g_blockInModule.requestRun();
+                    Log("BlockIn: press queued by the host.");
+                    g_lastActionState.Set(requestId, "queued");
+                }
+            } else {
+                g_blockInModule.cancelPending(g_bridgeContext);
+                g_lastActionState.Set(requestId, "rejected");
+            }
+        } else if (reader.GetString("action") == "clutch") {
+            const std::string phase = reader.GetString("phase");
+            if (phase == "release") {
+                g_clutchModule.setManualHold(false);
+            } else if (reader.GetBool("enabled", true)) {
+                bool clutchEnabled = false;
+                { LockGuard lk(g_configMutex); clutchEnabled = g_config.clutchEnabled; }
+                if (!clutchEnabled) {
+                    g_clutchModule.setManualHold(false);
+                    Log("Clutch: hold rejected (module disabled).");
+                    g_lastActionState.Set(requestId, "rejected");
+                } else {
+                    g_clutchModule.setManualHold(true);
+                    Log("Clutch: hold active.");
+                    g_lastActionState.Set(requestId, "queued");
+                }
+            } else {
+                g_clutchModule.setManualHold(false);
+                g_lastActionState.Set(requestId, "rejected");
+            }
+        } else if (reader.GetString("action") == "clickSlot") {
+            PendingSlotClick121 req;
+            req.windowId = reader.GetInt("windowId", -1);
+            req.slot = reader.GetInt("slot", -1);
+            req.button = reader.GetInt("button", 0);
+            req.mode = reader.GetInt("mode", 1);
+            req.requestId = requestId;
+            if (req.windowId >= 0 && req.slot >= 0 &&
+                req.mode >= 0 && req.mode <= 2 && req.button >= 0 && req.button <= 8) {
+                LockGuard lk(g_pendingSlotClickMutex121);
+                if (g_pendingSlotClicks121.size() < 16) {
+                    g_pendingSlotClicks121.push_back(req);
+                    g_lastActionState.Set(requestId, "queued");
+                } else {
+                    g_lastActionState.Set(requestId, "rejected");
+                }
+            } else {
+                g_lastActionState.Set(requestId, "rejected");
+            }
         }
         return;
     }
     bool isConfig = TRACE261_IF("isConfigPacket", packetType == "config");
     if (!isConfig) return;
 
-    const std::string perfDiagnostics = reader.GetString("perfDiagnostics");
-    if (!perfDiagnostics.empty())
-        SetNativePerfDiagnosticsEnabled(reader.GetBool("perfDiagnostics"));
+    lc::transport::ApplyPerfDiagnosticsConfig(reader);
 
     {
     LockGuard lk(g_configMutex);
@@ -457,81 +458,13 @@ static void ParseConfig(const std::string& line) {
     // with an older loader that deserializes each line as a complete GameState.
     g_config.supportsStatePatches = reader.GetBool("supportsStatePatches", false);
 
-    g_config.killAura = reader.GetBool("killAura");
-    g_config.killAuraRecordCps = reader.GetString("killAuraCpsMode") == "record";
-    g_config.killAuraMode = reader.GetString("killAuraMode") == "single" ? killaura::TARGET_SINGLE : killaura::TARGET_SWITCH;
-    {
-        std::string value = reader.GetString("killAuraSort");
-        g_config.killAuraSort = value == "distance" ? killaura::SORT_DISTANCE : value == "hurttime" ? killaura::SORT_HURT_TIME : value == "fov" ? killaura::SORT_FOV : killaura::SORT_HEALTH;
-    }
-    {
-        static const char* modes[] = {"none","vanilla","spoof","hypixel","blink","interact","swap","legit","fake","morden"};
-        std::string value = reader.GetString("killAuraAutoBlock");
-        g_config.killAuraAutoBlock = killaura::BLOCK_HYPIXEL;
-        for (int i = 0; i < 10; ++i) if (value == modes[i]) { g_config.killAuraAutoBlock = i; break; }
-    }
-    g_config.killAuraAttackTick = lc::ClampInt(reader.GetInt("killAuraAttackTick", 0), 0, 5);
-    g_config.killAuraAutoBlockRequirePress = reader.GetBool("killAuraAutoBlockRequirePress");
-    g_config.killAuraAutoBlockCps = lc::ClampFloat(reader.GetFloat("killAuraAutoBlockCps", 8), 1, 10);
-    g_config.killAuraAutoBlockRange = lc::ClampFloat(reader.GetFloat("killAuraAutoBlockRange", 6), 3, 8);
-    g_config.killAuraSwingRange = lc::ClampFloat(reader.GetFloat("killAuraSwingRange", 3.5f), 3, 6);
-    g_config.killAuraAttackRange = lc::ClampFloat(reader.GetFloat("killAuraAttackRange", 3), 3, 6);
-    g_config.killAuraFov = lc::ClampInt(reader.GetInt("killAuraFov", 360), 30, 360);
-    g_config.killAuraMinCps = lc::ClampInt(reader.GetInt("killAuraMinCps", 14), 1, 20);
-    g_config.killAuraMaxCps = lc::ClampInt(reader.GetInt("killAuraMaxCps", 14), 1, 20);
-    if (g_config.killAuraMinCps > g_config.killAuraMaxCps) g_config.killAuraMinCps = g_config.killAuraMaxCps;
-    g_config.killAuraSwitchDelayMs = lc::ClampInt(reader.GetInt("killAuraSwitchDelay", 150), 0, 1000);
-    {
-        std::string value = reader.GetString("killAuraRotations");
-        g_config.killAuraRotMode = value == "none" ? killaura::ROT_NONE : value == "legit" ? killaura::ROT_LEGIT : value == "lockview" ? killaura::ROT_LOCK_VIEW : value == "liquidbounce" ? killaura::ROT_LIQUID_BOUNCE : value == "hypixel" ? killaura::ROT_HYPIXEL : value == "grok" ? killaura::ROT_GROK : killaura::ROT_SILENT;
-    }
-    g_config.killAuraDeadZone = lc::ClampFloat(reader.GetFloat("killAuraDeadZone", .5f), 0, 2);
-    g_config.killAuraMaxTurnSpeed = lc::ClampFloat(reader.GetFloat("killAuraMaxTurnSpeed", 25), 5, 180);
-    g_config.killAuraMinTurnSpeed = lc::ClampFloat(reader.GetFloat("killAuraMinTurnSpeed", 5), 1, 90);
-    g_config.killAuraAcceleration = lc::ClampFloat(reader.GetFloat("killAuraAcceleration", 2.5f), .1f, 10);
-    g_config.killAuraDeceleration = lc::ClampFloat(reader.GetFloat("killAuraDeceleration", 1.5f), .1f, 10);
-    g_config.killAuraUseOvershoot = reader.GetBool("killAuraUseOvershoot", true);
-    g_config.killAuraOvershootStrength = lc::ClampFloat(reader.GetFloat("killAuraOvershootStrength", 5), 0, 20);
-    g_config.killAuraOvershootRecovery = lc::ClampFloat(reader.GetFloat("killAuraOvershootRecovery", .2f), .01f, 1);
-    g_config.killAuraNoiseStrength = lc::ClampFloat(reader.GetFloat("killAuraNoiseStrength", .2f), 0, 2);
-    g_config.killAuraVisualizeAim = reader.GetBool("killAuraVisualizeAim", true);
-    g_config.killAuraSmoothBack = reader.GetBool("killAuraSmoothBack", true);
-    { std::string value = reader.GetString("killAuraMoveFix"); g_config.killAuraMoveFix = value == "none" ? 0 : value == "strict" ? 2 : 1; }
-    g_config.killAuraSmoothing = lc::ClampInt(reader.GetInt("killAuraSmoothing", 0), 0, 100);
-    g_config.killAuraRavenSmoothing = lc::ClampInt(reader.GetInt("killAuraRavenSmoothing", 0), 0, 10);
-    g_config.killAuraRavenPredictTicks = lc::ClampInt(reader.GetInt("killAuraRavenPredictTicks", 0), 0, 5);
-    g_config.killAuraRavenYawRandom = lc::ClampInt(reader.GetInt("killAuraRavenYawRandom", 0), 0, 5);
-    g_config.killAuraGrokMaxSkew = lc::ClampFloat(reader.GetFloat("killAuraGrokMaxSkew", 12.0f), 6.0f, 25.0f);
-    g_config.killAuraAngleStep = lc::ClampInt(reader.GetInt("killAuraAngleStep", 90), 30, 180);
-    g_config.killAuraThroughWalls = reader.GetBool("killAuraThroughWalls", true);
-    g_config.killAuraRequirePress = reader.GetBool("killAuraRequirePress");
-    g_config.killAuraAllowMining = reader.GetBool("killAuraAllowMining", true);
-    g_config.killAuraWeaponsOnly = reader.GetBool("killAuraWeaponsOnly", true);
-    g_config.killAuraAllowTools = reader.GetBool("killAuraAllowTools");
-    g_config.killAuraInventoryCheck = reader.GetBool("killAuraInventoryCheck", true);
-    g_config.killAuraBotCheck = reader.GetBool("killAuraBotCheck", true);
-    g_config.killAuraPlayers = reader.GetBool("killAuraPlayers", true);
-    g_config.killAuraBosses = reader.GetBool("killAuraBosses");
-    g_config.killAuraMobs = reader.GetBool("killAuraMobs");
-    g_config.killAuraAnimals = reader.GetBool("killAuraAnimals");
-    g_config.killAuraGolems = reader.GetBool("killAuraGolems");
-    g_config.killAuraSilverfish = reader.GetBool("killAuraSilverfish");
-    g_config.killAuraTeams = reader.GetBool("killAuraTeams", true);
-    g_config.killAuraShowTarget = reader.GetString("killAuraShowTarget") == "default";
-    g_config.killAuraDebugHealth = reader.GetString("killAuraDebug") == "health";
-    g_config.killAuraRandomize = reader.GetBool("killAuraRandomize", true);
-    g_config.killAuraRandomizeRange = lc::ClampFloat(reader.GetFloat("killAuraRandomizeRange", .4f), 0, 1);
-    g_config.killAuraYRandomize = lc::ClampFloat(reader.GetFloat("killAuraYRandomize", .3f), 0, 1);
-    g_config.killAuraLbHorizontalSpeed = lc::ClampFloat(reader.GetFloat("killAuraLbHorizontalSpeed", 180), 1, 180);
-    g_config.killAuraLbVerticalSpeed = lc::ClampFloat(reader.GetFloat("killAuraLbVerticalSpeed", 180), 1, 180);
-    g_config.killAuraLbSmooth = lc::ClampFloat(reader.GetFloat("killAuraLbSmooth", .5f), .1f, 1);
-    g_config.killAuraLbPredict = reader.GetBool("killAuraLbPredict", true);
-    g_config.killAuraLbPredictSize = lc::ClampFloat(reader.GetFloat("killAuraLbPredictSize", 1), 0, 3);
-    g_config.killAuraLbRandomize = reader.GetBool("killAuraLbRandomize", true);
-    g_config.killAuraLbRandomRange = lc::ClampFloat(reader.GetFloat("killAuraLbRandomRange", .5f), 0, 1);
-    g_config.killAuraLbHorizontalSearch = lc::ClampFloat(reader.GetFloat("killAuraLbHorizontalSearch", .5f), 0, 1);
-    g_config.killAuraLbBodyMin = lc::ClampFloat(reader.GetFloat("killAuraLbBodyMin", .1f), 0, 1);
-    g_config.killAuraLbBodyMax = lc::ClampFloat(reader.GetFloat("killAuraLbBodyMax", .9f), 0, 1);
+    const bool wasBacktracking = g_config.backtrackEnabled;
+    lc::transport::ApplySharedConfig(g_config, reader);
+    if (wasBacktracking != g_config.backtrackEnabled)
+        Log(g_config.backtrackEnabled ? "Backtrack enabled" : "Backtrack disabled");
+    g_bridgeContext.setNotificationConfig(
+        g_config.notificationsEnabled, g_config.notificationsLevel);
+    lc::transport::ApplyKillAuraConfig(g_config, reader);
     g_config.nametags      = reader.GetBool("nametags");
     g_config.nickHiderEnabled = reader.GetBool("nickHiderEnabled");
     g_config.nickHiderAlias = lc::NormalizeNickHiderAlias(reader.GetString("nickHiderAlias"));
@@ -561,6 +494,7 @@ static void ParseConfig(const std::string& line) {
     g_config.nametagArmor  = reader.GetBool("nametagShowArmor");
     g_config.nametagShowHeldItem = reader.GetBool("nametagShowHeldItem", true);
     g_config.nametagHideVanilla = reader.GetBool("nametagHideVanilla");
+    g_config.nametagOpacity = lc::ClampInt(reader.GetInt("nametagOpacity", 100), 0, 100);
     g_config.nametagRange = lc::ClampInt(reader.GetInt("nametagRange", g_config.nametagRange), 1, 8);
     g_config.chestEspRange = lc::ClampInt(reader.GetInt("chestEspRange", g_config.chestEspRange), 1, 8);
     g_config.chestStealerDelayMs = lc::ClampInt(reader.GetInt("chestStealerDelayMs", g_config.chestStealerDelayMs), 50, 500);
@@ -592,40 +526,16 @@ static void ParseConfig(const std::string& line) {
             InterlockedIncrement(&g_blockEspTargetsVersion);
         }
     }
-    g_config.bedPlates = reader.GetBool("bedPlatesEnabled");
-    g_config.bedPlatesShowDistance = reader.GetBool("bedPlatesShowDistance", true);
-    g_config.bedPlatesRange = lc::ClampInt(reader.GetInt("bedPlatesRange", g_config.bedPlatesRange), 1, 8);
-    g_config.fireballWarning = reader.GetBool("fireballWarning");
-    g_config.fireballWarningBox = reader.GetBool("fireballWarningBox", true);
-    g_config.fireballWarningArrow = reader.GetBool("fireballWarningArrow", true);
-    g_config.fireballWarningSound = reader.GetBool("fireballWarningSound", true);
-    g_config.keybindFireballWarning = lc::ClampInt(reader.GetInt("keybindFireballWarning", g_config.keybindFireballWarning), 0, 255);
-    g_config.fastPlace = reader.GetBool("fastPlace");
-    g_config.keybindFastPlace = lc::ClampInt(reader.GetInt("keybindFastPlace", g_config.keybindFastPlace), 0, 255);
-    g_config.noHurtCam = reader.GetBool("noHurtCam");
-    g_config.keybindNoHurtCam = lc::ClampInt(reader.GetInt("keybindNoHurtCam", g_config.keybindNoHurtCam), 0, 255);
-    g_config.sprint = reader.GetBool("sprint");
-    g_config.keybindSprint = lc::ClampInt(reader.GetInt("keybindSprint", g_config.keybindSprint), 0, 255);
-    g_config.tntTimer = reader.GetBool("tntTimer");
-    g_config.keybindTntTimer = lc::ClampInt(reader.GetInt("keybindTntTimer", g_config.keybindTntTimer), 0, 255);
-    g_config.wTap = reader.GetBool("wTap");
-    g_config.keybindWTap = lc::ClampInt(reader.GetInt("keybindWTap", g_config.keybindWTap), 0, 255);
-    g_config.jumpReset = reader.GetBool("jumpReset");
-    g_config.jumpResetChance = lc::ClampInt(reader.GetInt("jumpResetChance", g_config.jumpResetChance), 0, 100);
-    g_config.keybindJumpReset = lc::ClampInt(reader.GetInt("keybindJumpReset", g_config.keybindJumpReset), 0, 255);
-    g_config.hitSelect = reader.GetBool("hitSelect");
-    g_config.keybindHitSelect = lc::ClampInt(reader.GetInt("keybindHitSelect", g_config.keybindHitSelect), 0, 255);
-    g_config.trajectories = reader.GetBool("trajectories");
-    g_config.keybindTrajectories = lc::ClampInt(reader.GetInt("keybindTrajectories", g_config.keybindTrajectories), 0, 255);
-    g_config.murderMystery = reader.GetBool("murderMystery");
-    g_config.keybindMurderMystery = lc::ClampInt(reader.GetInt("keybindMurderMystery", g_config.keybindMurderMystery), 0, 255);
-    g_config.breakProgress = reader.GetBool("breakProgress");
-    g_config.keybindBreakProgress = lc::ClampInt(reader.GetInt("keybindBreakProgress", g_config.keybindBreakProgress), 0, 255);
+    g_config.blockInEnabled = reader.GetBool("blockInEnabled");
+    if (!g_config.blockInEnabled) g_blockInModule.cancelPending(g_bridgeContext);
+    g_config.blockInDelayMs = lc::ClampInt(reader.GetInt("blockInDelayMs", g_config.blockInDelayMs), 0, 1000);
+    g_config.keybindBlockIn = lc::ClampInt(reader.GetInt("keybindBlockIn", g_config.keybindBlockIn), 0, 255);
     g_config.rightClick    = reader.GetBool("right");
     g_config.rightMinCPS   = lc::ClampFloat(reader.GetFloat("rightMinCPS", g_config.rightMinCPS), 1.0f, 25.0f);
     g_config.rightMaxCPS   = lc::ClampFloat(reader.GetFloat("rightMaxCPS", g_config.rightMaxCPS), 1.0f, 25.0f);
     if (g_config.rightMaxCPS < g_config.rightMinCPS) g_config.rightMaxCPS = g_config.rightMinCPS;
-    g_config.moduleListStyle = lc::ClampInt(reader.GetInt("moduleListStyle", 0), 0, 6);
+    g_config.moduleListStyle = aoko::ui::ClampModuleListStyle(reader.GetInt("moduleListStyle", 0));
+    g_config.moduleListEffects = reader.GetBool("moduleListEffects", false);
     std::string showLogoRaw = reader.GetString("showLogo");
     g_config.showLogo = showLogoRaw.empty() ? true : (showLogoRaw == "true");
     std::string guiThemeRaw = reader.GetString("guiTheme");
@@ -654,16 +564,32 @@ static void ParseConfig(const std::string& line) {
     g_config.velocityHorizontal = lc::ClampInt(reader.GetInt("velocityHorizontal", 100), 1, 100);
     g_config.velocityVertical = lc::ClampInt(reader.GetInt("velocityVertical", 100), 1, 100);
     g_config.velocityChance = lc::ClampInt(reader.GetInt("velocityChance", 100), 1, 100);
+    g_config.autoMaceEnabled = reader.GetBool("autoMaceEnabled");
+    g_config.autoMaceMinFallDistance = lc::ClampInt(reader.GetInt("autoMaceMinFallDistance", 15), 0, 500);
+    g_config.autoMaceOnlyWithMace = reader.GetBool("autoMaceOnlyWithMace", true);
+    g_config.autoMaceCooldownAware = reader.GetBool("autoMaceCooldownAware", true);
+    g_config.autoMaceMinCooldownScale = lc::ClampInt(reader.GetInt("autoMaceMinCooldownScale", 90), 0, 100);
+    g_config.autoMaceOncePerFall = reader.GetBool("autoMaceOncePerFall", true);
     g_config.autoTotemEnabled = reader.GetBool("autoTotemEnabled");
     g_config.autoTotemMode = lc::ClampInt(reader.GetInt("autoTotemMode", 0), 0, 1);
     g_config.autoTotemHealth = lc::ClampInt(reader.GetInt("autoTotemHealth", 10), 0, 36);
     g_config.autoTotemElytra = reader.GetBool("autoTotemElytra");
     g_config.autoTotemDelay = lc::ClampInt(reader.GetInt("autoTotemDelay", 0), 0, 20);
     g_config.autoTotemBehaviorMode = lc::ClampInt(reader.GetInt("autoTotemBehaviorMode", 0), 0, 1);
+    // AutoTotem v2. The clamps are the same triples `Profile` applies in
+    // `crates/aoko-protocol/src/profile.rs` and the UI declares in
+    // `ui/src/data/settings.ts`: 0..20 margin, 0..1 offhand mode. A key the host
+    // does not send keeps the legacy value, so an older host and this bridge
+    // still agree.
+    g_config.autoTotemPrediction = reader.GetBool("autoTotemPrediction", false);
+    g_config.autoTotemPredictionMargin =
+        lc::ClampInt(reader.GetInt("autoTotemPredictionMargin", 4), 0, 20);
+    g_config.autoTotemOffhandMode = lc::ClampInt(reader.GetInt("autoTotemOffhandMode", 0), 0, 1);
+    g_config.autoTotemRefill = reader.GetBool("autoTotemRefill", false);
     g_config.antiDebuffEnabled = reader.GetBool("antiDebuffEnabled");
     g_config.hitDelayFixEnabled = reader.GetBool("hitDelayFixEnabled");
     g_config.autoRodEnabled = reader.GetBool("autoRodEnabled");
-    if (!g_config.autoRodEnabled) ClearAutoRodQueue();
+    if (!g_config.autoRodEnabled) g_autoRodModule.cancelRequests();
     g_config.autoRodSlotMode = lc::ClampInt(reader.GetInt("autoRodSlotMode", g_config.autoRodSlotMode), 0, 9);
     g_config.autoRodVerifyForcedSlot = reader.GetBool("autoRodVerifyForcedSlot", true);
     g_config.autoRodExtensionTicks = lc::ClampInt(
@@ -672,15 +598,48 @@ static void ParseConfig(const std::string& line) {
     g_config.autoRodHoldToExtend = reader.GetBool("autoRodHoldToExtend", false);
     g_config.keybindAutoRod = lc::ClampInt(reader.GetInt("keybindAutoRod", g_config.keybindAutoRod), 0, 255);
     g_config.throwpotEnabled = reader.GetBool("throwpotEnabled");
-    if (!g_config.throwpotEnabled) InterlockedExchange(&g_throwPotRequested, 0);
+    if (!g_config.throwpotEnabled) g_throwPotModule.cancel();
     g_config.keybindThrowpot = lc::ClampInt(reader.GetInt("keybindThrowpot", g_config.keybindThrowpot), 0, 255);
     g_config.autoHealEnabled = reader.GetBool("autoHealEnabled");
-    if (!g_config.autoHealEnabled) {
-        LockGuard healLk(g_autoHealTransactionMutex121);
-        ClearAutoHealTransactionLocked121();
-    }
+    // Disabling AutoHeal is cleaned up by TickAutoHealModule121 so an in-flight
+    // transaction restores its original slot through GameView first.
     g_config.autoHealHealth = lc::ClampInt(reader.GetInt("autoHealHealth", g_config.autoHealHealth), 1, 20);
     g_config.autoHealDelayMs = lc::ClampInt(reader.GetInt("autoHealDelayMs", g_config.autoHealDelayMs), 50, 2000);
+    const bool crystalWasOn = g_config.autoCrystalEnabled;
+    const bool anchorWasOn = g_config.anchorAuraEnabled;
+    g_config.autoCrystalEnabled = reader.GetBool("autoCrystalEnabled");
+    g_config.autoCrystalMinDamage = lc::ClampFloat(reader.GetFloat("autoCrystalMinDamage", 6.0f), 0.0f, 36.0f);
+    g_config.autoCrystalMaxSelfDamage = lc::ClampFloat(reader.GetFloat("autoCrystalMaxSelfDamage", 6.0f), 0.0f, 36.0f);
+    g_config.autoCrystalPlaceRange = lc::ClampFloat(reader.GetFloat("autoCrystalPlaceRange", 4.5f), 0.0f, 6.0f);
+    g_config.autoCrystalBreakRange = lc::ClampFloat(reader.GetFloat("autoCrystalBreakRange", 4.5f), 0.0f, 6.0f);
+    g_config.autoCrystalDelayTicks = lc::ClampInt(reader.GetInt("autoCrystalDelayTicks", 2), 0, 20);
+    g_config.autoCrystalSequential = reader.GetBool("autoCrystalSequential", false);
+    g_config.autoCrystalFacePlace = reader.GetBool("autoCrystalFacePlace", false);
+    g_config.autoCrystalAntiSuicide = reader.GetBool("autoCrystalAntiSuicide", true);
+    g_config.autoCrystalPlayersOnly = reader.GetBool("autoCrystalPlayersOnly", true);
+    g_config.autoCrystalRotate = reader.GetBool("autoCrystalRotate", true);
+    g_config.autoCrystalRotationMode = reader.GetString("autoCrystalRotationMode") == "visible";
+    g_config.autoCrystalMaxRotationDegrees = lc::ClampFloat(
+        reader.GetFloat("autoCrystalMaxRotationDegrees", 180.0f), 1.0f, 180.0f);
+    g_config.autoCrystalObsidianBase = reader.GetBool("autoCrystalObsidianBase", true);
+    g_config.anchorAuraEnabled = reader.GetBool("anchorAuraEnabled");
+    static bool loggedExplosives = false;
+    if (!loggedExplosives || crystalWasOn != g_config.autoCrystalEnabled || anchorWasOn != g_config.anchorAuraEnabled) {
+        loggedExplosives = true;
+        Log("Combat config: AutoCrystal=" + std::to_string(g_config.autoCrystalEnabled) +
+            " AnchorAura=" + std::to_string(g_config.anchorAuraEnabled));
+    }
+    g_config.anchorAuraTargetRange = lc::ClampFloat(reader.GetFloat("anchorAuraTargetRange", 10.0f), 1.0f, 16.0f);
+    g_config.anchorAuraMinDamage = lc::ClampFloat(reader.GetFloat("anchorAuraMinDamage", 6.0f), 0.0f, 36.0f);
+    g_config.anchorAuraMaxSelfDamage = lc::ClampFloat(reader.GetFloat("anchorAuraMaxSelfDamage", 6.0f), 0.0f, 36.0f);
+    g_config.anchorAuraPlaceRange = lc::ClampFloat(reader.GetFloat("anchorAuraPlaceRange", 4.5f), 0.0f, 6.0f);
+    g_config.anchorAuraBreakRange = lc::ClampFloat(reader.GetFloat("anchorAuraBreakRange", 4.5f), 0.0f, 6.0f);
+    g_config.anchorAuraDelayTicks = lc::ClampInt(reader.GetInt("anchorAuraDelayTicks", 2), 0, 20);
+    g_config.anchorAuraRotate = reader.GetBool("anchorAuraRotate", true);
+    g_config.anchorAuraRotationMode = reader.GetString("anchorAuraRotationMode") == "visible";
+    g_config.anchorAuraMaxRotationDegrees = lc::ClampFloat(
+        reader.GetFloat("anchorAuraMaxRotationDegrees", 180.0f), 1.0f, 180.0f);
+    g_config.anchorAuraAntiSuicide = reader.GetBool("anchorAuraAntiSuicide", true);
     g_config.autoToolEnabled = reader.GetBool("autoToolEnabled");
     g_config.autoToolSwapWeapon = reader.GetBool("autoToolSwapWeapon", true);
     g_config.autoToolInstantSwap = reader.GetBool("autoToolInstantSwap", true);
@@ -712,136 +671,9 @@ static void ParseConfig(const std::string& line) {
     {
     LockGuard hudLock(g_hudEditorMutex);
     LockGuard lk(g_configMutex);
-    if (!g_config.hudEditor) {
-        g_hudEditor.grabbedId.clear();
-        g_hudEditor.mode = lc::HudEditorState::Mode::None;
+    lc::transport::ReconcileHudLayoutConfig(
+        line, g_config.hudEditor, g_hudEditor, g_hudLayout);
     }
-    g_hudEditor.active = g_config.hudEditor;
-    // Parse hudLayout (under same g_configMutex lock since we're already in it).
-    // Don't stomp an element the user is actively dragging in the HUD editor: keep
-    // its live anchor/scale until the gesture ends (release sends the final layout
-    // back out). Otherwise the loader's periodic config push would reset it mid-drag.
-    {
-        lc::HudLayout incoming = lc::ParseHudLayout(line);
-        if (!g_hudEditor.grabbedId.empty()) {
-            auto it = g_hudLayout.elements.find(g_hudEditor.grabbedId);
-            if (it != g_hudLayout.elements.end())
-                incoming.elements[g_hudEditor.grabbedId] = it->second;
-        }
-        g_hudLayout = incoming;
-    }
-    }
-}
-
-// Returns 1 when the complete line is queued, 0 when the caller should retry
-// after backpressure, and -1 for a terminal socket failure.
-static int TrySendCapabilities(SOCKET sock, bool newConnection) {
-    if (sock == INVALID_SOCKET) return -1;
-
-    const char* capabilitiesJson = lc::ModernCapabilitiesJson();
-    const size_t payloadLength = std::strlen(capabilitiesJson);
-    static SOCKET pendingSocket = INVALID_SOCKET;
-    static size_t pendingOffset = 0;
-    if (newConnection || pendingSocket != sock) {
-        pendingSocket = sock;
-        pendingOffset = 0;
-    }
-    while (pendingOffset < payloadLength) {
-        int sent = send(sock, capabilitiesJson + pendingOffset,
-                        (int)(payloadLength - pendingOffset), 0);
-        if (sent > 0) {
-            pendingOffset += (size_t)sent;
-            continue;
-        }
-        int err = WSAGetLastError();
-        if (sent == SOCKET_ERROR && err == WSAEWOULDBLOCK) return 0;
-        Log("Capabilities send failed, err=" + std::to_string(err));
-        pendingSocket = INVALID_SOCKET;
-        pendingOffset = 0;
-        return -1;
-    }
-    pendingSocket = INVALID_SOCKET;
-    pendingOffset = 0;
-    return true;
-}
-
-static int SendJsonLine121(SOCKET sock, const std::string& line) {
-    size_t offset = 0;
-    while (offset < line.size()) {
-        int sent = send(sock, line.data() + offset, (int)(line.size() - offset), 0);
-        if (sent > 0) { offset += (size_t)sent; continue; }
-        if (sent == 0) return -1;
-        int err = WSAGetLastError();
-        if (err != WSAEWOULDBLOCK) return -1;
-        fd_set writable;
-        FD_ZERO(&writable);
-        FD_SET(sock, &writable);
-        timeval wait = { 0, 500000 };
-        if (select(0, nullptr, &writable, nullptr, &wait) <= 0) {
-            if (offset == 0) return 0;
-            return -1;
-        }
-    }
-    return 1;
-}
-
-struct OverlayTheme {
-    ImU32 accentPrimary;
-    ImU32 accentSecondary;
-    ImU32 accentTertiary;
-    ImU32 logoColor;
-    ImU32 logoSecondary;
-    ImU32 logoShadow;
-    ImU32 moduleBg;
-    ImU32 moduleBorder;
-    ImU32 moduleText;
-    ImU32 moduleTextShadow;
-    ImU32 moduleTagText;
-    ImU32 moduleMinimalBg;
-    ImU32 moduleOutlinedBg;
-    ImU32 moduleGlassBorder;
-    ImU32 moduleBoldText;
-    ImU32 gtbBorder;
-    ImU32 gtbTitle;
-    ImU32 gtbRow;
-    bool isGradient;
-    bool isTriColor;
-};
-
-static ImU32 LerpImU32(ImU32 c1, ImU32 c2, float t) {
-    t = (std::max)(0.0f, (std::min)(1.0f, t));
-    int r1 = (c1 >> IM_COL32_R_SHIFT) & 0xFF;
-    int g1 = (c1 >> IM_COL32_G_SHIFT) & 0xFF;
-    int b1 = (c1 >> IM_COL32_B_SHIFT) & 0xFF;
-    int a1 = (c1 >> IM_COL32_A_SHIFT) & 0xFF;
-
-    int r2 = (c2 >> IM_COL32_R_SHIFT) & 0xFF;
-    int g2 = (c2 >> IM_COL32_G_SHIFT) & 0xFF;
-    int b2 = (c2 >> IM_COL32_B_SHIFT) & 0xFF;
-    int a2 = (c2 >> IM_COL32_A_SHIFT) & 0xFF;
-
-    int r = (int)(r1 + (r2 - r1) * t);
-    int g = (int)(g1 + (g2 - g1) * t);
-    int b = (int)(b1 + (b2 - b1) * t);
-    int a = (int)(a1 + (a2 - a1) * t);
-
-    return IM_COL32(r, g, b, a);
-}
-
-static ImU32 LerpImU32Tri(ImU32 c1, ImU32 c2, ImU32 c3, float t) {
-    t = (std::max)(0.0f, (std::min)(1.0f, t));
-    if (t <= 0.5f) {
-        return LerpImU32(c1, c2, t * 2.0f);
-    } else {
-        return LerpImU32(c2, c3, (t - 0.5f) * 2.0f);
-    }
-}
-
-static inline ImU32 WithAlpha(ImU32 col, int a) {
-    int r = (col >> IM_COL32_R_SHIFT) & 0xFF;
-    int g = (col >> IM_COL32_G_SHIFT) & 0xFF;
-    int b = (col >> IM_COL32_B_SHIFT) & 0xFF;
-    return IM_COL32(r, g, b, a);
 }
 
 static std::string ToLowerAscii(std::string value)
@@ -850,231 +682,17 @@ static std::string ToLowerAscii(std::string value)
     return value;
 }
 
-static OverlayTheme ResolveOverlayTheme(const std::string& guiTheme)
-{
-    std::string key = ToLowerAscii(guiTheme);
-
-    if (key == "ink") {
-        return {
-            IM_COL32(176, 182, 192, 255), IM_COL32(176, 182, 192, 255), IM_COL32(176, 182, 192, 255),
-            IM_COL32(176, 182, 192, 255), IM_COL32(232, 234, 238, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(16, 17, 21, 200), IM_COL32(22, 24, 28, 200), IM_COL32(232, 234, 238, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(122, 130, 143, 220), IM_COL32(22, 24, 28, 130),
-            IM_COL32(16, 17, 21, 200), IM_COL32(176, 182, 192, 90), IM_COL32(232, 234, 238, 245),
-            IM_COL32(176, 182, 192, 200), IM_COL32(232, 234, 238, 245), IM_COL32(176, 182, 192, 235),
-            false, false
-        };
-    }
-    if (key == "graphite") {
-        return {
-            IM_COL32(184, 155, 130, 255), IM_COL32(184, 155, 130, 255), IM_COL32(184, 155, 130, 255),
-            IM_COL32(184, 155, 130, 255), IM_COL32(232, 232, 234, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(19, 19, 22, 200), IM_COL32(25, 25, 28, 200), IM_COL32(232, 232, 234, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(130, 130, 126, 220), IM_COL32(25, 25, 28, 130),
-            IM_COL32(19, 19, 22, 200), IM_COL32(184, 155, 130, 90), IM_COL32(232, 232, 234, 245),
-            IM_COL32(184, 155, 130, 200), IM_COL32(232, 232, 234, 245), IM_COL32(184, 155, 130, 235),
-            false, false
-        };
-    }
-    if (key == "steel") {
-        return {
-            IM_COL32(107, 141, 171, 255), IM_COL32(107, 141, 171, 255), IM_COL32(107, 141, 171, 255),
-            IM_COL32(107, 141, 171, 255), IM_COL32(229, 232, 238, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(15, 18, 24, 200), IM_COL32(22, 26, 33, 200), IM_COL32(229, 232, 238, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(114, 134, 160, 220), IM_COL32(22, 26, 33, 130),
-            IM_COL32(15, 18, 24, 200), IM_COL32(107, 141, 171, 90), IM_COL32(229, 232, 238, 245),
-            IM_COL32(107, 141, 171, 200), IM_COL32(229, 232, 238, 245), IM_COL32(107, 141, 171, 235),
-            false, false
-        };
-    }
-    if (key == "blend") {
-        return {
-            IM_COL32(71, 148, 253, 255), IM_COL32(71, 253, 160, 255), IM_COL32(71, 253, 160, 255),
-            IM_COL32(71, 148, 253, 255), IM_COL32(71, 253, 160, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(13, 20, 36, 200), IM_COL32(19, 30, 51, 200), IM_COL32(237, 243, 247, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(123, 148, 181, 220), IM_COL32(19, 30, 51, 130),
-            IM_COL32(13, 20, 36, 200), IM_COL32(71, 148, 253, 90), IM_COL32(5, 11, 23, 245),
-            IM_COL32(71, 148, 253, 200), IM_COL32(237, 243, 247, 245), IM_COL32(71, 148, 253, 235),
-            true, false
-        };
-    }
-    if (key == "lush") {
-        return {
-            IM_COL32(168, 224, 99, 255), IM_COL32(86, 171, 47, 255), IM_COL32(86, 171, 47, 255),
-            IM_COL32(168, 224, 99, 255), IM_COL32(86, 171, 47, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(15, 23, 16, 200), IM_COL32(23, 36, 26, 200), IM_COL32(238, 245, 238, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(122, 156, 125, 220), IM_COL32(23, 36, 26, 130),
-            IM_COL32(15, 23, 16, 200), IM_COL32(168, 224, 99, 90), IM_COL32(6, 13, 8, 245),
-            IM_COL32(168, 224, 99, 200), IM_COL32(238, 245, 238, 245), IM_COL32(168, 224, 99, 235),
-            true, false
-        };
-    }
-    if (key == "water" || key == "ocean") {
-        return {
-            IM_COL32(12, 232, 199, 255), IM_COL32(12, 163, 232, 255), IM_COL32(12, 163, 232, 255),
-            IM_COL32(12, 232, 199, 255), IM_COL32(12, 163, 232, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(11, 22, 36, 200), IM_COL32(16, 33, 54, 200), IM_COL32(234, 247, 248, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(112, 156, 184, 220), IM_COL32(16, 33, 54, 130),
-            IM_COL32(11, 22, 36, 200), IM_COL32(12, 232, 199, 90), IM_COL32(5, 11, 18, 245),
-            IM_COL32(12, 232, 199, 200), IM_COL32(234, 247, 248, 245), IM_COL32(12, 232, 199, 235),
-            true, false
-        };
-    }
-    if (key == "lime water" || key == "limewater") {
-        return {
-            IM_COL32(18, 255, 247, 255), IM_COL32(179, 255, 171, 255), IM_COL32(179, 255, 171, 255),
-            IM_COL32(18, 255, 247, 255), IM_COL32(179, 255, 171, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(11, 27, 27, 200), IM_COL32(17, 40, 40, 200), IM_COL32(240, 250, 249, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(112, 165, 160, 220), IM_COL32(17, 40, 40, 130),
-            IM_COL32(11, 27, 27, 200), IM_COL32(18, 255, 247, 90), IM_COL32(4, 12, 11, 245),
-            IM_COL32(18, 255, 247, 200), IM_COL32(240, 250, 249, 245), IM_COL32(18, 255, 247, 235),
-            true, false
-        };
-    }
-    if (key == "digital horizon" || key == "digitalhorizon") {
-        return {
-            IM_COL32(95, 195, 228, 255), IM_COL32(229, 93, 135, 255), IM_COL32(229, 93, 135, 255),
-            IM_COL32(95, 195, 228, 255), IM_COL32(229, 93, 135, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(18, 19, 36, 200), IM_COL32(27, 29, 51, 200), IM_COL32(243, 237, 245, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(142, 127, 168, 220), IM_COL32(27, 29, 51, 130),
-            IM_COL32(18, 19, 36, 200), IM_COL32(95, 195, 228, 90), IM_COL32(9, 10, 20, 245),
-            IM_COL32(95, 195, 228, 200), IM_COL32(243, 237, 245, 245), IM_COL32(95, 195, 228, 235),
-            true, false
-        };
-    }
-    if (key == "coral") {
-        return {
-            IM_COL32(244, 168, 150, 255), IM_COL32(52, 133, 151, 255), IM_COL32(52, 133, 151, 255),
-            IM_COL32(244, 168, 150, 255), IM_COL32(52, 133, 151, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(20, 21, 28, 200), IM_COL32(30, 32, 43, 200), IM_COL32(247, 237, 235, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(160, 135, 133, 220), IM_COL32(30, 32, 43, 130),
-            IM_COL32(20, 21, 28, 200), IM_COL32(244, 168, 150, 90), IM_COL32(10, 11, 15, 245),
-            IM_COL32(244, 168, 150, 200), IM_COL32(247, 237, 235, 245), IM_COL32(244, 168, 150, 235),
-            true, false
-        };
-    }
-    if (key == "magic") {
-        return {
-            IM_COL32(127, 158, 255, 255), IM_COL32(142, 45, 226, 255), IM_COL32(74, 0, 224, 255),
-            IM_COL32(127, 158, 255, 255), IM_COL32(142, 45, 226, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(13, 15, 36, 200), IM_COL32(21, 24, 56, 200), IM_COL32(237, 241, 255, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(128, 142, 199, 220), IM_COL32(21, 24, 56, 130),
-            IM_COL32(13, 15, 36, 200), IM_COL32(127, 158, 255, 90), IM_COL32(6, 7, 20, 245),
-            IM_COL32(127, 158, 255, 200), IM_COL32(237, 241, 255, 245), IM_COL32(127, 158, 255, 235),
-            true, true
-        };
-    }
-    if (key == "blossom") {
-        return {
-            IM_COL32(226, 208, 249, 255), IM_COL32(49, 119, 115, 255), IM_COL32(49, 119, 115, 255),
-            IM_COL32(226, 208, 249, 255), IM_COL32(49, 119, 115, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(22, 17, 33, 200), IM_COL32(34, 27, 48, 200), IM_COL32(247, 242, 253, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(158, 140, 174, 220), IM_COL32(34, 27, 48, 130),
-            IM_COL32(22, 17, 33, 200), IM_COL32(226, 208, 249, 90), IM_COL32(11, 8, 18, 245),
-            IM_COL32(226, 208, 249, 200), IM_COL32(247, 242, 253, 245), IM_COL32(226, 208, 249, 235),
-            true, false
-        };
-    }
-    if (key == "pastel") {
-        return {
-            IM_COL32(243, 155, 178, 255), IM_COL32(207, 196, 243, 255), IM_COL32(207, 196, 243, 255),
-            IM_COL32(243, 155, 178, 255), IM_COL32(207, 196, 243, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(24, 19, 30, 200), IM_COL32(36, 29, 43, 200), IM_COL32(251, 243, 246, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(168, 144, 157, 220), IM_COL32(36, 29, 43, 130),
-            IM_COL32(24, 19, 30, 200), IM_COL32(243, 155, 178, 90), IM_COL32(13, 10, 16, 245),
-            IM_COL32(243, 155, 178, 200), IM_COL32(251, 243, 246, 245), IM_COL32(243, 155, 178, 235),
-            true, false
-        };
-    }
-    if (key == "sunkist") {
-        return {
-            IM_COL32(242, 201, 76, 255), IM_COL32(242, 153, 74, 255), IM_COL32(242, 153, 74, 255),
-            IM_COL32(242, 201, 76, 255), IM_COL32(242, 153, 74, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(26, 21, 13, 200), IM_COL32(38, 32, 20, 200), IM_COL32(255, 249, 237, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(168, 150, 117, 220), IM_COL32(38, 32, 20, 130),
-            IM_COL32(26, 21, 13, 200), IM_COL32(242, 201, 76, 90), IM_COL32(14, 11, 7, 245),
-            IM_COL32(242, 201, 76, 200), IM_COL32(255, 249, 237, 245), IM_COL32(242, 201, 76, 235),
-            true, false
-        };
-    }
-    if (key == "nord") {
-        return {
-            IM_COL32(143, 188, 187, 255), IM_COL32(163, 190, 140, 255), IM_COL32(236, 239, 244, 255),
-            IM_COL32(143, 188, 187, 255), IM_COL32(163, 190, 140, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(18, 24, 31, 200), IM_COL32(27, 36, 46, 200), IM_COL32(236, 239, 244, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(123, 136, 155, 220), IM_COL32(27, 36, 46, 130),
-            IM_COL32(18, 24, 31, 200), IM_COL32(143, 188, 187, 90), IM_COL32(11, 14, 18, 245),
-            IM_COL32(143, 188, 187, 200), IM_COL32(236, 239, 244, 245), IM_COL32(143, 188, 187, 235),
-            true, true
-        };
-    }
-    if (key == "cherry") {
-        return {
-            IM_COL32(187, 55, 125, 255), IM_COL32(251, 211, 233, 255), IM_COL32(251, 211, 233, 255),
-            IM_COL32(187, 55, 125, 255), IM_COL32(251, 211, 233, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(28, 16, 24, 200), IM_COL32(43, 25, 37, 200), IM_COL32(252, 242, 247, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(168, 124, 147, 220), IM_COL32(43, 25, 37, 130),
-            IM_COL32(28, 16, 24, 200), IM_COL32(187, 55, 125, 90), IM_COL32(15, 8, 12, 245),
-            IM_COL32(187, 55, 125, 200), IM_COL32(252, 242, 247, 245), IM_COL32(187, 55, 125, 235),
-            true, false
-        };
-    }
-    if (key == "aubergine") {
-        return {
-            IM_COL32(170, 7, 107, 255), IM_COL32(97, 4, 95, 255), IM_COL32(97, 4, 95, 255),
-            IM_COL32(170, 7, 107, 255), IM_COL32(97, 4, 95, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(26, 12, 24, 200), IM_COL32(40, 19, 37, 200), IM_COL32(250, 235, 247, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(158, 110, 149, 220), IM_COL32(40, 19, 37, 130),
-            IM_COL32(26, 12, 24, 200), IM_COL32(170, 7, 107, 90), IM_COL32(14, 6, 13, 245),
-            IM_COL32(170, 7, 107, 200), IM_COL32(250, 235, 247, 245), IM_COL32(170, 7, 107, 235),
-            true, false
-        };
-    }
-    if (key == "snowy sky" || key == "snowysky" || key == "frost") {
-        return {
-            IM_COL32(1, 171, 179, 255), IM_COL32(18, 232, 232, 255), IM_COL32(234, 234, 234, 255),
-            IM_COL32(1, 171, 179, 255), IM_COL32(18, 232, 232, 255), IM_COL32(0, 0, 0, 200),
-            IM_COL32(12, 24, 32, 200), IM_COL32(19, 36, 48, 200), IM_COL32(234, 248, 250, 240),
-            IM_COL32(0, 0, 0, 200), IM_COL32(117, 162, 172, 220), IM_COL32(19, 36, 48, 130),
-            IM_COL32(12, 24, 32, 200), IM_COL32(1, 171, 179, 90), IM_COL32(6, 12, 16, 245),
-            IM_COL32(1, 171, 179, 200), IM_COL32(234, 248, 250, 245), IM_COL32(1, 171, 179, 235),
-            true, true
-        };
-    }
-
-    // Default = Slate (monochrome navy + coral accent)
-    return {
-        IM_COL32(199, 98, 90, 255), IM_COL32(199, 98, 90, 255), IM_COL32(199, 98, 90, 255),
-        IM_COL32(199, 98, 90, 255), IM_COL32(232, 234, 238, 255), IM_COL32(0, 0, 0, 200),
-        IM_COL32(18, 20, 26, 200), IM_COL32(24, 27, 34, 200), IM_COL32(232, 234, 238, 240),
-        IM_COL32(0, 0, 0, 200), IM_COL32(122, 130, 144, 220), IM_COL32(24, 27, 34, 130),
-        IM_COL32(18, 20, 26, 200), IM_COL32(199, 98, 90, 90), IM_COL32(232, 234, 238, 245),
-        IM_COL32(199, 98, 90, 200), IM_COL32(232, 234, 238, 245), IM_COL32(199, 98, 90, 235),
-        false, false
-    };
-}
-
-// Shared overlay UI theme derived from the modern theme table.
-static aoko::ui::Theme BuildOverlayUiTheme(const OverlayTheme& t) {
-    aoko::ui::Theme u;
-    u.accent = t.accentPrimary;
-    u.accent2 = t.accentSecondary;
-    u.accent3 = t.accentTertiary;
-    u.text = t.moduleText;
-    u.textDim = t.moduleTagText;
-    u.textFaint = WithAlpha(t.moduleTagText, 165);
-    u.panel = aoko::ui::Mix(t.moduleBg, IM_COL32(7, 18, 31, 255), 0.18f);
-    u.panelTop = aoko::ui::Mix(t.moduleOutlinedBg, IM_COL32(255, 255, 255, 255), 0.07f);
-    u.border = aoko::ui::WithAlpha(t.moduleGlassBorder, 82);
-    u.highlight = IM_COL32(255, 255, 255, 28);
-    u.shadow = IM_COL32(0, 0, 0, 165);
-    u.gradient = t.isGradient;
-    u.triColor = t.isTriColor;
-    return u;
-}
-
 // ===================== GLOBALS =====================
 static volatile LONG g_running = 1;
+static lc::game::SpeedBridgeModule g_speedBridgeModule;
+lc::game::SprintWTapModule g_sprintWTapModule;
+static lc::game::JumpResetModule g_jumpResetModule;
+static lc::game::FastPlaceModule g_fastPlaceModule;
+static lc::game::HitDelayFixModule g_hitDelayFixModule;
+static lc::game::SharedModuleHost g_sharedModules;
+
+lc::ExclusiveResourceArbiter g_exclusiveArbiter;
+
 static bool IsBridgeRunning121() {
     return InterlockedCompareExchange(&g_running, 0, 0) != 0;
 }
@@ -1085,25 +703,6 @@ static bool g_imguiPhase1Done = false;
 
 static volatile SOCKET g_serverSocket = INVALID_SOCKET;
 static volatile SOCKET g_clientSocket = INVALID_SOCKET;
-static SOCKET AtomicSocketLoad121(const volatile SOCKET* slot) {
-    return (SOCKET)(ULONG_PTR)InterlockedCompareExchangePointer(
-        reinterpret_cast<PVOID volatile*>(const_cast<volatile SOCKET*>(slot)), nullptr, nullptr);
-}
-static void AtomicSocketStore121(volatile SOCKET* slot, SOCKET value) {
-    InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(slot), (PVOID)(ULONG_PTR)value);
-}
-static SOCKET AtomicSocketTake121(volatile SOCKET* slot) {
-    for (;;) {
-        SOCKET current = AtomicSocketLoad121(slot);
-        if (current == INVALID_SOCKET) return INVALID_SOCKET;
-        if ((SOCKET)(ULONG_PTR)InterlockedCompareExchangePointer(
-                reinterpret_cast<PVOID volatile*>(slot),
-                (PVOID)(ULONG_PTR)INVALID_SOCKET,
-                (PVOID)(ULONG_PTR)current) == current)
-            return current;
-    }
-}
-
 // Track the OpenGL context used for ImGui rendering. Minecraft/Lunar can recreate GL contexts
 // (resolution/fullscreen changes, GPU resets, etc.). If we keep using stale GL objects, the
 // driver may crash inside SwapBuffers/flipFrame.
@@ -1116,7 +715,7 @@ static bool  g_imguiGlBackendReady = false;
 static bool  g_imguiPendingBackendReset = false;
 static HGLRC g_imguiPendingGlrc = nullptr;
 
-static HWND   g_hwnd     = nullptr;
+HWND   g_hwnd     = nullptr;
 static JavaVM* g_jvm     = nullptr;
 
 // ImGui owns the only authoritative draw viewport. JNI scans run on a different
@@ -1170,6 +769,7 @@ static PFN_glfwGetKey            glfwGetKey_fn           = nullptr;
 static bool g_sdlInputBackend = false;
 
 // True when a module whose file name contains 'needleLower' (lowercase) is loaded.
+#ifdef _WIN32
 static bool ProcessHasModuleContaining(const char* needleLower) {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, GetCurrentProcessId());
     if (snap == INVALID_HANDLE_VALUE) return false;
@@ -1186,71 +786,72 @@ static bool ProcessHasModuleContaining(const char* needleLower) {
     CloseHandle(snap);
     return found;
 }
+#endif
 
-// SDL_Scancode (USB HID usage based) -> Windows virtual-key code. 0 when unmapped.
-static int SdlScancodeToVirtualKey(int sc) {
-    if (sc >= 4 && sc <= 29)   return 'A' + (sc - 4);
-    if (sc >= 30 && sc <= 38)  return '1' + (sc - 30);
-    if (sc == 39)              return '0';
-    if (sc >= 58 && sc <= 69)  return VK_F1 + (sc - 58);
-    if (sc >= 89 && sc <= 97)  return VK_NUMPAD1 + (sc - 89);
-    if (sc >= 104 && sc <= 115) return VK_F13 + (sc - 104);
-    switch (sc) {
-        case 40:  return VK_RETURN;
-        case 41:  return VK_ESCAPE;
-        case 42:  return VK_BACK;
-        case 43:  return VK_TAB;
-        case 44:  return VK_SPACE;
+// GLFW key code (what InputConstants.Key.getValue returns, even on the 26.3 SDL
+// input backend) -> Windows virtual-key code. 0 when unmapped.
+static int GlfwKeyToVirtualKey(int key) {
+    if ((key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9')) return key;
+    if (key >= 290 && key <= 313) return VK_F1 + (key - 290);
+    if (key >= 320 && key <= 329) return VK_NUMPAD0 + (key - 320);
+    switch (key) {
+        case 32:  return VK_SPACE;
+        case 39:  return VK_OEM_7;
+        case 44:  return VK_OEM_COMMA;
         case 45:  return VK_OEM_MINUS;
-        case 46:  return VK_OEM_PLUS;
-        case 47:  return VK_OEM_4;
-        case 48:  return VK_OEM_6;
-        case 49:  return VK_OEM_5;
-        case 51:  return VK_OEM_1;
-        case 52:  return VK_OEM_7;
-        case 53:  return VK_OEM_3;
-        case 54:  return VK_OEM_COMMA;
-        case 55:  return VK_OEM_PERIOD;
-        case 56:  return VK_OEM_2;
-        case 57:  return VK_CAPITAL;
-        case 70:  return VK_SNAPSHOT;
-        case 71:  return VK_SCROLL;
-        case 72:  return VK_PAUSE;
-        case 73:  return VK_INSERT;
-        case 74:  return VK_HOME;
-        case 75:  return VK_PRIOR;
-        case 76:  return VK_DELETE;
-        case 77:  return VK_END;
-        case 78:  return VK_NEXT;
-        case 79:  return VK_RIGHT;
-        case 80:  return VK_LEFT;
-        case 81:  return VK_DOWN;
-        case 82:  return VK_UP;
-        case 83:  return VK_NUMLOCK;
-        case 84:  return VK_DIVIDE;
-        case 85:  return VK_MULTIPLY;
-        case 86:  return VK_SUBTRACT;
-        case 87:  return VK_ADD;
-        case 88:  return VK_RETURN;
-        case 98:  return VK_NUMPAD0;
-        case 99:  return VK_DECIMAL;
-        case 100: return VK_OEM_102;
-        case 224: return VK_LCONTROL;
-        case 225: return VK_LSHIFT;
-        case 226: return VK_LMENU;
-        case 227: return VK_LWIN;
-        case 228: return VK_RCONTROL;
-        case 229: return VK_RSHIFT;
-        case 230: return VK_RMENU;
-        case 231: return VK_RWIN;
+        case 46:  return VK_OEM_PERIOD;
+        case 47:  return VK_OEM_2;
+        case 59:  return VK_OEM_1;
+        case 61:  return VK_OEM_PLUS;
+        case 91:  return VK_OEM_4;
+        case 92:  return VK_OEM_5;
+        case 93:  return VK_OEM_6;
+        case 96:  return VK_OEM_3;
+        case 256: return VK_ESCAPE;
+        case 257: return VK_RETURN;
+        case 258: return VK_TAB;
+        case 259: return VK_BACK;
+        case 260: return VK_INSERT;
+        case 261: return VK_DELETE;
+        case 262: return VK_RIGHT;
+        case 263: return VK_LEFT;
+        case 264: return VK_DOWN;
+        case 265: return VK_UP;
+        case 266: return VK_PRIOR;
+        case 267: return VK_NEXT;
+        case 268: return VK_HOME;
+        case 269: return VK_END;
+        case 280: return VK_CAPITAL;
+        case 281: return VK_SCROLL;
+        case 282: return VK_NUMLOCK;
+        case 283: return VK_SNAPSHOT;
+        case 284: return VK_PAUSE;
+        case 330: return VK_DECIMAL;
+        case 331: return VK_DIVIDE;
+        case 332: return VK_MULTIPLY;
+        case 333: return VK_SUBTRACT;
+        case 334: return VK_ADD;
+        case 335: return VK_RETURN;
+        case 336: return VK_OEM_PLUS;
+        case 161: return VK_OEM_102;
+        case 162: return VK_OEM_102;
+        case 340: return VK_LSHIFT;
+        case 341: return VK_LCONTROL;
+        case 342: return VK_LMENU;
+        case 343: return VK_LWIN;
+        case 344: return VK_RSHIFT;
+        case 345: return VK_RCONTROL;
+        case 346: return VK_RMENU;
+        case 347: return VK_RWIN;
+        case 348: return VK_APPS;
         default:  return 0;
     }
 }
 
-// Physical key state for a KeyMapping's bound key value on the SDL (26.3+) backend.
-// Returns 1 pressed, 0 released, -1 when the code has no Windows mapping.
-static int QuerySdlBoundKeyDown(int scancode) {
-    int vk = SdlScancodeToVirtualKey(scancode);
+// Physical key state for a KeyMapping's bound GLFW key code on the SDL
+// (26.3+) backend. Returns 1 pressed, 0 released, -1 unmapped.
+static int QuerySdlBoundKeyDown(int glfwKey) {
+    int vk = GlfwKeyToVirtualKey(glfwKey);
     if (!vk) return -1;
     return (GetAsyncKeyState(vk) & 0x8000) != 0 ? 1 : 0;
 }
@@ -1266,30 +867,50 @@ static bool IsOsCursorVisible() {
 }
 
 // Cached game ClassLoader (global ref) used for safe class loads.
-static jobject g_gameClassLoader = nullptr;
+jobject g_gameClassLoader = nullptr;
+
+// What the account command path is allowed to read off the inbound socket thread:
+// the resolved Minecraft binary name, and a class loader reference that is created
+// once at discovery and released only after that thread exited. A forced reload
+// (reloadmappings) deletes g_mcInstance and g_gameClassLoader; the 5 s auto-retry
+// replaces only g_mcInstance. Neither may be used from that thread, so the two
+// snapshots below stand in for them.
+static Mutex       g_helperHintsMtx;
+static std::string g_mcClassName;
+static jobject     g_helperCommandLoader = nullptr;
+
+// The connect-path hints themselves live in ClassHints (jni_core/class_hints.h): it
+// caches the last resolved set, so a discovery pass only calls into the helper when a
+// resolved name changed. hintConnect() is static synchronized and can wait behind a
+// session command's 4 s game-thread await, which must not happen under g_jniRemapMtx.
+
+static void SetMcClassNameHint(const std::string& name) {
+    LockGuard lk(g_helperHintsMtx);
+    g_mcClassName = name;
+}
 
 // JNI globals: chat screen cursor + game state
-static jobject   g_mcInstance      = nullptr;
-static jmethodID g_setScreenMethod = nullptr; // Minecraft.setScreen(Screen)
+jobject   g_mcInstance      = nullptr;
+jmethodID g_setScreenMethod = nullptr;
 static jclass    g_chatScreenClass = nullptr;
 static jmethodID g_chatScreenCtor  = nullptr;
 static int       g_chatCtorKind    = 0; // 0=()V, 1=(String)V, 2=(String,Z)V
 static jfieldID  g_screenField     = nullptr; // Minecraft.currentScreen/screen (26.1 and earlier)
-static jfieldID  g_guiField        = nullptr; // Minecraft.gui (26.2+)
+jfieldID  g_guiField        = nullptr;
 static jclass    g_guiClass        = nullptr;
 static jmethodID g_guiGetScreenMethod = nullptr; // Gui.screen()
-static jmethodID g_guiSetScreenMethod = nullptr; // Gui.setScreen(Screen)
+jmethodID g_guiSetScreenMethod = nullptr;
 static jmethodID g_guiOpenChatScreenMethod = nullptr; // Gui.openChatScreen(String)
 static bool      g_chatJniReady    = false;
-static bool      g_stateJniReady   = false;
+bool      g_stateJniReady   = false;
 static std::string g_screenType;              // FQ name of Screen base class
 static std::string g_screenAccessPath;        // "legacy-field", "gui.screen()", or empty
 
 // Per-frame JNI state (read in SwapBuffers, consumed in TCP)
-static std::string g_jniScreenName;
+std::string g_jniScreenName;
 static std::string g_jniActionBar;
-static bool        g_jniGuiOpen     = false;
-static bool        g_jniInWorld     = false;
+bool        g_jniGuiOpen     = false;
+bool        g_jniInWorld     = false;
 // Overlay-only telemetry sampled on the JNI worker; never sent over TCP.
 static std::atomic<int> g_overlayPingMs(-1);
 static float       g_moduleListBaseWidth121 = 220.0f;
@@ -1297,11 +918,20 @@ static float       g_moduleListBaseHeight121 = 240.0f;
 static bool        g_jniLookingAtBlock = false;
 static bool        g_jniLookingAtEntity = false;
 static bool        g_jniLookingAtEntityLatched = false;
-static bool        g_jniBreakingBlock  = false;
+bool        g_jniBreakingBlock  = false;
 static bool        g_jniHoldingBlock   = false;
 static float       g_jniHealth         = 20.0f;
 static float       g_jniAttackCooldown = 1.0f;
 static float       g_jniAttackCooldownPerTick = 0.08f;
+// Triggerbot v2 crit-window inputs, published with the rest of the state frame.
+// The defaults are the "no crit window" answer, which is what a bridge that never
+// resolves the two fields keeps reporting.
+static float       g_jniFallDistance   = 0.0f;
+static bool        g_jniOnGround       = true;
+static bool        g_loggedCritFallDistanceResolve = false;
+static bool        g_loggedCritFallDistanceMissing = false;
+static bool        g_loggedCritOnGroundResolve = false;
+static bool        g_loggedCritOnGroundMissing = false;
 static std::string g_jniKillAuraUnavailableReason;
 static std::string g_jniChestStealerStateJson;
 static std::string g_jniRefillStateJson;
@@ -1313,11 +943,12 @@ static bool        g_loggedCooldownProgressMissing = false;
 static bool        g_loggedCooldownPerTickMissing = false;
 static bool        g_loggedCooldownPlayerFieldMissing = false;
 static bool        g_loggedCooldownPlayerObjectMissing = false;
+static bool        g_loggedHoldingBlockDiag_121 = false;
 static unsigned long long g_lastCooldownProgressFallbackLogMs = 0;
 static unsigned long long g_lastCooldownPerTickFallbackLogMs = 0;
 static unsigned long long g_lastCooldownSampleLogMs = 0;
-static Mutex       g_jniStateMtx;
-static Mutex       g_jniRemapMtx;
+Mutex       g_jniStateMtx;
+Mutex       g_jniRemapMtx;
 // Incremented whenever the JNI cache is invalidated. Lazy optional mapping
 // probes use this token to avoid repeating the same failing JNI lookups on
 // every scan tick while still retrying after an explicit remap/world reload.
@@ -1334,58 +965,28 @@ static lc::MappingProbeGate g_blockEntityClassProbeGate121;
 static lc::MappingProbeGate g_chunkEntityMappingProbeGate121;
 static lc::MappingProbeGate g_blockPosMappingProbeGate121;
 static std::string g_lastLoggedScreen;
-static jfieldID    g_inGameHudField_121 = nullptr; // MinecraftClient.inGameHud
-static std::vector<jfieldID> g_hudTextFields_121;  // InGameHud Text fields
+static jfieldID    g_inGameHudField_121 = nullptr; // MinecraftClient.gui/inGameHud
+static jfieldID    g_hudRootField_121 = nullptr;   // 26.3: Gui.hud (Hud owns the overlay text)
+static jfieldID    g_overlayMessageField_121 = nullptr; // action-bar Component field
+static std::vector<jfieldID> g_hudTextFields_121;  // HUD Text/Component fields
 static DWORD       g_lastHudTextProbeMs = 0;
+static bool        g_hudTextNested_121 = false;
+static bool        g_loggedHudTextDiag_121 = false;
 
 // ===================== REACH MODULE JNI GLOBALS =====================
 static bool g_reachJniInit = false;
-static jmethodID g_getAttributes_121 = nullptr;
-static jmethodID g_getCustomInstance_121 = nullptr;
-static jmethodID g_setBaseValue_121 = nullptr;
-static jobject g_reachRegistryEntry_121 = nullptr;
 
-static bool g_velocityMethodsResolved = false;
-static jmethodID g_getVelocity_121 = nullptr;
-static jmethodID g_setVelocityVec_121 = nullptr;
-static jmethodID g_setVelocityXYZ_121 = nullptr;
 static jfieldID g_hurtTimeField_121 = nullptr;
 static jmethodID g_vec3dCtor_121 = nullptr;
-static int g_lastHurtTime_121 = 0;
-static bool g_loggedVelocityResolveFail_121 = false;
 
 // ===================== SPEEDBRIDGE MODULE JNI GLOBALS =====================
-static jfieldID  g_speedBridgeSneakKeyField_121 = nullptr;
-static jmethodID g_speedBridgeKeySetPressed_121 = nullptr;
-static jmethodID g_speedBridgeKeyIsPressed_121 = nullptr;
-static jmethodID g_speedBridgeKeyGetBoundKey_121 = nullptr;
-static jmethodID g_speedBridgeInputKeyGetCode_121 = nullptr;
 static jmethodID g_speedBridgeBlockPosCtor_121 = nullptr;
 static jmethodID g_speedBridgeWorldGetBlockState_121 = nullptr;
 static jmethodID g_speedBridgeBlockStateIsAir_121 = nullptr;
-static bool g_speedBridgeManagingSneak_121 = false;
-static bool g_speedBridgeHaveLastPos_121 = false;
-static double g_speedBridgeLastPosX_121 = 0.0;
-static double g_speedBridgeLastPosZ_121 = 0.0;
-static int g_speedBridgeDirX_121 = 0;
-static int g_speedBridgeDirZ_121 = 0;
-// Hysteresis state to prevent sneak flicker / void falls.
-static bool g_speedBridgeWasEdge_121 = false;
-static DWORD g_speedBridgeLastEdgeMs_121 = 0;
 static bool g_loggedSpeedBridgeResolveFail_121 = false;
 
 // ===================== NEW MODULES JNI GLOBALS (1.21) =====================
-static jfieldID g_itemUseCooldownField_121 = nullptr;
-static jfieldID g_sprintKeyField_121 = nullptr;
-static bool     g_sprintManaging121 = false;
-static DWORD    g_lastWTapResetMs121 = 0;
-static bool     g_wTapInReset121 = false;
-static jmethodID g_setSprintingMethod_121 = nullptr;
-
-struct ModernTntRecord {
-    double x, y, z;
-    float fuseSeconds;
-};
+typedef aoko::ui::EspTntRenderData ModernTntRecord;
 static std::vector<ModernTntRecord> g_modernTntRecords;
 static Mutex g_modernTntMutex;
 static jclass g_tntClass_121 = nullptr;
@@ -1415,163 +1016,26 @@ static unsigned long long CurrentMappingGeneration121() {
         InterlockedCompareExchange(&g_mappingGeneration121, 0, 0));
 }
 
-// ===================== AUTOTOTEM MODULE JNI GLOBALS =====================
-static bool g_autoTotemMethodsResolved = false;
-static jmethodID g_handleContainerInput_121 = nullptr; // MultiPlayerGameMode.handleContainerInput
-static jmethodID g_getInventory_121 = nullptr;         // Player.getInventory()
-static jmethodID g_inventoryGetItem_121 = nullptr;     // Inventory.getItem(int)
-static jmethodID g_inventoryGetContainerSize_121 = nullptr; // Inventory.getContainerSize()
-static jmethodID g_itemStackGetItem_121 = nullptr;     // ItemStack.getItem()
-static jmethodID g_itemStackIs_121 = nullptr;          // ItemStack.is(Item)
-// Note: g_getHealth_121 and g_getAbsorptionAmount_121 already declared in closest-player section
-static jmethodID g_getOffhandItem_121 = nullptr;       // Player.getOffhandItem()
-static jmethodID g_getItemBySlot_121 = nullptr;        // Player.getItemBySlot(EquipmentSlot)
-static jmethodID g_isFallFlying_121 = nullptr;         // Player.isFallFlying()
-static jfieldID  g_totemOfUndyingField_121 = nullptr;  // Items.TOTEM_OF_UNDYING
-static jclass    g_itemsClass_121 = nullptr;           // net.minecraft.world.item.Items
-static jclass    g_equipmentSlotClass_121 = nullptr;   // net.minecraft.world.entity.EquipmentSlot
-static jobject   g_equipmentSlotChest_121 = nullptr;   // EquipmentSlot.CHEST
-static int       g_autoTotemTicks = 0;
-static bool      g_autoTotemLocked = false;
-static bool      g_loggedAutoTotemResolveFail_121 = false;
-static DWORD     g_lastAutoTotemTickMs = 0;   // Throttle to ~20 tps
-static float     g_autoTotemPrevHealth = 20.0f; // For totem-pop / damage detection
-static int       g_autoTotemPendingSlot = -1; // Anarchy mode: step-2 pending slot
 
-// Auto Rod owns independent Yarn-first/Mojmap JNI mappings.
+// Auto Rod / hotbar mappings still shared by the UpdateJniState main-hand
+// fallback. The shared AutoRod/ThrowPot/AutoHeal modules and BlockIn resolve
+// the same fields through Mc121GameView.
 static jmethodID g_autoRodGetInventory121 = nullptr;
 static jmethodID g_autoRodInventoryGetItem121 = nullptr;
 static jfieldID  g_autoRodSelectedSlotField121 = nullptr;
-static jmethodID g_autoRodItemStackGetItem121 = nullptr;
-static jclass    g_autoRodFishingRodClass121 = nullptr;
-static jfieldID  g_autoRodGameModeField121 = nullptr;
-static jmethodID g_autoRodSyncSelectedSlot121 = nullptr;
-static jmethodID g_autoRodUseItem121 = nullptr;
-static jobject   g_autoRodMainHand121 = nullptr;
 static jfieldID  g_autoRodPlayerTickCountField121 = nullptr;
-static DWORD     g_autoRodLastLogMs121 = 0;
-
-enum AutoRodTransactionPhase121 {
-    AUTO_ROD_TRANSACTION_IDLE_121 = 0,
-    AUTO_ROD_TRANSACTION_SELECTED_121,
-    AUTO_ROD_TRANSACTION_USED_121,
-    AUTO_ROD_TRANSACTION_RESTORING_121
-};
-
-struct AutoRodTransaction121 {
-    AutoRodTransactionPhase121 phase;
-    int originalSlot;
-    int targetSlot;
-    int phaseStartTick;
-    DWORD startedMs;
-    bool suppressUse;
-    int extensionTicks;
-    bool holdToExtend;
-
-    AutoRodTransaction121()
-        : phase(AUTO_ROD_TRANSACTION_IDLE_121), originalSlot(autorod::kInvalidSlot),
-          targetSlot(autorod::kInvalidSlot), phaseStartTick(0), startedMs(0),
-          suppressUse(false), extensionTicks(autorod::kUseToRestoreTicks),
-          holdToExtend(false) {}
-};
-
-static AutoRodTransaction121 g_autoRodTransaction121;
-static Mutex g_autoRodTransactionMutex121;
-static const DWORD kAutoRodTransactionSafetyTimeoutMs121 = 15000;
-
-// ===== Throwpot (modern) =====
-// One-shot request flag; presses while a transaction is in flight are dropped.
-
-enum ThrowPotTransactionPhase121 {
-    THROW_POT_TRANSACTION_IDLE_121 = 0,
-    THROW_POT_TRANSACTION_SELECTED_121,
-    THROW_POT_TRANSACTION_USED_121,
-    THROW_POT_TRANSACTION_RESTORING_121
-};
-
-struct ThrowPotTransaction121 {
-    ThrowPotTransactionPhase121 phase;
-    int originalSlot;
-    int targetSlot;
-    int phaseStartTick;
-    DWORD startedMs;
-    bool suppressUse;
-
-    ThrowPotTransaction121()
-        : phase(THROW_POT_TRANSACTION_IDLE_121), originalSlot(autorod::kInvalidSlot),
-          targetSlot(autorod::kInvalidSlot), phaseStartTick(0), startedMs(0),
-          suppressUse(false) {}
-};
-
-static ThrowPotTransaction121 g_throwPotTransaction121;
-static Mutex g_throwPotTransactionMutex121;
-static const DWORD kThrowPotTransactionSafetyTimeoutMs121 = 15000;
-static DWORD g_throwPotLastLogMs121 = 0;
-
-static void ClearThrowPotTransactionLocked121() {
-    g_throwPotTransaction121 = ThrowPotTransaction121();
-}
-
-static bool IsThrowPotTransactionActive121() {
-    LockGuard lk(g_throwPotTransactionMutex121);
-    return g_throwPotTransaction121.phase != THROW_POT_TRANSACTION_IDLE_121;
-}
-
-// ===== AutoHeal (modern) =====
-// Same transaction shape as Throwpot but self-triggering on a health threshold.
-enum AutoHealTransactionPhase121 {
-    AUTO_HEAL_TRANSACTION_IDLE_121 = 0,
-    AUTO_HEAL_TRANSACTION_SELECTED_121,
-    AUTO_HEAL_TRANSACTION_USED_121,
-    AUTO_HEAL_TRANSACTION_RESTORING_121
-};
-
-struct AutoHealTransaction121 {
-    AutoHealTransactionPhase121 phase;
-    int originalSlot;
-    int targetSlot;
-    int phaseStartTick;
-    DWORD startedMs;
-    bool suppressUse;
-
-    AutoHealTransaction121()
-        : phase(AUTO_HEAL_TRANSACTION_IDLE_121), originalSlot(autorod::kInvalidSlot),
-          targetSlot(autorod::kInvalidSlot), phaseStartTick(0), startedMs(0),
-          suppressUse(false) {}
-};
-
-static AutoHealTransaction121 g_autoHealTransaction121;
-static const DWORD kAutoHealTransactionSafetyTimeoutMs121 = 15000;
-static DWORD g_autoHealLastHealMs121 = 0;
-static jmethodID g_autoHealGetHealthMethod121 = nullptr;
-static DWORD g_autoHealLastLogMs121 = 0;
-
-static void ClearAutoHealTransactionLocked121() {
-    g_autoHealTransaction121 = AutoHealTransaction121();
-}
-
-static bool IsAutoHealTransactionActive121() {
-    LockGuard lk(g_autoHealTransactionMutex121);
-    return g_autoHealTransaction121.phase != AUTO_HEAL_TRANSACTION_IDLE_121;
-}
-
-static void ClearAutoRodTransactionLocked121() {
-    g_autoRodTransaction121 = AutoRodTransaction121();
-    InterlockedExchange(&g_autoRodReleaseRequested, 0);
-}
 
 // Cached JNI lookups for UpdateAutoTotem hot path (resolved once in EnsureAutoTotemJni)
-static jmethodID g_getConnectionMethod_121 = nullptr; // Minecraft.getConnection()
-static jfieldID  g_gameModeFieldCached_121 = nullptr;  // Minecraft.gameMode
-static jmethodID g_getCarriedMethod_121 = nullptr;     // AbstractContainerMenu.getCarried()
-static jmethodID g_isEmptyMethod_121 = nullptr;        // ItemStack.isEmpty()
+jmethodID g_getConnectionMethod_121 = nullptr;
+jfieldID  g_gameModeFieldCached_121 = nullptr;
 // Shared rotation/attack JNI used by KillAura (legacy SilentAura names kept).
 static jmethodID g_silentAuraAttackMethod_121 = nullptr; // MultiPlayerGameMode.attack(Player, Entity)
-static jmethodID g_silentAuraSwingMethod_121 = nullptr;  // LivingEntity.swing(InteractionHand)
+static MainHandSwing121 g_silentAuraSwing121;
 static jmethodID g_killAuraSyncHeldItemMethod_121 = nullptr; // GameMode.ensureHasSentCarriedItem/syncSelectedSlot
 static jmethodID g_killAuraUseItemMethod_121 = nullptr;
 static jmethodID g_killAuraReleaseItemMethod_121 = nullptr;
 static jmethodID g_killAuraIsUsingItemMethod_121 = nullptr;
+static jfieldID  g_killAuraGameModeDestroyingField_121 = nullptr;
 static jmethodID g_silentAuraSetYawMethod_121 = nullptr; // Entity.setYRot(float)
 static jmethodID g_silentAuraSetPitchMethod_121 = nullptr; // Entity.setXRot(float)
 static jmethodID g_silentAuraSetBodyYawMethod_121 = nullptr; // LivingEntity.setYBodyRot(float)
@@ -1580,28 +1044,15 @@ static bool      g_silentAuraMethodsResolved_121 = false;
 static bool      g_silentAuraRuntimeBlocked_121 = false;
 static bool      g_loggedSilentAuraResolveFail_121 = false;
 static DWORD     g_silentAuraNextResolveMs_121 = 0;
-static float     g_silentAuraLastAppliedYaw_121 = 0.0f;
-static float     g_silentAuraLastAppliedPitch_121 = 0.0f;
-static bool      g_silentAuraLastYawValid_121 = false;
-static float     g_silentAuraBodyYaw_121 = 0.0f;
-static bool      g_silentAuraBodyYawValid_121 = false;
-static float     g_silentAuraMouseSens_121 = 0.5f;   // Options.sensitivity cache (fallback 0.5)
+static std::atomic<float> g_silentAuraMouseSens_121(0.5f);   // Options.sensitivity cache (fallback 0.5)
 static jfieldID  g_silentAuraSensField_121 = nullptr;
 static bool      g_silentAuraSensResolved_121 = false;
+static char      g_sensitivityType_121 = 'L';
+static jmethodID g_sensitivityGet_121 = nullptr;
 
 static jobject   g_lastAutoTotemWorld_121 = nullptr;   // Tracks world obj to detect transitions
 
-// ---- AntiDebuff (module-owned; render-only blindness + local nausea/darkness removal) ----
-static jmethodID g_removeEffect_121 = nullptr;        // LivingEntity.removeEffect(Holder<MobEffect>)
-static jmethodID g_hasEffect_121 = nullptr;           // LivingEntity.hasEffect(Holder<MobEffect>)
-static jclass    g_mobEffectsClass_121 = nullptr;     // MobEffects (Mojmap) / StatusEffects (Yarn)
-static jobject   g_effectBlindness_121 = nullptr;     // Holder<MobEffect> BLINDNESS
-static jobject   g_effectNausea_121   = nullptr;      // Holder<MobEffect> CONFUSION / NAUSEA
-static jobject   g_effectDarkness_121 = nullptr;      // Holder<MobEffect> DARKNESS (1.19+)
-static bool      g_antiDebuffMethodsResolved = false;
-static bool      g_loggedAntiDebuffResolveFail_121 = false;
-static DWORD     g_lastAntiDebuffTickMs = 0;          // Throttle to ~20 tps
-static DWORD     g_nextAntiDebuffResolveMs_121 = 0;   // Retry partial/failed mappings without hot-looping
+
 
 
 
@@ -1637,6 +1088,8 @@ static jclass    g_cameraClass_121 = nullptr;
 static jfieldID  g_cameraPosF_121= nullptr;
 static jfieldID  g_cameraYawF_121 = nullptr;
 static jfieldID  g_cameraPitchF_121 = nullptr;
+static jmethodID g_cameraGetYawMethod_121 = nullptr;
+static jmethodID g_cameraGetPitchMethod_121 = nullptr;
 static jmethodID g_cameraViewRotationProjection_121 = nullptr;
 
 static jclass    g_vec3dClass_121  = nullptr;
@@ -1663,7 +1116,7 @@ static jfieldID  g_optionsField_121 = nullptr; // MinecraftClient.options
 static jfieldID  g_fovField_121     = nullptr; // GameOptions.fov (SimpleOption)
 static jmethodID g_simpleOptionGet_121 = nullptr; // SimpleOption.getValue/get
 
-// Removed EnsureReflectInvokeCaches / FindZeroArgMethodReturningClass as we fetch Camera directly via fields now.
+// EnsureReflectInvokeCaches was removed; camera fields are fetched directly.
 
 static bool ReadMatrix4f(JNIEnv* env, jobject matObj, Matrix4x4& out) {
     if (!matObj) return false;
@@ -1715,30 +1168,8 @@ static float CallFloatNoArgs(JNIEnv* env, jobject obj, jmethodID method) {
 struct LegoVec3 { double x, y, z; };
 
 static bool WorldToScreen(LegoVec3 pos, LegoVec3 camPos, const Matrix4x4& view, const Matrix4x4& proj, int winW, int winH, float* sx, float* sy) {
-    // 1. Translate point to view space (Entity pos - Camera pos)
-    float dx = (float)(pos.x - camPos.x);
-    float dy = (float)(pos.y - camPos.y);
-    float dz = (float)(pos.z - camPos.z);
-
-    // 2. Multiply by ModelView matrix (JOML Matrix4f is column-major)
-    float clipX = dx * view.m[0] + dy * view.m[4] + dz * view.m[8] + view.m[12];
-    float clipY = dx * view.m[1] + dy * view.m[5] + dz * view.m[9] + view.m[13];
-    float clipZ = dx * view.m[2] + dy * view.m[6] + dz * view.m[10] + view.m[14];
-    float clipW = dx * view.m[3] + dy * view.m[7] + dz * view.m[11] + view.m[15];
-
-    // 3. Multiply by Projection matrix
-    float ndcX = clipX * proj.m[0] + clipY * proj.m[4] + clipZ * proj.m[8] + clipW * proj.m[12];
-    float ndcY = clipX * proj.m[1] + clipY * proj.m[5] + clipZ * proj.m[9] + clipW * proj.m[13];
-    float ndcW = clipX * proj.m[3] + clipY * proj.m[7] + clipZ * proj.m[11] + clipW * proj.m[15];
-
-    if (!std::isfinite(ndcW) || ndcW < 0.1f) return false;
-    ndcX /= ndcW;
-    ndcY /= ndcW;
-    if (!std::isfinite(ndcX) || !std::isfinite(ndcY)) return false;
-
-    *sx = (ndcX + 1.0f) * 0.5f * (float)winW;
-    *sy = (1.0f - ndcY) * 0.5f * (float)winH;
-    return std::isfinite(*sx) && std::isfinite(*sy);
+    return lc::ProjectPointToViewport<float>(pos.x - camPos.x, pos.y - camPos.y, pos.z - camPos.z,
+                                             view, proj, winW, winH, 0.1f, sx, sy);
 }
 
 // WorldToScreen using camera angles (yaw/pitch from JNI) -- no OpenGL state needed.
@@ -1748,36 +1179,9 @@ static bool WorldToScreen(LegoVec3 pos, LegoVec3 camPos, const Matrix4x4& view, 
 static bool WorldToScreen_Angles(LegoVec3 worldPos, LegoVec3 camPos,
                                   float yawDeg, float pitchDeg, float fovDeg,
                                   int winW, int winH, float* sx, float* sy) {
-    float dx = (float)(worldPos.x - camPos.x);
-    float dy = (float)(worldPos.y - camPos.y);
-    float dz = (float)(worldPos.z - camPos.z);
-
-    const float PI = 3.14159265f;
-    float yaw = yawDeg * (PI / 180.0f);
-    float pitch = pitchDeg * (PI / 180.0f);
-    float sinY = sinf(yaw), cosY = cosf(yaw);
-    float sinP = sinf(pitch), cosP = cosf(pitch);
-    float fX = -sinY * cosP, fY = -sinP, fZ = cosY * cosP;
-    float rX = fZ, rY = 0.0f, rZ = -fX;
-    float rLen = sqrtf(rX * rX + rY * rY + rZ * rZ);
-    if (rLen < 1e-6f) { rX = 1.0f; rY = 0.0f; rZ = 0.0f; rLen = 1.0f; }
-    rX /= rLen; rY /= rLen; rZ /= rLen;
-    float uX = fY * rZ - fZ * rY;
-    float uY = fZ * rX - fX * rZ;
-    float uZ = fX * rY - fY * rX;
-    float vFwd = dx * fX + dy * fY + dz * fZ;
-    float vRight = dx * rX + dy * rY + dz * rZ;
-    float vUp = dx * uX + dy * uY + dz * uZ;
-    if (!std::isfinite(vFwd) || vFwd < 0.1f) return false;
-
-    float aspect = (float)winW / (float)winH;
-    float tanHalfFov = tanf(fovDeg * 0.5f * (PI / 180.0f));
-    float ndcX = (vRight / vFwd) / (tanHalfFov * aspect);
-    float ndcY = (vUp / vFwd) / tanHalfFov;
-    if (!std::isfinite(ndcX) || !std::isfinite(ndcY)) return false;
-    *sx = (ndcX + 1.0f) * 0.5f * (float)winW;
-    *sy = (1.0f - ndcY) * 0.5f * (float)winH;
-    return std::isfinite(*sx) && std::isfinite(*sy);
+    return lc::ProjectCameraAnglesToViewport(
+        worldPos.x - camPos.x, worldPos.y - camPos.y, worldPos.z - camPos.z,
+        yawDeg, pitchDeg, fovDeg, winW, winH, 0.1f, sx, sy);
 }
 
 static bool ProjectWorldPointToScreen121(JNIEnv* env, jobject gameRenderer,
@@ -1839,21 +1243,26 @@ static bool ProjectWorldPointToScreen121(JNIEnv* env, jobject gameRenderer,
 }
 
 // ===================== RENDER MODULE STATE (1.21 incremental) =====================
-static std::string g_closestName;
-static double      g_closestDist = -1.0;
-static DWORD       g_lastClosestUpdateMs = 0;
-
 struct PlayerData121 {
+    int targetMode = 0;
     std::string name;
     std::string jsonEscapedName;
     std::string stableName;
     double dist;
     double ex, ey, ez;
+    double prevX, prevY, prevZ;
+    bool hasPrevPos;
+    DWORD sampleMs;
+    int32_t worldTick = 0;
+    bool hasWorldTick = false;
     double hp;
     double absorption;
+    double displayHp;
     int armor;
     int hurtTime;
     bool healthAvailable;
+    bool displayHealthValid;
+    bool rawSpoofed = false;
     bool armorAvailable;
     bool hurtTimeAvailable;
     std::string heldItem;
@@ -1863,11 +1272,16 @@ struct PlayerData121 {
     float managedScreenX;
     float managedScreenY;
     bool hasManagedScreenPoint;
+    int aimChecks;
+    bool hasAimPoint;
+    float aimX, aimY;
     float nametagScreenX;
     float nametagScreenY;
     bool hasNametagScreenPoint;
 };
 static std::vector<PlayerData121> g_playerList;
+static lc::SnapshotSlot<std::vector<PlayerData121>> g_playerSnapSlot121;
+static std::atomic<uint64_t> g_renderWorldEpoch121{1};
 static Mutex g_playerListMutex;
 static DWORD g_lastPlayerListUpdateMs = 0;
 
@@ -1891,6 +1305,11 @@ struct FightStatusDrawSnapshot121 {
     std::uint64_t stableId = 0;
     std::string targetName;
     double x = 0.0, y = 0.0, z = 0.0;
+    double prevX = 0.0, prevY = 0.0, prevZ = 0.0;
+    bool hasPrevPos = false;
+    DWORD sampleMs = 0;
+    int32_t worldTick = 0;
+    bool hasWorldTick = false;
     float distance = 0.0f;
     fightstatus::FightStatusResult result;
     float normalizedAdvantage = 0.0f;
@@ -1900,15 +1319,6 @@ static fightstatus::FightStatusTracker g_fightStatusTracker121;
 static std::unordered_map<std::uint64_t, FightStatusTargetObservation121> g_fightStatusObservations121;
 static FightStatusDrawSnapshot121 g_fightStatusDrawSnapshot121;
 static Mutex g_fightStatusMutex121;
-
-static std::uint64_t StableFightStatusId121(const std::string& name) {
-    std::uint64_t hash = 1469598103934665603ULL;
-    for (unsigned char ch : name) {
-        hash ^= (std::uint64_t)ch;
-        hash *= 1099511628211ULL;
-    }
-    return hash == 0 ? 1 : hash;
-}
 
 static void ResetFightStatusStateLocked121() {
     g_fightStatusTracker121.Reset();
@@ -1929,11 +1339,22 @@ static void UpdateFightStatusState121(DWORD now, const FightStatusLocalSample121
         return;
     }
 
+    auto resolveFightHealth = [](const PlayerData121& player) -> aoko::display_health::Result {
+        return aoko::display_health::ChooseDisplayHealth(
+            player.displayHealthValid ? aoko::display_health::Result(true, (float)player.displayHp)
+                                      : aoko::display_health::Result(),
+            aoko::display_health::Result(),
+            player.healthAvailable,
+            (float)player.hp,
+            !player.rawSpoofed);
+    };
+
     std::vector<const PlayerData121*> eligible;
     eligible.reserve(players.size());
     for (const auto& player : players) {
         if (player.stableName.empty() || LooksLikeFakePlayerLine(player.stableName)) continue;
-        if (!player.healthAvailable || !std::isfinite(player.hp) || player.hp <= 0.0) continue;
+        const aoko::display_health::Result chosenHealth = resolveFightHealth(player);
+        if (!chosenHealth.valid || !std::isfinite(chosenHealth.hp) || chosenHealth.hp <= 0.0f) continue;
         if (!std::isfinite(player.dist) || player.dist < 0.0 || player.dist > 16.0) continue;
         eligible.push_back(&player);
     }
@@ -1945,7 +1366,7 @@ static void UpdateFightStatusState121(DWORD now, const FightStatusLocalSample121
     if (g_fightStatusDrawSnapshot121.valid) {
         bool previousStillEligible = false;
         for (const PlayerData121* player : eligible) {
-            if (StableFightStatusId121(player->stableName) == g_fightStatusDrawSnapshot121.stableId) {
+            if (lc::StableFightStatusId(player->stableName) == g_fightStatusDrawSnapshot121.stableId) {
                 previousStillEligible = true;
                 break;
             }
@@ -1961,9 +1382,10 @@ static void UpdateFightStatusState121(DWORD now, const FightStatusLocalSample121
     const PlayerData121* selected = eligible.front();
     DWORD selectedDamageMs = 0;
     for (const PlayerData121* player : eligible) {
-        const std::uint64_t id = StableFightStatusId121(player->stableName);
+        const std::uint64_t id = lc::StableFightStatusId(player->stableName);
         FightStatusTargetObservation121& observation = g_fightStatusObservations121[id];
-        const float resource = (float)(player->hp + (std::max)(0.0, player->absorption));
+        const aoko::display_health::Result chosenHealth = resolveFightHealth(*player);
+        const float resource = chosenHealth.hp + (float)(std::max)(0.0, player->absorption);
         const bool resourceDecreased = observation.hasResource && observation.resource - resource > 0.05f;
         const bool hurtEdge = player->hurtTimeAvailable && player->hurtTime > 0 &&
             (!observation.hurtTimeAvailable || observation.hurtTime <= 0 ||
@@ -1984,14 +1406,35 @@ static void UpdateFightStatusState121(DWORD now, const FightStatusLocalSample121
         }
     }
 
-    const std::uint64_t selectedId = StableFightStatusId121(selected->stableName);
+    const std::uint64_t selectedId = lc::StableFightStatusId(selected->stableName);
     fightstatus::ArmorProfile targetArmor;
     if (selected->armorAvailable)
         targetArmor = fightstatus::ArmorProfile::Modern((float)selected->armor, 0.0f);
+    const aoko::display_health::Result selectedHealth = resolveFightHealth(*selected);
     fightstatus::CombatantTelemetry target(
-        (float)selected->hp, (float)selected->absorption, targetArmor, 20.0f);
+        selectedHealth.hp, (float)selected->absorption, targetArmor,
+        (std::max)(20.0f, selectedHealth.hp));
     fightstatus::FightStatusResult result = g_fightStatusTracker121.Observe(
         (std::uint64_t)now, self.telemetry, target, selectedId, (float)selected->dist);
+
+    static DWORD s_fightStatusDiagMs = 0;
+    if (result.telemetryValid && now - s_fightStatusDiagMs >= 2000) {
+        s_fightStatusDiagMs = now;
+        char fsBuf[320];
+        snprintf(fsBuf, sizeof(fsBuf),
+            "FightStatus: self(hp=%.1f abs=%.1f arm=%.0f surv=%.1f) "
+            "target(%s rawHp=%.1f dispHp=%.1f dispValid=%d abs=%.1f arm=%.0f surv=%.1f) "
+            "state=%d winner=%d pred=%.3f ready=%d adv=%.3f",
+            self.telemetry.health, self.telemetry.absorption, self.telemetry.armor.armorPoints,
+            result.selfSurvivability,
+            selected->stableName.c_str(), selected->hp, selected->displayHp,
+            selected->displayHealthValid ? 1 : 0, selected->absorption,
+            targetArmor.armorPoints, result.targetSurvivability,
+            (int)result.state, (int)result.winner, result.predictionScore,
+            result.ready ? 1 : 0,
+            fightstatus::NormalizedLead(result.selfSurvivability, result.targetSurvivability));
+        Log(fsBuf);
+    }
 
     FightStatusDrawSnapshot121 snapshot;
     snapshot.valid = result.telemetryValid && result.targetRecent;
@@ -2000,6 +1443,13 @@ static void UpdateFightStatusState121(DWORD now, const FightStatusLocalSample121
     snapshot.x = selected->ex;
     snapshot.y = selected->ey;
     snapshot.z = selected->ez;
+    snapshot.prevX = selected->prevX;
+    snapshot.prevY = selected->prevY;
+    snapshot.prevZ = selected->prevZ;
+    snapshot.hasPrevPos = selected->hasPrevPos;
+    snapshot.sampleMs = selected->sampleMs;
+    snapshot.worldTick = selected->worldTick;
+    snapshot.hasWorldTick = selected->hasWorldTick;
     snapshot.distance = (float)selected->dist;
     snapshot.result = result;
     snapshot.normalizedAdvantage = fightstatus::NormalizedLead(
@@ -2015,6 +1465,17 @@ struct ChestData121 {
 };
 static std::vector<ChestData121> g_chestList;
 static Mutex g_chestListMutex;
+// While a container screen is open the chunk block-entity map cannot be
+// iterated safely, so ChestStealer's physical check uses a bounded nearby
+// block-state probe instead. It refreshes on the chest scan cadence rather
+// than freezing until the screen closes.
+// Written by the chest-scan thread and read by the fast-poll state thread, so both
+// need atomics. The probe result is only cleared after a complete probe, never at
+// the start of a scan: publishing a transient false makes the host's chest gate
+// drop the container (and its per-slot retry blocks) every 500 ms while looting.
+static std::atomic<bool>  g_chestStealerBlockProbeFound{false};
+static std::atomic<DWORD> g_chestStealerBlockProbeAtMs{0};
+static const DWORD kChestStealerBlockProbeIntervalMs = 500;
 static DWORD g_lastChestScanMs = 0;
 struct ChestChunkCache121 { std::vector<ChestData121> hits; };
 static std::map<long long, ChestChunkCache121> g_chestChunkCache;
@@ -2024,20 +1485,19 @@ static void ClearChestChunkCache121() {
 }
 
 // ── Block ESP / X-ray shared state ──
-struct BlockEspData121 { double x, y, z; unsigned int color; double dist; };
+typedef aoko::ui::EspBlockRenderData BlockEspData121;
 static std::vector<BlockEspData121> g_blockEspList;
 static Mutex g_blockEspListMutex;
 static DWORD g_lastBlockEspScanMs = 0;
 
 // ── BedPlates shared state ──
-struct BedPlateRenderData {
-    int x, y, z;
-    double dist;
-    std::vector<std::string> blocks; // visible unique ids already sorted
-};
+typedef aoko::ui::EspBedPlateRenderData BedPlateRenderData;
 static std::vector<BedPlateRenderData> g_bedPlateList;
 static Mutex g_bedPlateListMutex;
 static DWORD g_lastBedPlatesScanMs = 0;
+
+// ── Base Finder shared runtime (modern implementation lives in modules/base_finder_121.cpp) ──
+static lc::BaseFinderRuntime g_baseFinder121;
 
 struct PixelPartySnap121 {
     bool active = false;
@@ -2077,6 +1537,7 @@ static jclass    g_blockPosClass_121 = nullptr;
 static jfieldID  g_beBlockPosField_121    = nullptr;
 // Direct Entity.pos field (Vec3d) — avoids getX/Y/Z CallDoubleMethod × N players
 static jfieldID  g_entityPosField_121     = nullptr;
+static jfieldID  g_prevX_121 = nullptr, g_prevY_121 = nullptr, g_prevZ_121 = nullptr;
 // HashMap.table[] direct access — eliminates values().iterator() call chain
 static jclass    g_javaHashMapClass       = nullptr; // global ref for IsInstanceOf guard
 static jfieldID  g_javaHashMapTableField  = nullptr;
@@ -2108,17 +1569,17 @@ static jmethodID g_blockGetTranslationKey_121 = nullptr;
 static jmethodID g_hitResultGetType_121 = nullptr;
 
 // JNI caches for closest player
-static jfieldID  g_worldField_121  = nullptr; // MinecraftClient.world
-static jfieldID  g_playerField_121 = nullptr; // MinecraftClient.player
+jfieldID  g_worldField_121  = nullptr; // MinecraftClient.world
+jfieldID  g_playerField_121 = nullptr; // MinecraftClient.player
 static jfieldID  g_worldPlayersListField_121 = nullptr; // ClientWorld.<players list>
-static jclass    g_playerEntityClass_121 = nullptr; // net.minecraft.class_1657
+jclass    g_playerEntityClass_121 = nullptr;
 static jmethodID g_getX_121 = nullptr;
 static jmethodID g_getY_121 = nullptr;
 static jmethodID g_getZ_121 = nullptr;
-static jmethodID g_getYaw_121 = nullptr;
-static jmethodID g_getPitch_121 = nullptr;
-static jmethodID g_getHealth_121 = nullptr;
-static jmethodID g_getAbsorptionAmount_121 = nullptr;
+jmethodID g_getYaw_121 = nullptr;
+jmethodID g_getPitch_121 = nullptr;
+jmethodID g_getHealth_121 = nullptr;
+jmethodID g_getAbsorptionAmount_121 = nullptr;
 static jmethodID g_isOnGround_121 = nullptr;
 static jmethodID g_getName_121 = nullptr;      // Entity.getName() -> Text
 static jmethodID g_setCustomNameVisible_121 = nullptr; // Entity.setCustomNameVisible(bool)
@@ -2135,21 +1596,33 @@ static jmethodID g_scoreboardRemoveTeam_121 = nullptr;         // Scoreboard.rem
 static jmethodID g_scoreboardAddHolderToTeam_121 = nullptr;    // Scoreboard.addScoreHolderToTeam(String, Team)
 static jmethodID g_scoreboardGetHolderTeam_121 = nullptr;      // Scoreboard.getScoreHolderTeam(String) -> Team
 static jmethodID g_scoreboardClearTeam_121 = nullptr;          // Scoreboard.clearTeam(String)
+static jmethodID g_scoreboardRemoveHolderFromTeam_121 = nullptr; // Scoreboard.removePlayerFromTeam(String, Team)
 static jmethodID g_abstractTeamGetName_121 = nullptr;          // AbstractTeam.getName() -> String
 static jmethodID g_teamSetNameTagVisibilityRule_121 = nullptr; // Team.setNameTagVisibilityRule(VisibilityRule)
 static jmethodID g_teamGetNameTagVisibilityRule_121 = nullptr; // Team.getNameTagVisibilityRule() -> VisibilityRule
 static jobject   g_visibilityRuleNever_121 = nullptr;          // AbstractTeam.VisibilityRule.NEVER
+static jmethodID g_getScoreboardName_121 = nullptr;            // Entity.getScoreboardName() -> String
 static bool g_nametagSuppressionActive_121 = false;
 static bool g_loggedNametagSuppressionUnavailable_121 = false;
 static bool g_loggedNametagRestoreUnavailable_121 = false;
-static std::unordered_map<std::string, std::string> g_hiddenNametagOriginalTeamByPlayer_121; // DEPRECATED: kept for compatibility, no longer populated
 static std::unordered_map<std::string, jobject> g_modifiedTeamVisibility_121; // team name -> original VisibilityRule (global ref)
 static std::unordered_set<std::string> g_lcHideTagsMembers_121;
 static jobject g_lastNametagSuppressionWorld_121 = nullptr;
+static volatile LONG g_nametagSuppressionWorldResetPending_121 = 0;
+static jobject g_nametagSuppressionScoreboard_121 = nullptr;   // scoreboard we mutated, for restore independent of world
 static DWORD g_nextNametagSuppressionResolveRetryMs_121 = 0;
 static int g_nametagSuppressionResolveRetryCount_121 = 0;
 static jmethodID g_textGetString_121 = nullptr; // Text.getString() -> String
 static jmethodID g_getArmor_121 = nullptr;      // LivingEntity.getArmor() -> I
+static jfieldID  g_tickCountField_121 = nullptr; // Entity.tickCount / field_6012 -> I
+static jmethodID g_getArmorItemBySlot_121 = nullptr;
+static jmethodID g_armorStackGetItem_121 = nullptr;
+static jmethodID g_armorStackIsEmpty_121 = nullptr;
+static jmethodID g_armorItemGetDescId_121 = nullptr;
+static jobject   g_armorEquipSlots_121[4] = { nullptr, nullptr, nullptr, nullptr };
+static bool      g_armorFallbackAttempted_121 = false;
+static ULONGLONG g_armorFallbackNextAttemptMs_121 = 0;
+static bool      g_loggedArmorFallback_121 = false;
 static jmethodID g_getMainHandStack_121 = nullptr; // LivingEntity.getMainHandStack() -> ItemStack
 static jmethodID g_itemStackGetName_121 = nullptr; // ItemStack.getName() -> Text
 static jmethodID g_itemStackGetDamage_121 = nullptr; // ItemStack.getDamage() -> I
@@ -2174,10 +1647,213 @@ static bool g_loggedModernNickHiderProfileFailure_121 = false;
 
 static jclass    g_itemStackClass_121 = nullptr;
 
+static void ResetArmorFallbackMappings121(JNIEnv* env) {
+    g_getArmorItemBySlot_121 = nullptr;
+    g_armorStackGetItem_121 = nullptr;
+    g_armorStackIsEmpty_121 = nullptr;
+    g_armorItemGetDescId_121 = nullptr;
+    for (int i = 0; i < 4; ++i) {
+        if (env && g_armorEquipSlots_121[i]) env->DeleteGlobalRef(g_armorEquipSlots_121[i]);
+        g_armorEquipSlots_121[i] = nullptr;
+    }
+    g_armorFallbackAttempted_121 = false;
+    g_armorFallbackNextAttemptMs_121 = 0;
+    g_loggedArmorFallback_121 = false;
+}
+
+static void EnsureArmorFallbackMappings121(JNIEnv* env, jobject entity) {
+    if (!env || !entity || g_armorFallbackAttempted_121) return;
+    const ULONGLONG nowMs = GetTickCount64();
+    if (g_armorFallbackNextAttemptMs_121 != 0 && nowMs < g_armorFallbackNextAttemptMs_121) return;
+    jclass entCls = env->GetObjectClass(entity);
+    if (entCls) {
+        lc::EnsureMethodIDAnySig(env, entCls, &g_getArmorItemBySlot_121,
+            {"method_6118", "getEquippedStack", "getItemBySlot"},
+            {"(Lnet/minecraft/class_1304;)Lnet/minecraft/class_1799;",
+             "(Lnet/minecraft/entity/EquipmentSlot;)Lnet/minecraft/item/ItemStack;",
+             "(Lnet/minecraft/world/entity/EquipmentSlot;)Lnet/minecraft/world/item/ItemStack;"});
+        env->DeleteLocalRef(entCls);
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+
+    const char* slotClasses[] = {
+        "net.minecraft.class_1304",
+        "net.minecraft.entity.EquipmentSlot",
+        "net.minecraft.world.entity.EquipmentSlot",
+        nullptr
+    };
+    const char* slotSigs[] = {
+        "Lnet/minecraft/class_1304;",
+        "Lnet/minecraft/entity/EquipmentSlot;",
+        "Lnet/minecraft/world/entity/EquipmentSlot;",
+        nullptr
+    };
+    const char* slotYarn[4] = { "field_6169", "field_6174", "field_6172", "field_6166" };
+    const char* slotMoj[4]  = { "HEAD", "CHEST", "LEGS", "FEET" };
+    jclass slotCls = nullptr;
+    for (int i = 0; slotClasses[i] && !slotCls; ++i) {
+        if (g_gameClassLoader) slotCls = LoadClassWithLoader(env, g_gameClassLoader, slotClasses[i]);
+        if (!slotCls) {
+            std::string alt = slotClasses[i];
+            std::replace(alt.begin(), alt.end(), '.', '/');
+            slotCls = env->FindClass(alt.c_str());
+            if (env->ExceptionCheck()) { env->ExceptionClear(); slotCls = nullptr; }
+        }
+    }
+    if (slotCls) {
+        for (int i = 0; i < 4; ++i) {
+            if (g_armorEquipSlots_121[i]) continue;
+            jfieldID fid = nullptr;
+            const char* names[3] = { slotYarn[i], slotMoj[i], nullptr };
+            for (int n = 0; names[n] && !fid; ++n) {
+                for (int s = 0; slotSigs[s] && !fid; ++s) {
+                    fid = env->GetStaticFieldID(slotCls, names[n], slotSigs[s]);
+                    if (env->ExceptionCheck()) { env->ExceptionClear(); fid = nullptr; }
+                }
+            }
+            if (fid) {
+                jobject obj = env->GetStaticObjectField(slotCls, fid);
+                if (env->ExceptionCheck() || !obj) {
+                    env->ExceptionClear();
+                    if (obj) env->DeleteLocalRef(obj);
+                } else {
+                    g_armorEquipSlots_121[i] = env->NewGlobalRef(obj);
+                    if (env->ExceptionCheck()) {
+                        env->ExceptionClear();
+                        g_armorEquipSlots_121[i] = nullptr;
+                    }
+                    env->DeleteLocalRef(obj);
+                }
+            }
+        }
+        env->DeleteLocalRef(slotCls);
+    }
+
+    const char* stackClasses[] = {
+        "net.minecraft.class_1799",
+        "net.minecraft.item.ItemStack",
+        "net.minecraft.world.item.ItemStack",
+        nullptr
+    };
+    jclass stackCls = nullptr;
+    for (int i = 0; stackClasses[i] && !stackCls; ++i) {
+        if (g_gameClassLoader) stackCls = LoadClassWithLoader(env, g_gameClassLoader, stackClasses[i]);
+        if (!stackCls) {
+            std::string alt = stackClasses[i];
+            std::replace(alt.begin(), alt.end(), '.', '/');
+            stackCls = env->FindClass(alt.c_str());
+            if (env->ExceptionCheck()) { env->ExceptionClear(); stackCls = nullptr; }
+        }
+    }
+    if (stackCls) {
+        lc::EnsureMethodID(env, stackCls, &g_armorStackIsEmpty_121,
+            {"method_7960", "isEmpty"}, "()Z");
+        lc::EnsureMethodIDAnySig(env, stackCls, &g_armorStackGetItem_121,
+            {"method_7909", "getItem"},
+            {"()Lnet/minecraft/class_1792;",
+             "()Lnet/minecraft/item/Item;",
+             "()Lnet/minecraft/world/item/Item;"});
+        env->DeleteLocalRef(stackCls);
+    }
+
+    const char* itemClasses[] = {
+        "net.minecraft.class_1792",
+        "net.minecraft.item.Item",
+        "net.minecraft.world.item.Item",
+        nullptr
+    };
+    jclass itemCls = nullptr;
+    for (int i = 0; itemClasses[i] && !itemCls; ++i) {
+        if (g_gameClassLoader) itemCls = LoadClassWithLoader(env, g_gameClassLoader, itemClasses[i]);
+        if (!itemCls) {
+            std::string alt = itemClasses[i];
+            std::replace(alt.begin(), alt.end(), '.', '/');
+            itemCls = env->FindClass(alt.c_str());
+            if (env->ExceptionCheck()) { env->ExceptionClear(); itemCls = nullptr; }
+        }
+    }
+    if (itemCls) {
+        lc::EnsureMethodID(env, itemCls, &g_armorItemGetDescId_121,
+            {"method_7876", "getTranslationKey", "getDescriptionId"},
+            "()Ljava/lang/String;");
+        env->DeleteLocalRef(itemCls);
+    }
+    const bool complete =
+        g_getArmorItemBySlot_121 && g_armorStackGetItem_121 && g_armorItemGetDescId_121 &&
+        g_armorEquipSlots_121[0] && g_armorEquipSlots_121[1] &&
+        g_armorEquipSlots_121[2] && g_armorEquipSlots_121[3];
+    if (complete) {
+        g_armorFallbackAttempted_121 = true;
+        g_armorFallbackNextAttemptMs_121 = 0;
+    } else {
+        g_armorFallbackNextAttemptMs_121 = nowMs + 2000;
+    }
+}
+
+static int GetEntityEquipmentArmorFallback121(JNIEnv* env, jobject entity) {
+    if (!env || !entity) return 0;
+    EnsureArmorFallbackMappings121(env, entity);
+    if (!g_getArmorItemBySlot_121 || !g_armorStackGetItem_121 || !g_armorItemGetDescId_121 ||
+        !g_armorEquipSlots_121[0] || !g_armorEquipSlots_121[1] ||
+        !g_armorEquipSlots_121[2] || !g_armorEquipSlots_121[3]) {
+        return 0;
+    }
+    int total = 0;
+    for (int i = 0; i < 4; ++i) {
+        jobject stack = env->CallObjectMethod(entity, g_getArmorItemBySlot_121,
+                                              g_armorEquipSlots_121[i]);
+        if (env->ExceptionCheck() || !stack) {
+            env->ExceptionClear();
+            if (stack) env->DeleteLocalRef(stack);
+            continue;
+        }
+        bool empty = false;
+        if (g_armorStackIsEmpty_121) {
+            empty = env->CallBooleanMethod(stack, g_armorStackIsEmpty_121) == JNI_TRUE;
+            if (env->ExceptionCheck()) { env->ExceptionClear(); empty = true; }
+        }
+        if (!empty) {
+            jobject item = env->CallObjectMethod(stack, g_armorStackGetItem_121);
+            if (!env->ExceptionCheck() && item) {
+                jstring descJs = static_cast<jstring>(
+                    env->CallObjectMethod(item, g_armorItemGetDescId_121));
+                if (!env->ExceptionCheck() && descJs) {
+                    const char* utf = env->GetStringUTFChars(descJs, nullptr);
+                    if (utf) {
+                        total += fightstatus::ArmorPointsFromItemKey(utf);
+                        env->ReleaseStringUTFChars(descJs, utf);
+                    }
+                    env->DeleteLocalRef(descJs);
+                } else {
+                    env->ExceptionClear();
+                }
+                env->DeleteLocalRef(item);
+            } else {
+                env->ExceptionClear();
+            }
+        }
+        env->DeleteLocalRef(stack);
+    }
+    return total;
+}
+
 static int GetEntityArmor(JNIEnv* env, jobject entity) {
     if (!env || !entity || !g_getArmor_121) return 0;
     int armor = env->CallIntMethod(entity, g_getArmor_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); return 0; }
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return -1; }
+    if (armor == 0) {
+        // 1.8.9 servers accessed via ViaVersion (e.g. Minemen Classic) send
+        // equipped armor items without syncing Attributes.ARMOR.
+        const int equipArmor = GetEntityEquipmentArmorFallback121(env, entity);
+        if (equipArmor > 0) {
+            if (!g_loggedArmorFallback_121) {
+                g_loggedArmorFallback_121 = true;
+                Log("ArmorFallback: attribute armor=0, resolved equipment armor=" +
+                    std::to_string(equipArmor));
+            }
+            return equipArmor;
+        }
+    }
     return armor;
 }
 
@@ -2228,9 +1904,13 @@ static bool g_fireballPlayReturnsResult_121 = false;
 static jclass g_fireballSoundInstanceClass_121 = nullptr;
 static jmethodID g_fireballMasterSound_121 = nullptr;
 static const char* g_fireballMasterSig_121 = nullptr;
+// 1 = SoundEvent+pitch, 2 = Holder+pitch, 3 = Holder, 4 = Holder+pitch+volume,
+// 5 = SoundEvent+pitch+volume.
+static int g_fireballMasterMode_121 = 0;
 static jclass g_fireballSoundEventsClass_121 = nullptr;
 static jfieldID g_fireballPlingField_121 = nullptr;
-static jobject g_fireballPlingEvent_121 = nullptr;
+static jobject g_fireballPlingEvent_121 = nullptr;   // unwrapped SoundEvent
+static jobject g_fireballPlingHolder_121 = nullptr;  // Holder / RegistryEntry (26.3+)
 static bool g_fireballSoundReady_121 = false;
 static bool g_fireballSoundLogged_121 = false;
 static bool g_fireballPlayWarned_121 = false;
@@ -2274,40 +1954,23 @@ static void EnsureFireballSoundMappings121(JNIEnv* env) {
     }
     if (!g_fireballSoundEventsClass_121) return;
 
-    const char* plingNames[] = { "BLOCK_NOTE_BLOCK_PLING", "NOTE_BLOCK_PLING", nullptr };
-    const char* plingSigs[] = {
-        "Lnet/minecraft/sound/SoundEvent;",
-        "Lnet/minecraft/sounds/SoundEvent;",
-        nullptr
-    };
-    for (int ni = 0; plingNames[ni] && !g_fireballPlingField_121; ni++) {
-        for (int si = 0; plingSigs[si] && !g_fireballPlingField_121; si++) {
-            jfieldID f = env->GetStaticFieldID(g_fireballSoundEventsClass_121, plingNames[ni], plingSigs[si]);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); f = nullptr; }
-            if (f) g_fireballPlingField_121 = f;
-        }
-    }
+    lc::EnsureStaticFieldIDAnySig(env, g_fireballSoundEventsClass_121, &g_fireballPlingField_121,
+        {"BLOCK_NOTE_BLOCK_PLING", "NOTE_BLOCK_PLING"},
+        {"Lnet/minecraft/sound/SoundEvent;", "Lnet/minecraft/sounds/SoundEvent;"});
     if (!g_fireballPlingField_121) {
-        // Newer Yarn: note-block sounds are RegistryEntry.Reference holders.
-        const char* refSigs[] = {
-            "Lnet/minecraft/registry/entry/RegistryEntry$Reference;",
-            "Lnet/minecraft/core/Holder$Reference;",
-            nullptr
-        };
-        for (int ni = 0; plingNames[ni] && !g_fireballPlingField_121; ni++) {
-            for (int si = 0; refSigs[si] && !g_fireballPlingField_121; si++) {
-                jfieldID f = env->GetStaticFieldID(g_fireballSoundEventsClass_121, plingNames[ni], refSigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); f = nullptr; }
-                if (f) g_fireballPlingField_121 = f;
-            }
-        }
+        // 26.3: Holder.Reference; 26.4.1: Holder (the interface type).
+        lc::EnsureStaticFieldIDAnySig(env, g_fireballSoundEventsClass_121, &g_fireballPlingField_121,
+            {"BLOCK_NOTE_BLOCK_PLING", "NOTE_BLOCK_PLING"},
+            {"Lnet/minecraft/registry/entry/RegistryEntry$Reference;",
+             "Lnet/minecraft/registry/entry/RegistryEntry;",
+             "Lnet/minecraft/core/Holder$Reference;",
+             "Lnet/minecraft/core/Holder;"});
     }
     if (!g_fireballPlingField_121) return;
 
     jobject plingObj = env->GetStaticObjectField(g_fireballSoundEventsClass_121, g_fireballPlingField_121);
     if (env->ExceptionCheck() || !plingObj) { env->ExceptionClear(); return; }
 
-    // Unwrap RegistryEntry.Reference / Holder to the raw SoundEvent when needed.
     jclass soundEventYarn = LoadClassWithLoader(env, g_gameClassLoader, "net.minecraft.sound.SoundEvent");
     if (env->ExceptionCheck()) { env->ExceptionClear(); soundEventYarn = nullptr; }
     jclass soundEventMoj = nullptr;
@@ -2316,43 +1979,48 @@ static void EnsureFireballSoundMappings121(JNIEnv* env) {
         if (env->ExceptionCheck()) { env->ExceptionClear(); soundEventMoj = nullptr; }
     }
     jclass soundEventCls = soundEventYarn ? soundEventYarn : soundEventMoj;
-    jobject soundEventObj = nullptr;
-    if (soundEventCls && !env->IsInstanceOf(plingObj, soundEventCls)) {
-        if (env->ExceptionCheck()) env->ExceptionClear();
-        // Holder/Reference unwrap: value() returns the held SoundEvent.
+
+    // Keep the Holder/RegistryEntry itself for forUI(Holder, ...) (26.3+) and also
+    // unwrap value() to the raw SoundEvent for forUI(SoundEvent, ...) / legacy master.
+    jobject plingSoundLocal = nullptr;
+    bool ownsPlingSoundLocal = false;
+    bool plingIsRawSoundEvent = false;
+    if (soundEventCls) {
+        plingIsRawSoundEvent = (env->IsInstanceOf(plingObj, soundEventCls) == JNI_TRUE);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); plingIsRawSoundEvent = false; }
+    }
+    if (plingIsRawSoundEvent) {
+        plingSoundLocal = plingObj;
+    } else {
+        g_fireballPlingHolder_121 = env->NewGlobalRef(plingObj);
         jclass holderCls = env->GetObjectClass(plingObj);
         jmethodID mValue = nullptr;
         if (holderCls && !env->ExceptionCheck()) {
             mValue = env->GetMethodID(holderCls, "value", "()Ljava/lang/Object;");
             if (env->ExceptionCheck()) { env->ExceptionClear(); mValue = nullptr; }
+        } else if (env->ExceptionCheck()) {
+            env->ExceptionClear();
         }
         if (mValue) {
             jobject unwrapped = env->CallObjectMethod(plingObj, mValue);
             if (env->ExceptionCheck() || !unwrapped) { env->ExceptionClear(); unwrapped = nullptr; }
-            if (unwrapped && soundEventCls && env->IsInstanceOf(unwrapped, soundEventCls)) {
+            if (unwrapped && soundEventCls && env->IsInstanceOf(unwrapped, soundEventCls) == JNI_TRUE) {
                 if (env->ExceptionCheck()) env->ExceptionClear();
-                else soundEventObj = unwrapped;
+                else { plingSoundLocal = unwrapped; ownsPlingSoundLocal = true; }
             } else if (unwrapped) {
                 env->DeleteLocalRef(unwrapped);
             }
         }
         if (holderCls) env->DeleteLocalRef(holderCls);
-        env->DeleteLocalRef(plingObj);
-        if (!soundEventObj) {
-            if (soundEventYarn) env->DeleteLocalRef(soundEventYarn);
-            if (soundEventMoj) env->DeleteLocalRef(soundEventMoj);
-            return;
-        }
-    } else {
-        if (env->ExceptionCheck()) env->ExceptionClear();
-        else soundEventObj = plingObj;
-        if (soundEventObj != plingObj) env->DeleteLocalRef(plingObj);
     }
-    g_fireballPlingEvent_121 = env->NewGlobalRef(soundEventObj);
-    env->DeleteLocalRef(soundEventObj);
+    if (plingSoundLocal) {
+        g_fireballPlingEvent_121 = env->NewGlobalRef(plingSoundLocal);
+        if (ownsPlingSoundLocal) env->DeleteLocalRef(plingSoundLocal);
+    }
+    env->DeleteLocalRef(plingObj);
     if (soundEventYarn) env->DeleteLocalRef(soundEventYarn);
     if (soundEventMoj) env->DeleteLocalRef(soundEventMoj);
-    if (!g_fireballPlingEvent_121) return;
+    if (!g_fireballPlingEvent_121 && !g_fireballPlingHolder_121) return;
 
     const char* instNames[] = {
         "net.minecraft.client.sound.PositionedSoundInstance",
@@ -2369,21 +2037,34 @@ static void EnsureFireballSoundMappings121(JNIEnv* env) {
     }
     if (!g_fireballSoundInstanceClass_121) return;
 
-    struct MasterCand { const char* name; const char* sig; };
+    struct MasterCand {
+        const char* name;
+        const char* sig;
+        int mode;
+        bool needsHolder;
+    };
     const MasterCand masterCands[] = {
-        { "master", "(Lnet/minecraft/sound/SoundEvent;F)Lnet/minecraft/client/sound/PositionedSoundInstance;" },
-        { "master", "(Lnet/minecraft/registry/entry/RegistryEntry;F)Lnet/minecraft/client/sound/PositionedSoundInstance;" },
-        { "forUI", "(Lnet/minecraft/sounds/SoundEvent;F)Lnet/minecraft/client/resources/sounds/SimpleSoundInstance;" },
-        { "forUI", "(Lnet/minecraft/core/Holder;F)Lnet/minecraft/client/resources/sounds/SimpleSoundInstance;" },
-        { nullptr, nullptr }
+        // 26.4.1 dropped the SoundEvent overloads and added forUI(Holder) /
+        // forUI(Holder, pitch, volume); prefer the 3-arg form to keep pitch 2.0.
+        { "forUI", "(Lnet/minecraft/core/Holder;FF)Lnet/minecraft/client/resources/sounds/SimpleSoundInstance;", 4, true },
+        { "forUI", "(Lnet/minecraft/core/Holder;)Lnet/minecraft/client/resources/sounds/SimpleSoundInstance;", 3, true },
+        { "forUI", "(Lnet/minecraft/core/Holder;F)Lnet/minecraft/client/resources/sounds/SimpleSoundInstance;", 2, true },
+        { "forUI", "(Lnet/minecraft/sounds/SoundEvent;FF)Lnet/minecraft/client/resources/sounds/SimpleSoundInstance;", 5, false },
+        { "forUI", "(Lnet/minecraft/sounds/SoundEvent;F)Lnet/minecraft/client/resources/sounds/SimpleSoundInstance;", 1, false },
+        { "master", "(Lnet/minecraft/sound/SoundEvent;F)Lnet/minecraft/client/sound/PositionedSoundInstance;", 1, false },
+        { "master", "(Lnet/minecraft/registry/entry/RegistryEntry;F)Lnet/minecraft/client/sound/PositionedSoundInstance;", 2, true },
+        { nullptr, nullptr, 0, false }
     };
     for (int i = 0; masterCands[i].name && !g_fireballMasterSound_121; i++) {
+        if (masterCands[i].needsHolder && !g_fireballPlingHolder_121) continue;
+        if (!masterCands[i].needsHolder && !g_fireballPlingEvent_121) continue;
         jmethodID m = env->GetStaticMethodID(g_fireballSoundInstanceClass_121,
             masterCands[i].name, masterCands[i].sig);
         if (env->ExceptionCheck()) { env->ExceptionClear(); m = nullptr; }
         if (m) {
             g_fireballMasterSound_121 = m;
             g_fireballMasterSig_121 = masterCands[i].sig;
+            g_fireballMasterMode_121 = masterCands[i].mode;
         }
     }
     if (!g_fireballMasterSound_121) return;
@@ -2391,14 +2072,14 @@ static void EnsureFireballSoundMappings121(JNIEnv* env) {
     g_fireballSoundReady_121 = true;
     if (!g_fireballSoundLogged_121) {
         g_fireballSoundLogged_121 = true;
-        Log("FireballWarning: in-game pling sound resolved.");
+        Log(std::string("FireballWarning: in-game pling sound resolved (") + g_fireballMasterSig_121 + ").");
     }
 }
 
 static bool PlayFireballWarningSound121(JNIEnv* env) {
     EnsureFireballSoundMappings121(env);
     if (!env || !g_fireballSoundReady_121 || !g_mcInstance) return false;
-    if (!g_fireballGetSoundManager_121 || !g_fireballPlingEvent_121 ||
+    if (!g_fireballGetSoundManager_121 || !(g_fireballPlingEvent_121 || g_fireballPlingHolder_121) ||
         !g_fireballSoundInstanceClass_121 || !g_fireballMasterSound_121) return false;
 
     jobject soundManager = env->CallObjectMethod(g_mcInstance, g_fireballGetSoundManager_121);
@@ -2431,8 +2112,35 @@ static bool PlayFireballWarningSound121(JNIEnv* env) {
             Log("FireballWarning: SoundManager.play lookup failed; visuals only.");
         }
     } else {
-        jobject inst = env->CallStaticObjectMethod(g_fireballSoundInstanceClass_121,
-            g_fireballMasterSound_121, g_fireballPlingEvent_121, 2.0f);
+        jobject inst = nullptr;
+        switch (g_fireballMasterMode_121) {
+        case 4:
+            if (g_fireballPlingHolder_121)
+                inst = env->CallStaticObjectMethod(g_fireballSoundInstanceClass_121,
+                    g_fireballMasterSound_121, g_fireballPlingHolder_121, 2.0f, 0.25f);
+            break;
+        case 3:
+            if (g_fireballPlingHolder_121)
+                inst = env->CallStaticObjectMethod(g_fireballSoundInstanceClass_121,
+                    g_fireballMasterSound_121, g_fireballPlingHolder_121);
+            break;
+        case 2:
+            if (g_fireballPlingHolder_121)
+                inst = env->CallStaticObjectMethod(g_fireballSoundInstanceClass_121,
+                    g_fireballMasterSound_121, g_fireballPlingHolder_121, 2.0f);
+            break;
+        case 5:
+            if (g_fireballPlingEvent_121)
+                inst = env->CallStaticObjectMethod(g_fireballSoundInstanceClass_121,
+                    g_fireballMasterSound_121, g_fireballPlingEvent_121, 2.0f, 0.25f);
+            break;
+        case 1:
+        default:
+            if (g_fireballPlingEvent_121)
+                inst = env->CallStaticObjectMethod(g_fireballSoundInstanceClass_121,
+                    g_fireballMasterSound_121, g_fireballPlingEvent_121, 2.0f);
+            break;
+        }
         if (env->ExceptionCheck() || !inst) {
             env->ExceptionClear();
         } else {
@@ -2511,11 +2219,7 @@ static void EnsureGameProfileCaches(JNIEnv* env, jobject anyPlayerObj) {
     }
 
     if (g_gameProfileClass_121 && !g_gameProfileNameField_121) {
-        const char* fieldNames[] = { "name", nullptr };
-        for (int i = 0; fieldNames[i] && !g_gameProfileNameField_121; ++i) {
-            g_gameProfileNameField_121 = env->GetFieldID(g_gameProfileClass_121, fieldNames[i], "Ljava/lang/String;");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_gameProfileNameField_121 = nullptr; }
-        }
+        lc::EnsureFieldID(env, g_gameProfileClass_121, &g_gameProfileNameField_121, {"name"}, "Ljava/lang/String;");
         if (!g_gameProfileNameField_121) {
             // Last resort: first declared non-static String field on GameProfile.
             jclass cClass = env->FindClass("java/lang/Class");
@@ -2572,12 +2276,7 @@ static void EnsureGameProfileCaches(JNIEnv* env, jobject anyPlayerObj) {
     if (!g_getGameProfile_121 && anyPlayerObj) {
         jclass pCls = env->GetObjectClass(anyPlayerObj);
         if (pCls && !env->ExceptionCheck()) {
-            const char* methodNames[] = { "getGameProfile", "method_7334", "m_36316_", nullptr };
-            for (int i = 0; methodNames[i] && !g_getGameProfile_121; ++i) {
-                g_getGameProfile_121 = env->GetMethodID(pCls, methodNames[i],
-                    "()Lcom/mojang/authlib/GameProfile;");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getGameProfile_121 = nullptr; }
-            }
+            lc::EnsureMethodID(env, pCls, &g_getGameProfile_121, {"getGameProfile", "method_7334", "m_36316_"}, "()Lcom/mojang/authlib/GameProfile;");
 
             if (!g_getGameProfile_121) {
                 jclass cClass = env->FindClass("java/lang/Class");
@@ -2676,30 +2375,11 @@ static void EnsureModernNickHiderConnectionCaches(JNIEnv* env, jobject connectio
     jclass connClass = env->GetObjectClass(connection);
     if (!connClass || env->ExceptionCheck()) { env->ExceptionClear(); return; }
 
-    if (!g_connGetLocalGameProfile_121) {
-        const char* names[] = { "getLocalGameProfile", "getProfile", "method_2879", "m_105144_", nullptr };
-        for (int i = 0; names[i] && !g_connGetLocalGameProfile_121; ++i) {
-            g_connGetLocalGameProfile_121 = env->GetMethodID(connClass, names[i],
-                "()Lcom/mojang/authlib/GameProfile;");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_connGetLocalGameProfile_121 = nullptr; }
-        }
-    }
+    lc::EnsureMethodID(env, connClass, &g_connGetLocalGameProfile_121,
+        {"getLocalGameProfile", "getProfile", "method_2879", "m_105144_"}, "()Lcom/mojang/authlib/GameProfile;");
 
-    if (!g_connGetPlayerInfoByName_121) {
-        const char* names[] = { "getPlayerInfo", "getPlayerListEntry", "method_2874", "m_104949_", nullptr };
-        const char* sigs[] = {
-            "(Ljava/lang/String;)Lnet/minecraft/client/multiplayer/PlayerInfo;",
-            "(Ljava/lang/String;)Lnet/minecraft/client/network/PlayerListEntry;",
-            "(Ljava/lang/String;)Lnet/minecraft/class_640;",
-            nullptr
-        };
-        for (int i = 0; names[i] && !g_connGetPlayerInfoByName_121; ++i) {
-            for (int s = 0; sigs[s] && !g_connGetPlayerInfoByName_121; ++s) {
-                g_connGetPlayerInfoByName_121 = env->GetMethodID(connClass, names[i], sigs[s]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_connGetPlayerInfoByName_121 = nullptr; }
-            }
-        }
-    }
+    lc::EnsureMethodIDAnySig(env, connClass, &g_connGetPlayerInfoByName_121,
+        {"getPlayerInfo", "getPlayerListEntry", "method_2874", "m_104949_"}, {"(Ljava/lang/String;)Lnet/minecraft/client/multiplayer/PlayerInfo;", "(Ljava/lang/String;)Lnet/minecraft/client/network/PlayerListEntry;", "(Ljava/lang/String;)Lnet/minecraft/class_640;"});
     env->DeleteLocalRef(connClass);
 }
 
@@ -2753,12 +2433,8 @@ static jobject GetModernNickHiderTabProfile(JNIEnv* env, const std::string& orig
     if (info) {
         jclass infoClass = env->GetObjectClass(info);
         if (infoClass && !g_playerInfoGetProfile_121) {
-            const char* names[] = { "getProfile", "method_2966", "m_105312_", nullptr };
-            for (int i = 0; names[i] && !g_playerInfoGetProfile_121; ++i) {
-                g_playerInfoGetProfile_121 = env->GetMethodID(infoClass, names[i],
-                    "()Lcom/mojang/authlib/GameProfile;");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_playerInfoGetProfile_121 = nullptr; }
-            }
+            lc::EnsureMethodID(env, infoClass, &g_playerInfoGetProfile_121,
+                {"getProfile", "method_2966", "m_105312_"}, "()Lcom/mojang/authlib/GameProfile;");
         }
         if (g_playerInfoGetProfile_121) {
             tabProfile = env->CallObjectMethod(info, g_playerInfoGetProfile_121);
@@ -2890,25 +2566,6 @@ static void ApplyModernNickHiderFallback(JNIEnv* env, const Config& cfg) {
     env->DeleteLocalRef(player);
 }
 
-static std::string NormalizeNameSpaces(const std::string& in) {
-    std::string out;
-    out.reserve(in.size());
-    bool wasSpace = false;
-    for (size_t i = 0; i < in.size(); i++) {
-        unsigned char c = (unsigned char)in[i];
-        if (c < 32) continue;
-        bool isSpace = std::isspace(c) != 0;
-        if (isSpace) {
-            if (!wasSpace && !out.empty()) out.push_back(' ');
-        } else {
-            out.push_back((char)c);
-        }
-        wasSpace = isSpace;
-    }
-    while (!out.empty() && out.back() == ' ') out.pop_back();
-    return out;
-}
-
 static std::string StripMinecraftFormattingCodes(const std::string& in) {
     std::string out;
     out.reserve(in.size());
@@ -2927,18 +2584,8 @@ static std::string StripMinecraftFormattingCodes(const std::string& in) {
     return out;
 }
 
-static bool IsLikelyProfileName(const std::string& name) {
-    if (name.size() < 3 || name.size() > 16) return false;
-    for (char ch : name) {
-        unsigned char c = (unsigned char)ch;
-        if (std::isalnum(c) || c == '_') continue;
-        return false;
-    }
-    return true;
-}
-
 static bool LooksLikeFakePlayerLine(const std::string& rawName) {
-    std::string name = NormalizeNameSpaces(StripMinecraftFormattingCodes(rawName));
+    std::string name = lc::NormalizeNameSpaces(StripMinecraftFormattingCodes(rawName));
     if (name.empty()) return true;
 
     bool anyAlnum = false;
@@ -2964,7 +2611,7 @@ static bool LooksLikeFakePlayerLine(const std::string& rawName) {
 
     if (!anyNonDecor) return true;
     if (!anyAlnum && name != "_") return true;
-    if (alnumCount < 2 && !IsLikelyProfileName(name)) return true;
+    if (alnumCount < 2 && !lc::IsLikelyProfileName(name)) return true;
     return false;
 }
 
@@ -2987,7 +2634,7 @@ static std::string GetStablePlayerName(JNIEnv* env, jobject playerObj) {
         if (i > 0) s.erase(0, i);
     };
     trim(name);
-    std::string cleanDisplay = NormalizeNameSpaces(StripMinecraftFormattingCodes(name));
+    std::string cleanDisplay = lc::NormalizeNameSpaces(StripMinecraftFormattingCodes(name));
 
     // If display name looks sane, use it directly.
     if (!LooksLikeFakePlayerLine(cleanDisplay)) return cleanDisplay;
@@ -3011,7 +2658,7 @@ static std::string GetStablePlayerName(JNIEnv* env, jobject playerObj) {
     }
     env->DeleteLocalRef(gp);
     trim(profileName);
-    if (IsLikelyProfileName(profileName)) return profileName;
+    if (lc::IsLikelyProfileName(profileName)) return profileName;
 
     // Last fallback: if cleaned display had useful content but profile name lookup failed,
     // keep the cleaned display rather than dropping everything.
@@ -3036,21 +2683,8 @@ static int UpdateOverlayPing121(JNIEnv* env) {
     if (!g_getConnectionMethod_121) {
         jclass mcCls = env->GetObjectClass(g_mcInstance);
         if (mcCls) {
-            const char* names[] = { "getConnection", "method_1558", nullptr };
-            const char* sigs[] = {
-                "()Lnet/minecraft/client/multiplayer/ClientPacketListener;",
-                "()Lnet/minecraft/class_634;",
-                nullptr
-            };
-            for (int i = 0; names[i] && !g_getConnectionMethod_121; ++i) {
-                for (int k = 0; sigs[k] && !g_getConnectionMethod_121; ++k) {
-                    g_getConnectionMethod_121 = env->GetMethodID(mcCls, names[i], sigs[k]);
-                    if (env->ExceptionCheck()) {
-                        env->ExceptionClear();
-                        g_getConnectionMethod_121 = nullptr;
-                    }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, mcCls, &g_getConnectionMethod_121,
+                {"getConnection", "method_1558"}, {"()Lnet/minecraft/client/multiplayer/ClientPacketListener;", "()Lnet/minecraft/class_634;"});
             env->DeleteLocalRef(mcCls);
         }
     }
@@ -3115,14 +2749,7 @@ static int UpdateOverlayPing121(JNIEnv* env) {
 
     jclass infoCls = env->GetObjectClass(info);
     if (infoCls && !g_playerInfoGetLatency_121) {
-        const char* names[] = { "getLatency", "method_2959", "m_105295_", nullptr };
-        for (int i = 0; names[i] && !g_playerInfoGetLatency_121; ++i) {
-            g_playerInfoGetLatency_121 = env->GetMethodID(infoCls, names[i], "()I");
-            if (env->ExceptionCheck()) {
-                env->ExceptionClear();
-                g_playerInfoGetLatency_121 = nullptr;
-            }
-        }
+        lc::EnsureMethodID(env, infoCls, &g_playerInfoGetLatency_121, {"getLatency", "method_2959", "m_105295_"}, "()I");
     }
     if (infoCls) env->DeleteLocalRef(infoCls);
 
@@ -3141,9 +2768,6 @@ static int UpdateOverlayPing121(JNIEnv* env) {
 
 // HitResult / crosshair target caches (for lookingAtBlock)
 static jfieldID g_crosshairTargetField_121 = nullptr; // MinecraftClient.<hitResult>
-static jfieldID g_missDelayField_121 = nullptr; // MinecraftClient missTime / field_1771
-static DWORD g_nextHitDelayFixResolveMs_121 = 0;
-static bool g_loggedHitDelayFixResolveFailure_121 = false;
 static jclass   g_hitResultClass_121 = nullptr;       // net.minecraft.class_239
 static jclass   g_blockHitResultClass_121 = nullptr;  // net.minecraft.class_3965
 static jclass   g_entityHitResultClass_121 = nullptr; // net.minecraft.class_3966
@@ -3329,147 +2953,6 @@ static void EnsureCrosshairTargetField(JNIEnv* env, jclass mcCls) {
     TRACE261_BRANCH("crosshairTargetResolved", g_crosshairTargetField_121 != nullptr);
 }
 
-// The modern client keeps the post-MISS throttle under version-specific field
-// names. Only exact, known mappings are used so an unresolved runtime fails
-// closed instead of writing an unrelated integer field.
-static void EnsureHitDelayFixField121(JNIEnv* env, jclass mcCls) {
-    if (!env || !mcCls || g_missDelayField_121) return;
-
-    DWORD now = GetTickCount();
-    if (g_nextHitDelayFixResolveMs_121 != 0
-        && (LONG)(now - g_nextHitDelayFixResolveMs_121) < 0) return;
-    g_nextHitDelayFixResolveMs_121 = now + 2000;
-
-    const char* names[] = {
-        "field_1771",      // Yarn intermediary, 1.21.x
-        "attackCooldown",  // Yarn named mapping for the miss-delay field
-        "missTime",        // Mojmap / unobfuscated runtime
-        nullptr
-    };
-    for (int i = 0; names[i]; i++) {
-        jfieldID field = env->GetFieldID(mcCls, names[i], "I");
-        if (env->ExceptionCheck()) { env->ExceptionClear(); field = nullptr; }
-        if (field) {
-            g_missDelayField_121 = field;
-            Log(std::string("HitDelayFix: resolved modern miss-delay field ") + names[i]);
-            return;
-        }
-    }
-
-    if (!g_loggedHitDelayFixResolveFailure_121) {
-        g_loggedHitDelayFixResolveFailure_121 = true;
-        Log("HitDelayFix: modern miss-delay mapping unavailable; module will remain idle.");
-    }
-}
-
-static void UpdateHitDelayFix121(JNIEnv* env, bool enabled, bool guiOpen, bool inWorld,
-    jclass mcCls, int hitResultType) {
-    // HitResult.Type.MISS has ordinal 0; existing state extraction uses
-    // BLOCK=1 and ENTITY=2. This never changes player attack strength.
-    if (!env || !enabled || guiOpen || !inWorld || hitResultType != 0 || !g_mcInstance) return;
-
-    EnsureHitDelayFixField121(env, mcCls);
-    if (!g_missDelayField_121) return;
-
-    jint delay = env->GetIntField(g_mcInstance, g_missDelayField_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
-    if (delay != 0) {
-        env->SetIntField(g_mcInstance, g_missDelayField_121, 0);
-        if (env->ExceptionCheck()) env->ExceptionClear();
-    }
-}
-
-
-static bool IsJavaList(JNIEnv* env, jobject obj) {
-    if (!obj) return false;
-    jclass cList = env->FindClass("java/util/List");
-    if (!cList || env->ExceptionCheck()) { env->ExceptionClear(); return false; }
-    bool ok = env->IsInstanceOf(obj, cList) == JNI_TRUE;
-    env->DeleteLocalRef(cList);
-    return ok;
-}
-
-static jmethodID FindZeroArgMethodReturning(JNIEnv* env, jclass owner, const std::string& returnTypeName, const char* preferredName1, const char* preferredName2, const char* sig) {
-    if (!owner) return nullptr;
-
-    if (preferredName1) {
-        jmethodID mid = env->GetMethodID(owner, preferredName1, sig);
-        if (!env->ExceptionCheck() && mid) return mid;
-        env->ExceptionClear();
-    }
-    if (preferredName2) {
-        jmethodID mid = env->GetMethodID(owner, preferredName2, sig);
-        if (!env->ExceptionCheck() && mid) return mid;
-        env->ExceptionClear();
-    }
-
-    // Reflection scan fallback: find a 0-arg method with the expected return type.
-    jclass cClass = env->FindClass("java/lang/Class");
-    jmethodID mGetMethods = cClass ? env->GetMethodID(cClass, "getDeclaredMethods", "()[Ljava/lang/reflect/Method;") : nullptr;
-    if (env->ExceptionCheck()) { env->ExceptionClear(); mGetMethods = nullptr; }
-
-    jclass cMethod = env->FindClass("java/lang/reflect/Method");
-    jmethodID mParams = cMethod ? env->GetMethodID(cMethod, "getParameterTypes", "()[Ljava/lang/Class;") : nullptr;
-    jmethodID mRet    = cMethod ? env->GetMethodID(cMethod, "getReturnType", "()Ljava/lang/Class;") : nullptr;
-    jmethodID mName   = cMethod ? env->GetMethodID(cMethod, "getName", "()Ljava/lang/String;") : nullptr;
-    if (env->ExceptionCheck()) { env->ExceptionClear(); mParams = nullptr; mRet = nullptr; mName = nullptr; }
-
-    if (!cClass || !cMethod || !mGetMethods || !mParams || !mRet || !mName) {
-        env->ExceptionClear();
-        if (cClass) env->DeleteLocalRef(cClass);
-        if (cMethod) env->DeleteLocalRef(cMethod);
-        return nullptr;
-    }
-
-    jobjectArray methods = (jobjectArray)env->CallObjectMethod(owner, mGetMethods);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); methods = nullptr; }
-    if (!methods) {
-        env->DeleteLocalRef(cClass);
-        env->DeleteLocalRef(cMethod);
-        return nullptr;
-    }
-
-    jsize mc = env->GetArrayLength(methods);
-    for (int i = 0; i < mc; i++) {
-        jobject m = env->GetObjectArrayElement(methods, i);
-        if (!m) continue;
-        jobjectArray params = (jobjectArray)env->CallObjectMethod(m, mParams);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); params = nullptr; }
-        if (!params) { env->DeleteLocalRef(m); continue; }
-        if (env->GetArrayLength(params) != 0) { env->DeleteLocalRef(params); env->DeleteLocalRef(m); continue; }
-        env->DeleteLocalRef(params);
-
-        jclass rt = (jclass)env->CallObjectMethod(m, mRet);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); rt = nullptr; }
-        if (!rt) { env->DeleteLocalRef(m); continue; }
-        std::string rtn = GetClassNameFromClass(env, rt);
-        env->DeleteLocalRef(rt);
-        if (rtn != returnTypeName) { env->DeleteLocalRef(m); continue; }
-
-        jstring jmn = (jstring)env->CallObjectMethod(m, mName);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); jmn = nullptr; }
-        if (!jmn) { env->DeleteLocalRef(m); continue; }
-        const char* cmn = env->GetStringUTFChars(jmn, nullptr);
-        std::string name = cmn ? cmn : "";
-        if (cmn) env->ReleaseStringUTFChars(jmn, cmn);
-        env->DeleteLocalRef(jmn);
-
-        jmethodID mid = env->GetMethodID(owner, name.c_str(), sig);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); mid = nullptr; }
-        env->DeleteLocalRef(m);
-        if (mid) {
-            env->DeleteLocalRef(methods);
-            env->DeleteLocalRef(cClass);
-            env->DeleteLocalRef(cMethod);
-            return mid;
-        }
-    }
-
-    env->DeleteLocalRef(methods);
-    env->DeleteLocalRef(cClass);
-    env->DeleteLocalRef(cMethod);
-    return nullptr;
-}
 
 static jmethodID FindZeroArgMethodReturningClass(JNIEnv* env, jclass owner, jclass expectedRetClass, const char* preferredName1, const char* preferredName2, const char* sig) {
     if (!owner || !expectedRetClass) return nullptr;
@@ -3614,19 +3097,8 @@ static void EnsureChestStateDetectionCaches(JNIEnv* env, jobject be) {
     if (be && !g_beGetCachedState_121) {
         jclass beCls = env->GetObjectClass(be);
         if (beCls) {
-            const char* names[] = { "getCachedState", "method_11010", nullptr };
-            const char* sigs[] = {
-                "()Lnet/minecraft/class_2680;",
-                "()Lnet/minecraft/world/level/block/state/BlockState;",
-                "()Lnet/minecraft/block/BlockState;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_beGetCachedState_121; ni++) {
-                for (int si = 0; sigs[si] && !g_beGetCachedState_121; si++) {
-                    g_beGetCachedState_121 = env->GetMethodID(beCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_beGetCachedState_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, beCls, &g_beGetCachedState_121,
+                {"getCachedState", "method_11010"}, {"()Lnet/minecraft/class_2680;", "()Lnet/minecraft/world/level/block/state/BlockState;", "()Lnet/minecraft/block/BlockState;"});
             if (!g_beGetCachedState_121 && g_blockStateClass_121) {
                 g_beGetCachedState_121 = FindZeroArgMethodReturningClass(env, beCls, g_blockStateClass_121, nullptr, nullptr, "()Ljava/lang/Object;");
             }
@@ -3635,30 +3107,16 @@ static void EnsureChestStateDetectionCaches(JNIEnv* env, jobject be) {
     }
 
     if (!g_stateGetBlock_121 && g_blockStateClass_121) {
-        const char* names[] = { "getBlock", "method_26204", nullptr };
-        const char* sigs[] = {
-            "()Lnet/minecraft/class_2248;",
-            "()Lnet/minecraft/world/level/block/Block;",
-            "()Lnet/minecraft/block/Block;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_stateGetBlock_121; ni++) {
-            for (int si = 0; sigs[si] && !g_stateGetBlock_121; si++) {
-                g_stateGetBlock_121 = env->GetMethodID(g_blockStateClass_121, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_stateGetBlock_121 = nullptr; }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, g_blockStateClass_121, &g_stateGetBlock_121,
+            {"getBlock", "method_26204"}, {"()Lnet/minecraft/class_2248;", "()Lnet/minecraft/world/level/block/Block;", "()Lnet/minecraft/block/Block;"});
         if (!g_stateGetBlock_121 && g_blockClass_121) {
             g_stateGetBlock_121 = FindZeroArgMethodReturningClass(env, g_blockStateClass_121, g_blockClass_121, nullptr, nullptr, "()Ljava/lang/Object;");
         }
     }
 
     if (!g_blockGetTranslationKey_121 && g_blockClass_121) {
-        const char* names[] = { "getTranslationKey", "getDescriptionId", "method_9518", nullptr };
-        for (int i = 0; names[i] && !g_blockGetTranslationKey_121; i++) {
-            g_blockGetTranslationKey_121 = env->GetMethodID(g_blockClass_121, names[i], "()Ljava/lang/String;");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockGetTranslationKey_121 = nullptr; }
-        }
+        lc::EnsureMethodID(env, g_blockClass_121, &g_blockGetTranslationKey_121,
+            {"getTranslationKey", "getDescriptionId", "method_9518"}, "()Ljava/lang/String;");
     }
 }
 
@@ -3770,6 +3228,9 @@ static jmethodID g_dynGetAttributeInstance = nullptr; // class_5131 (class_6880)
 static jmethodID g_dynRegistryEntryToString = nullptr; // class_6880 () -> String
 static jmethodID g_dynRegistryEntryMatchesIdentifier = nullptr; // class_6880 (class_2960) -> boolean
 static jmethodID g_dynSetBaseValue = nullptr;    // class_1324 (D)V
+static jmethodID g_reachGetBaseValueMethod121 = nullptr;
+static double s_reachOriginalBase121 = 3.0;
+static bool s_reachApplied121 = false;
 static jclass    g_identifierClass_121 = nullptr; // net.minecraft.class_2960 or net.minecraft.resources.ResourceLocation
 static jmethodID g_identifierFromString_121 = nullptr; // Identifier.parse-like static method
 static jobject   g_entityReachIdentifier_121 = nullptr; // minecraft:entity_interaction_range
@@ -3896,7 +3357,6 @@ static jmethodID FindMethodBySignature(JNIEnv* env, jclass tgtCls, const std::st
 }
 
 static void EnsureClosestPlayerCaches(JNIEnv* env);
-static void EnsureEntityMethods(JNIEnv* env, jobject entObj);
 static void DiscoverWorldPlayersListField(JNIEnv* env, jobject worldObj);
 static void UpdateKillAura(JNIEnv* env, const Config& cfg);
 static bool AreNametagSuppressionCoreMappingsReady121();
@@ -3904,22 +3364,21 @@ static bool AreNametagSuppressionRestoreMappingsReady121();
 static void LogNametagSuppressionMissingMappings121(JNIEnv* env, jobject worldObj);
 static void ResetNametagSuppressionCaches121(JNIEnv* env, const char* reason);
 static void ResetAutoTotemCaches(JNIEnv* env);
-static void ResetAutoRodModernCaches(JNIEnv* env);
+static void ResetAutoRodSharedMappings121(JNIEnv* env);
 static void ResetRefillModernCaches(JNIEnv* env);
-static void ResetAutoToolModernCaches(JNIEnv* env);
-static void ExecuteAutoRodModern(JNIEnv* env);
-static void ResetModernJniRuntimeCaches121(JNIEnv* env, const char* reason);
+static bool ResetModernJniRuntimeCaches121(JNIEnv* env, const char* reason);
 static void ResetBetaModuleCaches121(JNIEnv* env);
 static bool TrackSuppressionWorldContext121(JNIEnv* env, jobject worldObj);
-static bool IsWorldTransitionActive();
 static bool WorldTransitionRequiresWorld();
-static void ScheduleWorldTransition(JNIEnv* env, const char* reason);
+static bool ScheduleWorldTransition(JNIEnv* env, const char* reason);
 static bool TryCompleteWorldTransition(JNIEnv* env, bool inWorldNow);
 static bool EnsureNametagSuppressionTeamMappings121(JNIEnv* env, jobject worldObj);
 static jobject GetScoreboard121(JNIEnv* env, jobject worldObj);
 static jobject EnsureNametagHideTeam121(JNIEnv* env, jobject scoreboardObj);
 static bool ApplyVanillaNametagSuppression121(JNIEnv* env, jobject scoreboardObj, jobject hideTeamObj, const std::string& playerName);
 static void RestoreVanillaNametagSuppression121(JNIEnv* env, jobject scoreboardObj);
+static std::string GetScoreboardHolderName(JNIEnv* env, jobject entityObj);
+static std::string GetStablePlayerName(JNIEnv* env, jobject playerObj);
 
 static std::string NormalizeReachKey(const std::string& raw) {
     std::string out;
@@ -3928,11 +3387,6 @@ static std::string NormalizeReachKey(const std::string& raw) {
         if (std::isalnum((unsigned char)ch)) out.push_back((char)std::tolower((unsigned char)ch));
     }
     return out;
-}
-
-static bool IsBlockReachKey(const std::string& raw) {
-    std::string normalized = NormalizeReachKey(raw);
-    return normalized.find("blockinteractionrange") != std::string::npos;
 }
 
 static int ScoreEntityReachKey(const std::string& raw) {
@@ -3982,6 +3436,7 @@ static void EnsureReachIdentifiers(JNIEnv* env) {
 
     if (!g_identifierClass_121) {
         const char* idClassNames[] = {
+            "net.minecraft.resources.Identifier",
             "net.minecraft.resources.ResourceLocation",
             "net.minecraft.class_2960",
             nullptr
@@ -4012,6 +3467,7 @@ static void EnsureReachIdentifiers(JNIEnv* env) {
         };
 
         const char* sigs[] = {
+            "(Ljava/lang/String;)Lnet/minecraft/resources/Identifier;",
             "(Ljava/lang/String;)Lnet/minecraft/resources/ResourceLocation;",
             "(Ljava/lang/String;)Lnet/minecraft/class_2960;",
             nullptr
@@ -4304,7 +3760,19 @@ static void TryResolveReachAttributesFromRegistry(JNIEnv* env, jobject attrCont,
     }
 
     if (bestEntityInst && bestEntityScore >= 0) {
-        Log("UpdateReach: Registry-selected entity reach attribute (" + std::to_string(bestEntityScore) + "): " + bestEntityLabel);
+        // Log on change, not once: a server switch re-resolves and may pick a
+        // different attribute or label, and that change is the diagnostic.
+        // The score is a deterministic function of the label, so an unchanged
+        // selection logs exactly once.
+        static bool s_haveLoggedEntityReach121 = false;
+        static int s_loggedEntityScore121 = -1;
+        static std::string s_loggedEntityLabel121;
+        if (!s_haveLoggedEntityReach121 || bestEntityScore != s_loggedEntityScore121 || bestEntityLabel != s_loggedEntityLabel121) {
+            s_haveLoggedEntityReach121 = true;
+            s_loggedEntityScore121 = bestEntityScore;
+            s_loggedEntityLabel121 = bestEntityLabel;
+            Log("UpdateReach: Registry-selected entity reach attribute (" + std::to_string(bestEntityScore) + "): " + bestEntityLabel);
+        }
         if (outEntityInst) *outEntityInst = bestEntityInst;
         else env->DeleteLocalRef(bestEntityInst);
     } else if (bestEntityInst) {
@@ -4312,7 +3780,15 @@ static void TryResolveReachAttributesFromRegistry(JNIEnv* env, jobject attrCont,
     }
 
     if (bestBlockInst && bestBlockScore >= 0) {
-        Log("UpdateReach: Registry-selected block reach attribute (" + std::to_string(bestBlockScore) + "): " + bestBlockLabel);
+        static bool s_haveLoggedBlockReach121 = false;
+        static int s_loggedBlockScore121 = -1;
+        static std::string s_loggedBlockLabel121;
+        if (!s_haveLoggedBlockReach121 || bestBlockScore != s_loggedBlockScore121 || bestBlockLabel != s_loggedBlockLabel121) {
+            s_haveLoggedBlockReach121 = true;
+            s_loggedBlockScore121 = bestBlockScore;
+            s_loggedBlockLabel121 = bestBlockLabel;
+            Log("UpdateReach: Registry-selected block reach attribute (" + std::to_string(bestBlockScore) + "): " + bestBlockLabel);
+        }
         if (outBlockInst) *outBlockInst = bestBlockInst;
         else env->DeleteLocalRef(bestBlockInst);
     } else if (bestBlockInst) {
@@ -4320,13 +3796,29 @@ static void TryResolveReachAttributesFromRegistry(JNIEnv* env, jobject attrCont,
     }
 
     if (!bestEntityInst && !sampledLabels.empty()) {
-        std::string joined = sampledLabels[0];
-        for (size_t i = 1; i < sampledLabels.size(); ++i) joined += " | " + sampledLabels[i];
-        Log("UpdateReach: Registry entries scanned (entity reach not found): " + joined);
+        // Compare the label list, not the joined string: the join is only
+        // built when the scan actually picked different entries.
+        static bool s_haveLoggedRegistryScan121 = false;
+        static std::vector<std::string> s_loggedSampledLabels121;
+        if (!s_haveLoggedRegistryScan121 || sampledLabels != s_loggedSampledLabels121) {
+            s_haveLoggedRegistryScan121 = true;
+            s_loggedSampledLabels121 = sampledLabels;
+            std::string joined = sampledLabels[0];
+            for (size_t i = 1; i < sampledLabels.size(); ++i) joined += " | " + sampledLabels[i];
+            Log("UpdateReach: Registry entries scanned (entity reach not found): " + joined);
+        }
     }
 
     if (!bestEntityInst) {
-        Log("UpdateReach: scanned " + std::to_string(scannedFields) + " fields, " + std::to_string(scannedEntries) + " registry entries.");
+        static bool s_haveLoggedScanSummary121 = false;
+        static int s_loggedScannedFields121 = -1;
+        static int s_loggedScannedEntries121 = -1;
+        if (!s_haveLoggedScanSummary121 || scannedFields != s_loggedScannedFields121 || scannedEntries != s_loggedScannedEntries121) {
+            s_haveLoggedScanSummary121 = true;
+            s_loggedScannedFields121 = scannedFields;
+            s_loggedScannedEntries121 = scannedEntries;
+            Log("UpdateReach: scanned " + std::to_string(scannedFields) + " fields, " + std::to_string(scannedEntries) + " registry entries.");
+        }
     }
 
     if (regEntryCls) env->DeleteLocalRef(regEntryCls);
@@ -4353,18 +3845,8 @@ static void EnsureReachJni(JNIEnv* env) {
         if (env->ExceptionCheck()) { env->ExceptionClear(); livingEntCls = nullptr; }
     }
     if (livingEntCls) {
-        const char* gaNames[] = { "getAttributes", "method_26827", nullptr };
-        const char* gaSigs[] = {
-            "()Lnet/minecraft/world/entity/ai/attributes/AttributeMap;",
-            "()Lnet/minecraft/class_5131;",
-            nullptr
-        };
-        for (int ni = 0; gaNames[ni] && !g_dynGetAttributes; ni++) {
-            for (int si = 0; gaSigs[si] && !g_dynGetAttributes; si++) {
-                g_dynGetAttributes = env->GetMethodID(livingEntCls, gaNames[ni], gaSigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_dynGetAttributes = nullptr; }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, livingEntCls, &g_dynGetAttributes,
+            {"getAttributes", "method_26827"}, {"()Lnet/minecraft/world/entity/ai/attributes/AttributeMap;", "()Lnet/minecraft/class_5131;"});
         if (!g_dynGetAttributes) g_dynGetAttributes = FindMethodBySignature(env, livingEntCls, "net.minecraft.world.entity.ai.attributes.AttributeMap", 0);
         if (!g_dynGetAttributes) g_dynGetAttributes = FindMethodBySignature(env, livingEntCls, "net.minecraft.class_5131", 0);
         env->DeleteLocalRef(livingEntCls);
@@ -4409,12 +3891,10 @@ static void EnsureReachJni(JNIEnv* env) {
         if (env->ExceptionCheck()) { env->ExceptionClear(); attrInstCls = nullptr; }
     }
     if (attrInstCls) {
-        const char* sbvNames[] = { "setBaseValue", "method_6192", nullptr };
-        for (int ni = 0; sbvNames[ni] && !g_dynSetBaseValue; ni++) {
-            g_dynSetBaseValue = env->GetMethodID(attrInstCls, sbvNames[ni], "(D)V");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_dynSetBaseValue = nullptr; }
-        }
+        lc::EnsureMethodID(env, attrInstCls, &g_dynSetBaseValue, {"setBaseValue", "method_6192"}, "(D)V");
         if (!g_dynSetBaseValue) g_dynSetBaseValue = FindMethodBySignature(env, attrInstCls, "V", 1, "D");
+        lc::EnsureMethodIDAnySig(env, attrInstCls, &g_reachGetBaseValueMethod121,
+            {"getBaseValue", "method_6193"}, {"()D"});
         env->DeleteLocalRef(attrInstCls);
     }
 
@@ -4425,23 +3905,24 @@ static void EnsureReachJni(JNIEnv* env) {
         if (env->ExceptionCheck()) { env->ExceptionClear(); regEntryCls = nullptr; }
     }
     if (regEntryCls) {
-        const char* toStrNames[] = { "toString", nullptr };
-        for (int ni = 0; toStrNames[ni] && !g_dynRegistryEntryToString; ni++) {
-            g_dynRegistryEntryToString = env->GetMethodID(regEntryCls, toStrNames[ni], "()Ljava/lang/String;");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_dynRegistryEntryToString = nullptr; }
-        }
+        lc::EnsureMethodID(env, regEntryCls, &g_dynRegistryEntryToString, {"toString"}, "()Ljava/lang/String;");
         if (!g_dynRegistryEntryToString) g_dynRegistryEntryToString = FindMethodBySignature(env, regEntryCls, "java.lang.String", 0);
 
-        g_dynRegistryEntryMatchesIdentifier = env->GetMethodID(regEntryCls, "is", "(Lnet/minecraft/resources/ResourceLocation;)Z");
-        if (env->ExceptionCheck()) { env->ExceptionClear(); g_dynRegistryEntryMatchesIdentifier = nullptr; }
-        if (!g_dynRegistryEntryMatchesIdentifier) {
-            g_dynRegistryEntryMatchesIdentifier = env->GetMethodID(regEntryCls, "is", "(Lnet/minecraft/class_2960;)Z");
+        const char* idMatchSigs[] = {
+            "(Lnet/minecraft/resources/Identifier;)Z",
+            "(Lnet/minecraft/resources/ResourceLocation;)Z",
+            "(Lnet/minecraft/class_2960;)Z",
+            nullptr
+        };
+        for (int i = 0; idMatchSigs[i] && !g_dynRegistryEntryMatchesIdentifier; i++) {
+            g_dynRegistryEntryMatchesIdentifier = env->GetMethodID(regEntryCls, "is", idMatchSigs[i]);
             if (env->ExceptionCheck()) { env->ExceptionClear(); g_dynRegistryEntryMatchesIdentifier = nullptr; }
         }
         if (!g_dynRegistryEntryMatchesIdentifier) {
             g_dynRegistryEntryMatchesIdentifier = env->GetMethodID(regEntryCls, "method_40228", "(Lnet/minecraft/class_2960;)Z");
             if (env->ExceptionCheck()) { env->ExceptionClear(); g_dynRegistryEntryMatchesIdentifier = nullptr; }
         }
+        if (!g_dynRegistryEntryMatchesIdentifier) g_dynRegistryEntryMatchesIdentifier = FindMethodBySignature(env, regEntryCls, "Z", 1, "net.minecraft.resources.Identifier");
         if (!g_dynRegistryEntryMatchesIdentifier) g_dynRegistryEntryMatchesIdentifier = FindMethodBySignature(env, regEntryCls, "Z", 1, "net.minecraft.resources.ResourceLocation");
         if (!g_dynRegistryEntryMatchesIdentifier) g_dynRegistryEntryMatchesIdentifier = FindMethodBySignature(env, regEntryCls, "Z", 1, "net.minecraft.class_2960");
         env->DeleteLocalRef(regEntryCls);
@@ -4454,14 +3935,41 @@ static void EnsureReachJni(JNIEnv* env) {
     }
 }
 
+static lc::game::RuntimeFlags ReadFastPollFlags121() {
+    lc::game::RuntimeFlags flags;
+    flags.mapped = g_stateJniReady;
+    {
+        LockGuard lk(g_jniStateMtx);
+        flags.inWorld = g_jniInWorld;
+        flags.screenOpen = g_jniGuiOpen;
+        flags.holdingBlock = g_jniHoldingBlock;
+        flags.breakingBlock = g_jniBreakingBlock;
+        flags.lookingAtEntity = g_jniLookingAtEntity;
+        flags.lookingAtEntityLatched = g_jniLookingAtEntityLatched;
+    }
+    flags.focused = (g_hwnd && GetForegroundWindow() == g_hwnd);
+    flags.worldTransitionActive = IsWorldTransitionActive();
+    return flags;
+}
+
 static void UpdateReach(JNIEnv* env, const Config& cfg) {
-    if (!g_stateJniReady) return;
-    
+    if (!env || !g_stateJniReady) return;
+
+    // The shared module owns target/allowed/chance and advances its engine every
+    // poll; the attribute adapter below consumes engine()/settings().
+    lc::game::RuntimeFlags flags = ReadFastPollFlags121();
+    lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+    g_reachModule.tick(g_bridgeContext, view, cfg, cfg.reachMax);
+    static bool s_reachAttackPrevDown = false;
+    const bool attackDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+    if (attackDown && !s_reachAttackPrevDown) g_reachModule.onAttack();
+    s_reachAttackPrevDown = attackDown;
+
     EnsureReachJni(env);
     if (!g_reachMethodsResolved) return;
-    
+
     if (!g_mcInstance || !g_playerField_121) return;
-    
+
     jobject selfObj = env->GetObjectField(g_mcInstance, g_playerField_121);
     if (env->ExceptionCheck()) { env->ExceptionClear(); selfObj = nullptr; }
 
@@ -4478,6 +3986,7 @@ static void UpdateReach(JNIEnv* env, const Config& cfg) {
             env->DeleteGlobalRef(g_cachedLocalPlayer);
             g_cachedLocalPlayer = nullptr;
         }
+        g_reachModule.reset();
         return;
     }
 
@@ -4522,463 +4031,70 @@ static void UpdateReach(JNIEnv* env, const Config& cfg) {
         }
     }
 
-    env->DeleteLocalRef(selfObj);
-
     if (g_cachedReachAttrInst) {
-        double currentEntityRange = 3.0; // Default Vanilla entity range
-        double currentBlockRange = 4.5;  // Default Vanilla block range
-        if (cfg.reachEnabled) {
-            int rval = rand() % 100;
-            if (rval < cfg.reachChance) {
-                float rangeSpan = cfg.reachMax - cfg.reachMin;
-                if (rangeSpan < 0) rangeSpan = 0;
-                float rfrac = (float)rand() / (float)RAND_MAX;
-                currentEntityRange = (double)(cfg.reachMin + (rfrac * rangeSpan));
-                currentBlockRange = std::max(4.5, currentEntityRange);
+        if (!cfg.reachEnabled && !s_reachApplied121) {
+            // Leave a range set by a datapack/plugin alone until Reach has owned it.
+            env->DeleteLocalRef(selfObj);
+            return;
+        }
+        if (cfg.reachEnabled && !s_reachApplied121 && g_reachGetBaseValueMethod121) {
+            const jdouble base = env->CallDoubleMethod(g_cachedReachAttrInst, g_reachGetBaseValueMethod121);
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            else if (std::isfinite(base) && base > 0.0) s_reachOriginalBase121 = (double)base;
+        }
+        const reach::ReachSettings reachSettings = g_reachModule.settings(cfg, cfg.reachMax);
+        const bool reachContextAllowed = flags.mapped && flags.inWorld &&
+            !flags.screenOpen && !flags.worldTransitionActive;
+        bool reachAllowed = reachSettings.enabled && reachContextAllowed;
+        if (reachAllowed && (reachSettings.onlyWhileSprinting || reachSettings.disableInWater)) {
+            if (reachSettings.onlyWhileSprinting) {
+                bool isSprinting = false;
+                if (!view.readSprinting(isSprinting) || !isSprinting) reachAllowed = false;
+            }
+            if (reachAllowed && reachSettings.disableInWater) {
+                bool inWater = false;
+                bool inLava = false;
+                if (!view.readFluidState(inWater, inLava) || inWater || inLava) reachAllowed = false;
             }
         }
+        // Block reach stays at vanilla 4.5; entity reach is the only setting.
+        const double currentEntityRange = cfg.reachEnabled
+            ? g_reachModule.engine().GetReachDistance(reachSettings, reachAllowed)
+            : s_reachOriginalBase121;
         env->CallVoidMethod(g_cachedReachAttrInst, g_dynSetBaseValue, currentEntityRange);
         if (env->ExceptionCheck()) env->ExceptionClear();
-
-        if (g_cachedBlockReachAttrInst) {
-            env->CallVoidMethod(g_cachedBlockReachAttrInst, g_dynSetBaseValue, currentBlockRange);
-            if (env->ExceptionCheck()) env->ExceptionClear();
-        }
+        s_reachApplied121 = cfg.reachEnabled;
     }
+    env->DeleteLocalRef(selfObj);
 }
 
-static void EnsureVelocityJni(JNIEnv* env, jobject selfObj) {
-    if (!env || !selfObj) return;
-    if (g_velocityMethodsResolved) return;
-
-    jclass playerCls = env->GetObjectClass(selfObj);
-    if (!playerCls) return;
-
-    if (!g_getVelocity_121) {
-        const char* names[] = { "getDeltaMovement", "getVelocity", "method_18798", nullptr };
-        const char* sigs[] = { "()Lnet/minecraft/world/phys/Vec3;", "()Lnet/minecraft/class_243;", nullptr };
-        for (int ni = 0; names[ni] && !g_getVelocity_121; ni++) {
-            for (int si = 0; sigs[si] && !g_getVelocity_121; si++) {
-                g_getVelocity_121 = env->GetMethodID(playerCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getVelocity_121 = nullptr; }
-            }
-        }
-    }
-
-    if (!g_setVelocityVec_121) {
-        const char* names[] = { "setDeltaMovement", "setVelocity", "method_18799", nullptr };
-        const char* sigs[] = { "(Lnet/minecraft/world/phys/Vec3;)V", "(Lnet/minecraft/class_243;)V", nullptr };
-        for (int ni = 0; names[ni] && !g_setVelocityVec_121; ni++) {
-            for (int si = 0; sigs[si] && !g_setVelocityVec_121; si++) {
-                g_setVelocityVec_121 = env->GetMethodID(playerCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_setVelocityVec_121 = nullptr; }
-            }
-        }
-    }
-
-    if (!g_setVelocityXYZ_121) {
-        const char* names[] = { "setDeltaMovement", "setVelocity", "method_18800", nullptr };
-        for (int ni = 0; names[ni] && !g_setVelocityXYZ_121; ni++) {
-            g_setVelocityXYZ_121 = env->GetMethodID(playerCls, names[ni], "(DDD)V");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_setVelocityXYZ_121 = nullptr; }
-        }
-    }
-
-    if (!g_hurtTimeField_121) {
-        const char* leNames[] = { "net.minecraft.world.entity.LivingEntity", "net.minecraft.class_1309", nullptr };
-        jclass livingCls = nullptr;
-        for (int i = 0; leNames[i] && !livingCls; i++) {
-            livingCls = LoadClassWithLoader(env, g_gameClassLoader, leNames[i]);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); livingCls = nullptr; }
-        }
-        if (!livingCls) livingCls = playerCls;
-
-        const char* htNames[] = { "hurtTime", "field_6235", "f_20916_", nullptr };
-        for (int i = 0; htNames[i] && !g_hurtTimeField_121; i++) {
-            g_hurtTimeField_121 = env->GetFieldID(livingCls, htNames[i], "I");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_hurtTimeField_121 = nullptr; }
-        }
-
-        if (livingCls != playerCls) env->DeleteLocalRef(livingCls);
-    }
-
-    if (!g_vec3dCtor_121 && g_vec3dClass_121) {
-        g_vec3dCtor_121 = env->GetMethodID(g_vec3dClass_121, "<init>", "(DDD)V");
-        if (env->ExceptionCheck()) { env->ExceptionClear(); g_vec3dCtor_121 = nullptr; }
-    }
-
-    g_velocityMethodsResolved = (g_getVelocity_121 != nullptr) &&
-        (g_setVelocityXYZ_121 != nullptr || (g_setVelocityVec_121 != nullptr && g_vec3dCtor_121 != nullptr)) &&
-        (g_hurtTimeField_121 != nullptr) &&
-        (g_vec3dX_121 != nullptr && g_vec3dY_121 != nullptr && g_vec3dZ_121 != nullptr);
-
-    if (g_velocityMethodsResolved) {
-        static bool s_loggedVelocitySuccess = false;
-        if (!s_loggedVelocitySuccess) {
-            s_loggedVelocitySuccess = true;
-            Log(std::string("EnsureVelocityJni: SUCCESS - getVel=") + (g_getVelocity_121 ? "1" : "0") +
-                " setVelXYZ=" + (g_setVelocityXYZ_121 ? "1" : "0") +
-                " setVelVec=" + (g_setVelocityVec_121 ? "1" : "0") +
-                " hurtTime=" + (g_hurtTimeField_121 ? "1" : "0"));
-        }
-    } else if (!g_loggedVelocityResolveFail_121) {
-        g_loggedVelocityResolveFail_121 = true;
-        Log(std::string("Velocity JNI unresolved: getVel=") + (g_getVelocity_121 ? "1" : "0") +
-            " setVelXYZ=" + (g_setVelocityXYZ_121 ? "1" : "0") +
-            " setVelVec=" + (g_setVelocityVec_121 ? "1" : "0") +
-            " hurtTime=" + (g_hurtTimeField_121 ? "1" : "0") +
-            " vecCtor=" + (g_vec3dCtor_121 ? "1" : "0"));
-    }
-
-    env->DeleteLocalRef(playerCls);
-}
-
-static int s_velocityPendingSamples = 0;
-static double s_velocityPendingHScale = 1.0;
-static double s_velocityPendingVScale = 1.0;
-
-static void UpdateVelocity(JNIEnv* env, const Config& cfg) {
+static void TickVelocityModule121(JNIEnv* env, const Config& cfg) {
     if (!env || !g_mcInstance || !g_playerField_121) return;
+    lc::game::RuntimeFlags flags = ReadFastPollFlags121();
+    flags.mapped = true;
+    lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
 
     jobject selfObj = env->GetObjectField(g_mcInstance, g_playerField_121);
     if (env->ExceptionCheck()) { env->ExceptionClear(); selfObj = nullptr; }
     if (!selfObj) {
-        s_velocityPendingSamples = 0;
+        g_velocityModule.reset(g_bridgeContext, view);
         return;
     }
-
-    EnsureVelocityJni(env, selfObj);
-    if (!g_velocityMethodsResolved) {
-        env->DeleteLocalRef(selfObj);
-        return;
-    }
-
-    int hurtTime = env->GetIntField(selfObj, g_hurtTimeField_121);
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-        env->DeleteLocalRef(selfObj);
-        return;
-    }
-
-    bool newHit = (hurtTime > 0 && hurtTime > g_lastHurtTime_121);
-    if (cfg.velocityEnabled && newHit) {
-        int rv = rand() % 100;
-        bool applyThisHit = (rv < cfg.velocityChance);
-        if (applyThisHit && (cfg.velocityHorizontal != 100 || cfg.velocityVertical != 100)) {
-            s_velocityPendingSamples = 10; // ~50ms window at 5ms cadence (1 Minecraft game tick)
-            s_velocityPendingHScale = (double)cfg.velocityHorizontal / 100.0;
-            s_velocityPendingVScale = (double)cfg.velocityVertical / 100.0;
-        } else {
-            s_velocityPendingSamples = 0;
-        }
-    }
-
-    if (s_velocityPendingSamples > 0 && cfg.velocityEnabled) {
-        jobject velObj = env->CallObjectMethod(selfObj, g_getVelocity_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); velObj = nullptr; }
-        if (velObj) {
-            double vx = env->GetDoubleField(velObj, g_vec3dX_121);
-            double vy = env->GetDoubleField(velObj, g_vec3dY_121);
-            double vz = env->GetDoubleField(velObj, g_vec3dZ_121);
-            if (!env->ExceptionCheck()) {
-                double horizMag = std::sqrt(vx * vx + vz * vz);
-                // Lower threshold to accommodate Netherite armor resistance and glancing hits
-                bool looksLikeKnockback = (horizMag > 0.08 || std::fabs(vy) > 0.10);
-                if (looksLikeKnockback) {
-                    double outX = vx * s_velocityPendingHScale;
-                    double outY = vy * s_velocityPendingVScale;
-                    double outZ = vz * s_velocityPendingHScale;
-
-                    if (g_setVelocityXYZ_121) {
-                        env->CallVoidMethod(selfObj, g_setVelocityXYZ_121, outX, outY, outZ);
-                    } else if (g_setVelocityVec_121 && g_vec3dCtor_121 && g_vec3dClass_121) {
-                        jobject vec = env->NewObject(g_vec3dClass_121, g_vec3dCtor_121, outX, outY, outZ);
-                        if (!env->ExceptionCheck() && vec) {
-                            env->CallVoidMethod(selfObj, g_setVelocityVec_121, vec);
-                            if (env->ExceptionCheck()) env->ExceptionClear();
-                            env->DeleteLocalRef(vec);
-                        } else {
-                            env->ExceptionClear();
-                        }
-                    }
-                    if (env->ExceptionCheck()) env->ExceptionClear();
-
-                    Log("UpdateVelocity: Applied knockback reduction: H=" + std::to_string(s_velocityPendingHScale) +
-                        " V=" + std::to_string(s_velocityPendingVScale) +
-                        " (horiz=" + std::to_string(horizMag) + ", vy=" + std::to_string(vy) + ")");
-                    s_velocityPendingSamples = 0; // Successfully consumed
-                } else {
-                    --s_velocityPendingSamples;
-                }
-            } else {
-                env->ExceptionClear();
-                --s_velocityPendingSamples;
-            }
-            env->DeleteLocalRef(velObj);
-        } else {
-            --s_velocityPendingSamples;
-        }
-    }
-
-    if (hurtTime == 0) {
-        s_velocityPendingSamples = 0;
-    }
-
-    g_lastHurtTime_121 = hurtTime;
-    if (cfg.noHurtCam && hurtTime > 0) {
-        env->SetIntField(selfObj, g_hurtTimeField_121, 0);
-        if (env->ExceptionCheck()) env->ExceptionClear();
-    }
+    if (!g_hurtTimeField_121) EnsureEntityMethods(env, selfObj);
     env->DeleteLocalRef(selfObj);
-}
 
-static jobject GetSpeedBridgeSneakKeyBinding(JNIEnv* env) {
-    if (!env || !g_mcInstance || !g_optionsField_121) return nullptr;
-
-    jobject opts = env->GetObjectField(g_mcInstance, g_optionsField_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); return nullptr; }
-    if (!opts) return nullptr;
-
-    if (!g_speedBridgeSneakKeyField_121) {
-        jclass optsCls = env->GetObjectClass(opts);
-        if (optsCls) {
-            const char* names[] = { "sneakKey", "keyShift", "field_1832", nullptr };
-            const char* sigs[] = {
-                "Lnet/minecraft/client/KeyMapping;",
-                "Lnet/minecraft/client/option/KeyBinding;",
-                "Lnet/minecraft/class_304;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_speedBridgeSneakKeyField_121; ni++) {
-                for (int si = 0; sigs[si] && !g_speedBridgeSneakKeyField_121; si++) {
-                    g_speedBridgeSneakKeyField_121 = env->GetFieldID(optsCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_speedBridgeSneakKeyField_121 = nullptr; }
-                }
-            }
-            env->DeleteLocalRef(optsCls);
-        } else if (env->ExceptionCheck()) {
-            env->ExceptionClear();
-        }
-    }
-
-    jobject key = nullptr;
-    if (g_speedBridgeSneakKeyField_121) {
-        key = env->GetObjectField(opts, g_speedBridgeSneakKeyField_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); key = nullptr; }
-    }
-    env->DeleteLocalRef(opts);
-    return key;
-}
-
-static void EnsureSpeedBridgeKeyMethods(JNIEnv* env, jobject key) {
-    if (!env || !key) return;
-    if (g_speedBridgeKeySetPressed_121 && g_speedBridgeKeyIsPressed_121 &&
-        g_speedBridgeKeyGetBoundKey_121 && g_speedBridgeInputKeyGetCode_121) return;
-
-    jclass keyCls = env->GetObjectClass(key);
-    if (!keyCls) {
-        if (env->ExceptionCheck()) env->ExceptionClear();
-        return;
-    }
-
-    if (!g_speedBridgeKeySetPressed_121) {
-        const char* names[] = { "setDown", "setPressed", "method_23481", nullptr };
-        for (int i = 0; names[i] && !g_speedBridgeKeySetPressed_121; i++) {
-            g_speedBridgeKeySetPressed_121 = env->GetMethodID(keyCls, names[i], "(Z)V");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_speedBridgeKeySetPressed_121 = nullptr; }
-        }
-    }
-
-    if (!g_speedBridgeKeyIsPressed_121) {
-        const char* names[] = { "isDown", "isPressed", "method_1434", nullptr };
-        for (int i = 0; names[i] && !g_speedBridgeKeyIsPressed_121; i++) {
-            g_speedBridgeKeyIsPressed_121 = env->GetMethodID(keyCls, names[i], "()Z");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_speedBridgeKeyIsPressed_121 = nullptr; }
-        }
-    }
-
-    if (!g_speedBridgeKeyGetBoundKey_121) {
-        const char* names[] = { "getKey", "getBoundKey", "method_1429", nullptr };
-        const char* sigs[] = {
-            "()Lcom/mojang/blaze3d/platform/InputConstants$Key;",
-            "()Lnet/minecraft/client/util/InputUtil$Key;",
-            "()Lnet/minecraft/class_3675$class_306;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_speedBridgeKeyGetBoundKey_121; ni++) {
-            for (int si = 0; sigs[si] && !g_speedBridgeKeyGetBoundKey_121; si++) {
-                g_speedBridgeKeyGetBoundKey_121 = env->GetMethodID(keyCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_speedBridgeKeyGetBoundKey_121 = nullptr; }
-            }
-        }
-    }
-
-    if (g_speedBridgeKeyGetBoundKey_121 && !g_speedBridgeInputKeyGetCode_121) {
-        jobject inputKey = env->CallObjectMethod(key, g_speedBridgeKeyGetBoundKey_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); inputKey = nullptr; }
-        if (inputKey) {
-            jclass inputCls = env->GetObjectClass(inputKey);
-            if (inputCls) {
-                const char* names[] = { "getValue", "getCode", "method_1444", nullptr };
-                for (int i = 0; names[i] && !g_speedBridgeInputKeyGetCode_121; i++) {
-                    g_speedBridgeInputKeyGetCode_121 = env->GetMethodID(inputCls, names[i], "()I");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_speedBridgeInputKeyGetCode_121 = nullptr; }
-                }
-                env->DeleteLocalRef(inputCls);
-            } else if (env->ExceptionCheck()) {
-                env->ExceptionClear();
-            }
-            env->DeleteLocalRef(inputKey);
-        }
-    }
-
-    env->DeleteLocalRef(keyCls);
-}
-
-static int GetSpeedBridgeSneakGlfwKeyCode(JNIEnv* env) {
-    jobject key = GetSpeedBridgeSneakKeyBinding(env);
-    if (!key) return -1;
-
-    EnsureSpeedBridgeKeyMethods(env, key);
-    int code = -1;
-    if (g_speedBridgeKeyGetBoundKey_121 && g_speedBridgeInputKeyGetCode_121) {
-        jobject inputKey = env->CallObjectMethod(key, g_speedBridgeKeyGetBoundKey_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); inputKey = nullptr; }
-        if (inputKey) {
-            code = env->CallIntMethod(inputKey, g_speedBridgeInputKeyGetCode_121);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); code = -1; }
-            env->DeleteLocalRef(inputKey);
-        }
-    }
-
-    env->DeleteLocalRef(key);
-    return code;
-}
-
-static bool IsConfiguredSneakPhysicallyDown121(JNIEnv* env) {
-    int keyCode = GetSpeedBridgeSneakGlfwKeyCode(env);
-    if (keyCode >= 0 && glfwGetCurrentContext_fn && glfwGetKey_fn) {
-        void* win = glfwGetCurrentContext_fn();
-        if (win && glfwGetKey_fn(win, keyCode) == GLFW_PRESS) return true;
-    } else if (keyCode >= 0 && g_sdlInputBackend && QuerySdlBoundKeyDown(keyCode) == 1) {
-        return true;
-    }
-
-    return (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-}
-
-static bool SetSpeedBridgeSneakKeyState121(JNIEnv* env, bool pressed) {
-    jobject key = GetSpeedBridgeSneakKeyBinding(env);
-    if (!key) return false;
-
-    EnsureSpeedBridgeKeyMethods(env, key);
-    bool ok = false;
-    if (g_speedBridgeKeySetPressed_121) {
-        env->CallVoidMethod(key, g_speedBridgeKeySetPressed_121, pressed ? JNI_TRUE : JNI_FALSE);
-        ok = !env->ExceptionCheck();
-        if (!ok) env->ExceptionClear();
-    }
-
-    env->DeleteLocalRef(key);
-    return ok;
-}
-
-static void SetSpeedBridgeSneak121(JNIEnv* env, bool pressed) {
-    if (SetSpeedBridgeSneakKeyState121(env, pressed)) {
-        g_speedBridgeManagingSneak_121 = true;
+    g_velocityModule.tick(g_bridgeContext, view, cfg);
+    // Preserve modern No Hurt Cam behavior: the shared Velocity module must see
+    // the hurt edge first, and Jump Reset must have sampled the same hit before
+    // hurtTime is cleared. This matches the legacy bridge guard.
+    const int lastHurt = g_velocityModule.lastHurtTime();
+    if (cfg.noHurtCam && jumpreset::NoHurtCamClearAllowed(
+            lastHurt, cfg.velocityEnabled, lastHurt, cfg.jumpReset,
+            g_jumpResetModule.seenHurt())) {
+        view.writeHurtTime(0);
     }
 }
 
-static void ReleaseSpeedBridgeSneak121(JNIEnv* env) {
-    if (!g_speedBridgeManagingSneak_121) return;
-    if (IsConfiguredSneakPhysicallyDown121(env)) {
-        g_speedBridgeManagingSneak_121 = false;
-        return;
-    }
-
-    SetSpeedBridgeSneakKeyState121(env, false);
-    g_speedBridgeManagingSneak_121 = false;
-}
-
-static void ResetSpeedBridgeMovementTracking121() {
-    g_speedBridgeHaveLastPos_121 = false;
-    g_speedBridgeDirX_121 = 0;
-    g_speedBridgeDirZ_121 = 0;
-    g_speedBridgeWasEdge_121 = false;
-    g_speedBridgeLastEdgeMs_121 = 0;
-}
-
-static jobject GetSprintKeyBinding121(JNIEnv* env) {
-    if (!env || !g_mcInstance || !g_optionsField_121) return nullptr;
-    jobject opts = env->GetObjectField(g_mcInstance, g_optionsField_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); return nullptr; }
-    if (!opts) return nullptr;
-
-    if (!g_sprintKeyField_121) {
-        jclass optsCls = env->GetObjectClass(opts);
-        if (optsCls) {
-            const char* names[] = { "sprintKey", "keySprint", "field_1867", "f_92083_", nullptr };
-            const char* sigs[] = {
-                "Lnet/minecraft/client/KeyMapping;",
-                "Lnet/minecraft/client/option/KeyBinding;",
-                "Lnet/minecraft/class_304;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_sprintKeyField_121; ni++) {
-                for (int si = 0; sigs[si] && !g_sprintKeyField_121; si++) {
-                    g_sprintKeyField_121 = env->GetFieldID(optsCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_sprintKeyField_121 = nullptr; }
-                }
-            }
-            env->DeleteLocalRef(optsCls);
-        } else if (env->ExceptionCheck()) {
-            env->ExceptionClear();
-        }
-    }
-
-    jobject key = nullptr;
-    if (g_sprintKeyField_121) {
-        key = env->GetObjectField(opts, g_sprintKeyField_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); key = nullptr; }
-    }
-    env->DeleteLocalRef(opts);
-    return key;
-}
-
-static void UpdateSpeedBridgeDirection121(double posX, double posZ) {
-    if (!g_speedBridgeHaveLastPos_121) {
-        g_speedBridgeHaveLastPos_121 = true;
-        g_speedBridgeLastPosX_121 = posX;
-        g_speedBridgeLastPosZ_121 = posZ;
-        return;
-    }
-
-    double dx = posX - g_speedBridgeLastPosX_121;
-    double dz = posZ - g_speedBridgeLastPosZ_121;
-    g_speedBridgeLastPosX_121 = posX;
-    g_speedBridgeLastPosZ_121 = posZ;
-
-    const double movementEpsilon = 0.0008;
-    double ax = std::abs(dx);
-    double az = std::abs(dz);
-    if (ax < movementEpsilon && az < movementEpsilon) return;
-
-    int dirX = 0;
-    int dirZ = 0;
-    if (ax >= az * 0.65) dirX = (dx > 0.0) ? 1 : -1;
-    if (az >= ax * 0.65) dirZ = (dz > 0.0) ? 1 : -1;
-    g_speedBridgeDirX_121 = dirX;
-    g_speedBridgeDirZ_121 = dirZ;
-}
-
-static double SpeedBridgeSupportProbeDistance121(const Config& cfg) {
-    // Safety 20..250 → edge probe distance (linear). Lower = sneak later = faster.
-    // Min is 25% faster than the prior 0.12 floor (0.09); max keeps 0.45.
-    double t = ((double)cfg.speedBridgeDelayMs - 20.0) / 230.0;
-    if (t < 0.0) t = 0.0;
-    if (t > 1.0) t = 1.0;
-    return 0.09 + (0.36 * t);
-}
 
 static void EnsureSpeedBridgeBlockProbeJni(JNIEnv* env, jobject worldObj, jobject stateObj) {
     if (!env) return;
@@ -5013,19 +4129,8 @@ static void EnsureSpeedBridgeBlockProbeJni(JNIEnv* env, jobject worldObj, jobjec
     if (worldObj && !g_speedBridgeWorldGetBlockState_121) {
         jclass worldCls = env->GetObjectClass(worldObj);
         if (worldCls) {
-            const char* names[] = { "getBlockState", "method_8320", nullptr };
-            const char* sigs[] = {
-                "(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;",
-                "(Lnet/minecraft/class_2338;)Lnet/minecraft/class_2680;",
-                "(Lnet/minecraft/util/math/BlockPos;)Lnet/minecraft/block/BlockState;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_speedBridgeWorldGetBlockState_121; ni++) {
-                for (int si = 0; sigs[si] && !g_speedBridgeWorldGetBlockState_121; si++) {
-                    g_speedBridgeWorldGetBlockState_121 = env->GetMethodID(worldCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_speedBridgeWorldGetBlockState_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, worldCls, &g_speedBridgeWorldGetBlockState_121,
+                {"getBlockState", "method_8320"}, {"(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;", "(Lnet/minecraft/class_2338;)Lnet/minecraft/class_2680;", "(Lnet/minecraft/util/math/BlockPos;)Lnet/minecraft/block/BlockState;"});
             env->DeleteLocalRef(worldCls);
         } else if (env->ExceptionCheck()) {
             env->ExceptionClear();
@@ -5035,11 +4140,7 @@ static void EnsureSpeedBridgeBlockProbeJni(JNIEnv* env, jobject worldObj, jobjec
     if (stateObj && !g_speedBridgeBlockStateIsAir_121) {
         jclass stateCls = env->GetObjectClass(stateObj);
         if (stateCls) {
-            const char* names[] = { "isAir", "method_26215", nullptr };
-            for (int i = 0; names[i] && !g_speedBridgeBlockStateIsAir_121; i++) {
-                g_speedBridgeBlockStateIsAir_121 = env->GetMethodID(stateCls, names[i], "()Z");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_speedBridgeBlockStateIsAir_121 = nullptr; }
-            }
+            lc::EnsureMethodID(env, stateCls, &g_speedBridgeBlockStateIsAir_121, {"isAir", "method_26215"}, "()Z");
             env->DeleteLocalRef(stateCls);
         } else if (env->ExceptionCheck()) {
             env->ExceptionClear();
@@ -5164,7 +4265,11 @@ static bool GetBlockAt121IsNonAir(JNIEnv* env, int bx, int by, int bz, jobject* 
     if (g_speedBridgeBlockStateIsAir_121) {
         jboolean isAir = env->CallBooleanMethod(state, g_speedBridgeBlockStateIsAir_121);
         if (env->ExceptionCheck()) { env->ExceptionClear(); env->DeleteLocalRef(state); return false; }
-        if (isAir == JNI_TRUE) { env->DeleteLocalRef(state); return false; }
+        if (isAir == JNI_TRUE) {
+            if (outDescId) *outDescId = "minecraft:air";
+            env->DeleteLocalRef(state);
+            return false;
+        }
     }
 
     EnsureChestStateDetectionCaches(env, nullptr);
@@ -5203,19 +4308,8 @@ static void EnsurePixelPartyJni(JNIEnv* env) {
         }
     }
     if (g_blockItemClass_121 && !g_blockItemGetBlock_121) {
-        const char* names[] = { "getBlock", "method_7711", nullptr };
-        const char* sigs[] = {
-            "()Lnet/minecraft/world/level/block/Block;",
-            "()Lnet/minecraft/class_2248;",
-            "()Lnet/minecraft/block/Block;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_blockItemGetBlock_121; ni++) {
-            for (int si = 0; sigs[si] && !g_blockItemGetBlock_121; si++) {
-                g_blockItemGetBlock_121 = env->GetMethodID(g_blockItemClass_121, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockItemGetBlock_121 = nullptr; }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, g_blockItemClass_121, &g_blockItemGetBlock_121,
+            {"getBlock", "method_7711"}, {"()Lnet/minecraft/world/level/block/Block;", "()Lnet/minecraft/class_2248;", "()Lnet/minecraft/block/Block;"});
         if (!g_blockItemGetBlock_121 && g_blockClass_121) {
             g_blockItemGetBlock_121 = FindZeroArgMethodReturningClass(env, g_blockItemClass_121, g_blockClass_121, nullptr, nullptr, "()Ljava/lang/Object;");
         }
@@ -5243,16 +4337,8 @@ static bool ResolveHeldTerracottaBlock(JNIEnv* env, jobject player,
     static jmethodID s_getMainHand = nullptr;
     jclass plCls = env->GetObjectClass(player);
     if (!plCls) return false;
-    if (!s_getMainHand) {
-        const char* names[] = { "getMainHandItem", "getMainHandStack", "method_6047", nullptr };
-        const char* sigs[] = { "()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;", nullptr };
-        for (int ni = 0; names[ni] && !s_getMainHand; ni++) {
-            for (int si = 0; sigs[si] && !s_getMainHand; si++) {
-                s_getMainHand = env->GetMethodID(plCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); s_getMainHand = nullptr; }
-            }
-        }
-    }
+    lc::EnsureMethodIDAnySig(env, plCls, &s_getMainHand,
+        {"getMainHandItem", "getMainHandStack", "method_6047"}, {"()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;"});
     env->DeleteLocalRef(plCls);
     if (!s_getMainHand) return false;
 
@@ -5265,20 +4351,8 @@ static bool ResolveHeldTerracottaBlock(JNIEnv* env, jobject player,
     static jmethodID s_getItem = nullptr;
     jclass stCls = env->GetObjectClass(stackObj);
     if (stCls) {
-        if (!s_getItem) {
-            const char* names[] = { "getItem", "method_7909", nullptr };
-            const char* sigs[] = {
-                "()Lnet/minecraft/world/item/Item;",
-                "()Lnet/minecraft/class_1792;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !s_getItem; ni++) {
-                for (int si = 0; sigs[si] && !s_getItem; si++) {
-                    s_getItem = env->GetMethodID(stCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); s_getItem = nullptr; }
-                }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, stCls, &s_getItem,
+            {"getItem", "method_7909"}, {"()Lnet/minecraft/world/item/Item;", "()Lnet/minecraft/class_1792;"});
         env->DeleteLocalRef(stCls);
     }
     if (!s_getItem) { env->DeleteLocalRef(stackObj); return false; }
@@ -5324,8 +4398,9 @@ static bool BlocksMatch121(JNIEnv* env, jobject heldBlock, const std::string& he
 
 static void UpdatePixelPartyAssist(JNIEnv* env, const Config& cfg) {
     DWORD now = GetTickCount();
-    if (now - g_lastPixelPartyUpdateMs < 100) return;
+    if (now - g_lastPixelPartyUpdateMs < lc::kPixelPartyScanIntervalMs) return;
     g_lastPixelPartyUpdateMs = now;
+    RefreshSilentAuraMouseSensitivity(env);
 
     PixelPartySnap121 snap;
     snap.active = true;
@@ -5459,1146 +4534,877 @@ static void UpdatePixelPartyAssist(JNIEnv* env, const Config& cfg) {
     g_pixelPartySnap = snap;
 }
 
-static bool IsSpeedBridgeEdgeUnsupported121(JNIEnv* env, const Config& cfg, double posX, double posY, double posZ) {
-    if (g_speedBridgeDirX_121 == 0 && g_speedBridgeDirZ_121 == 0) {
-        g_speedBridgeWasEdge_121 = false;
+
+
+// ── Display-side health (Closest Player / Nametags) ─────────────────────────
+// The entity hp field stays raw for combat/target logic; these helpers only read
+// the public display health from the below-name objective or the player's
+// scoreboard team/display label.
+static jclass g_displayHealthScoreboardClass121 = nullptr;
+static jclass g_displayHealthDisplaySlotClass121 = nullptr;
+static jobject g_displayHealthBelowNameSlot121 = nullptr;
+static jobject g_displayHealthListSlot121 = nullptr;
+static jobject g_displayHealthSidebarSlot121 = nullptr;
+static jmethodID g_displayHealthWorldGetScoreboard121 = nullptr;
+static jmethodID g_displayHealthGetObjective121 = nullptr;
+static jmethodID g_displayHealthGetObjectiveName121 = nullptr;
+static jmethodID g_displayHealthGetObjectiveCriteria121 = nullptr;
+static jmethodID g_displayHealthGetObjectiveDisplayName121 = nullptr;
+static jmethodID g_displayHealthGetCriteriaName121 = nullptr;
+static jmethodID g_displayHealthGetPlayerScoreInfo121 = nullptr;
+static jmethodID g_displayHealthScoreInfoValue121 = nullptr;
+static jmethodID g_displayHealthEntityGetDisplayName121 = nullptr;
+static jmethodID g_displayHealthEntityGetCustomName121 = nullptr;
+static jmethodID g_displayHealthEntityGetPassengers121 = nullptr;
+static jmethodID g_displayHealthTextDisplayGetText121 = nullptr;
+static jmethodID g_displayHealthPlayerInfoGetTabDisplayName121 = nullptr;
+static jmethodID g_displayHealthWorldGetEntities121 = nullptr;
+static jmethodID g_displayHealthListSize121 = nullptr;
+static jmethodID g_displayHealthListGet121 = nullptr;
+static jmethodID g_displayHealthIterableIter121 = nullptr;
+static jmethodID g_displayHealthIterHasNext121 = nullptr;
+static jmethodID g_displayHealthIterNext121 = nullptr;
+static jclass g_displayHealthArmorStandClass121 = nullptr;
+static jclass g_displayHealthTextDisplayClass121 = nullptr;
+static jclass g_displayHealthAreaEffectCloudClass121 = nullptr;
+static DWORD g_displayHealthHologramResolveMs121 = 0;
+static DWORD g_displayHealthHoloNextMs121 = 0;
+static DWORD g_displayHealthNextResolveMs121 = 0;
+static Mutex g_displayHealthStateMutex121;
+static aoko::display_health::RawHealthTrust g_rawHealthTrust121;
+static std::string g_displayHealthLastSlotSummary121;
+static DWORD g_displayHealthMissLogMs121 = 0;
+
+struct DisplayHealthHologram121 {
+    double x, y, z;
+    std::string text;
+};
+static std::vector<DisplayHealthHologram121> g_displayHealthHoloCache121;
+
+static void ResetDisplayHealthRuntimeState121() {
+    LockGuard lk(g_displayHealthStateMutex121);
+    g_rawHealthTrust121.reset();
+    g_displayHealthHoloCache121.clear();
+    g_displayHealthHoloNextMs121 = 0;
+    g_displayHealthLastSlotSummary121.clear();
+    g_displayHealthMissLogMs121 = 0;
+}
+
+static jclass LoadDisplayHealthClass121(JNIEnv* env, const char* const* names) {
+    if (!env || !names) return nullptr;
+    for (int i = 0; names[i]; ++i) {
+        jclass c = nullptr;
+        if (g_gameClassLoader) c = LoadClassWithLoader(env, g_gameClassLoader, names[i]);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); c = nullptr; }
+        if (!c) {
+            std::string alt = names[i];
+            std::replace(alt.begin(), alt.end(), '.', '/');
+            c = env->FindClass(alt.c_str());
+            if (env->ExceptionCheck()) { env->ExceptionClear(); c = nullptr; }
+        }
+        if (c) return c;
+    }
+    return nullptr;
+}
+
+static bool EnsureDisplayHealthMappings121(JNIEnv* env, jobject worldObj) {
+    if (!env || !worldObj) return false;
+    const DWORD now = GetTickCount();
+    if (g_displayHealthNextResolveMs121 != 0 &&
+        static_cast<LONG>(now - g_displayHealthNextResolveMs121) < 0) {
         return false;
     }
-
-    double probe = SpeedBridgeSupportProbeDistance121(cfg);
-    double sx = posX + (double)g_speedBridgeDirX_121 * probe;
-    double sz = posZ + (double)g_speedBridgeDirZ_121 * probe;
-    double sy = posY - 0.05;
-    bool atEdge = !IsSolidBlockAt121(env, sx, sy, sz);
-
-    // Hysteresis: once at the edge, hold sneak for a short grace period so a
-    // single noisy probe cannot unshift the player into the void. Kept well
-    // below the ~130-210ms solid-probe windows of a normal bridge cycle so the
-    // hold can never latch sneak on for the whole run.
-    DWORD nowMs = GetTickCount();
-    const DWORD edgeHoldMs = 40;
-    if (atEdge) {
-        g_speedBridgeWasEdge_121 = true;
-        g_speedBridgeLastEdgeMs_121 = nowMs;
-        return true;
-    }
-    if (g_speedBridgeWasEdge_121 && (nowMs - g_speedBridgeLastEdgeMs_121) < edgeHoldMs) {
-        return true;
-    }
-    g_speedBridgeWasEdge_121 = false;
-    return false;
-}
-
-static void UpdateSpeedBridge(JNIEnv* env, const Config& cfg, bool inWorldNow) {
-    bool guiOpen = false;
-    bool breakingBlock = false;
-    bool holdingBlock = false;
-    {
-        LockGuard lk(g_jniStateMtx);
-        guiOpen = g_jniGuiOpen;
-        breakingBlock = g_jniBreakingBlock;
-        holdingBlock = g_jniHoldingBlock;
-    }
-
-    bool shouldRun = cfg.speedBridge && inWorldNow && !guiOpen;
-    if (shouldRun && cfg.speedBridgeBlockOnly && !holdingBlock) shouldRun = false;
-    if (shouldRun && cfg.speedBridgeHoldingShiftOnly && !IsConfiguredSneakPhysicallyDown121(env)) shouldRun = false;
-
-    if (!shouldRun || !env || !g_mcInstance) {
-        ResetSpeedBridgeMovementTracking121();
-        ReleaseSpeedBridgeSneak121(env);
-        return;
-    }
-
-    EnsureClosestPlayerCaches(env);
-    if (!g_playerField_121 || !g_worldField_121) {
-        ResetSpeedBridgeMovementTracking121();
-        ReleaseSpeedBridgeSneak121(env);
-        return;
-    }
-
-    jobject selfObj = env->GetObjectField(g_mcInstance, g_playerField_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); selfObj = nullptr; }
-    if (!selfObj) {
-        ResetSpeedBridgeMovementTracking121();
-        ReleaseSpeedBridgeSneak121(env);
-        return;
-    }
-
-    EnsureEntityMethods(env, selfObj);
-    if (!g_getX_121 || !g_getY_121 || !g_getZ_121 || !g_getPitch_121) {
-        env->DeleteLocalRef(selfObj);
-        ResetSpeedBridgeMovementTracking121();
-        ReleaseSpeedBridgeSneak121(env);
-        return;
-    }
-
-    double posX = CallDoubleNoArgs(env, selfObj, g_getX_121);
-    double posY = CallDoubleNoArgs(env, selfObj, g_getY_121);
-    double posZ = CallDoubleNoArgs(env, selfObj, g_getZ_121);
-    float pitch = CallFloatNoArgs(env, selfObj, g_getPitch_121);
-    // Fail open: g_isOnGround_121 is optional; an unavailable mapping assumes
-    // grounded instead of disabling the module.
-    jboolean onGround = JNI_TRUE;
-    if (g_isOnGround_121) {
-        onGround = env->CallBooleanMethod(selfObj, g_isOnGround_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); onGround = JNI_TRUE; }
-    }
-    env->DeleteLocalRef(selfObj);
-
-    if (!std::isfinite(posX) || !std::isfinite(posY) || !std::isfinite(posZ) || !std::isfinite(pitch)) {
-        ResetSpeedBridgeMovementTracking121();
-        ReleaseSpeedBridgeSneak121(env);
-        return;
-    }
-
-    if (cfg.speedBridgeLookingDownOnly && pitch < 60.0f) {
-        ResetSpeedBridgeMovementTracking121();
-        ReleaseSpeedBridgeSneak121(env);
-        return;
-    }
-
-    // While airborne the edge probe is unreliable: keep tracking direction but
-    // leave the sneak key untouched; the probe resumes on landing. Releasing
-    // here would risk landing unsneaked past an edge.
-    if (onGround != JNI_TRUE) {
-        UpdateSpeedBridgeDirection121(posX, posZ);
-        return;
-    }
-
-    UpdateSpeedBridgeDirection121(posX, posZ);
-    bool shouldSneak = IsSpeedBridgeEdgeUnsupported121(env, cfg, posX, posY, posZ);
-    SetSpeedBridgeSneak121(env, shouldSneak);
-
-    static bool s_loggedSpeedBridgeSneak121 = false;
-    static bool s_haveLoggedSpeedBridgeState121 = false;
-    if (!s_haveLoggedSpeedBridgeState121 || shouldSneak != s_loggedSpeedBridgeSneak121) {
-        s_haveLoggedSpeedBridgeState121 = true;
-        s_loggedSpeedBridgeSneak121 = shouldSneak;
-        Log(std::string("SpeedBridge: sneak=") + (shouldSneak ? "1" : "0"));
-    }
-}
-
-// ===================== AUTOTOTEM JNI RESOLUTION =====================
-static void EnsureAutoTotemJni(JNIEnv* env) {
-    if (!env || g_autoTotemMethodsResolved) return;
-
-    static bool s_methodListDumped_261 = false;
-
-    // Resolve MultiPlayerGameMode.handleContainerClick (or variants)
-    if (!g_handleContainerInput_121) {
-        // Try to get the runtime gameMode field class instead of loading by name
-        if (g_mcInstance) {
-            jclass mcCls = env->GetObjectClass(g_mcInstance);
-            if (mcCls && !env->ExceptionCheck()) {
-                // Try field names for the game mode
-                const char* gmFieldNames[] = { "gameMode", "f_91078_", "field_1761", nullptr };
-                const char* gmSigs[] = {
-                    "Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;",
-                    "Lnet/minecraft/class_636;",
-                    nullptr
-                };
-                jfieldID gmFid = nullptr;
-                const char* gmFoundName = nullptr;
-                const char* gmFoundSig = nullptr;
-                for (int ni = 0; gmFieldNames[ni] && !gmFid; ni++) {
-                    for (int si = 0; gmSigs[si] && !gmFid; si++) {
-                        gmFid = env->GetFieldID(mcCls, gmFieldNames[ni], gmSigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); gmFid = nullptr; }
-                        if (gmFid) { gmFoundName = gmFieldNames[ni]; gmFoundSig = gmSigs[si]; }
-                    }
-                }
-                Log(std::string("AutoTotem: gameMode field=") + (gmFid ? (std::string(gmFoundName) + "/" + gmFoundSig) : "NOT FOUND"));
-                if (gmFid) {
-                    jobject gameModeObj = env->GetObjectField(g_mcInstance, gmFid);
-                    if (gameModeObj && !env->ExceptionCheck()) {
-                        jclass modeCls = env->GetObjectClass(gameModeObj);
-                        if (modeCls && !env->ExceptionCheck()) {
-                            std::string modeClassName = GetClassNameFromClass(env, modeCls);
-                            Log(std::string("AutoTotem: gameMode class=") + modeClassName);
-                            
-                            // Dump ALL declared methods to log (once)
-                            if (!s_methodListDumped_261) {
-                                s_methodListDumped_261 = true;
-                                Log("AutoTotem: dumping ALL declared methods on " + modeClassName);
-                                
-                                // Use Java reflection: modeCls.getDeclaredMethods()
-                                jclass clsClass = env->FindClass("java/lang/Class");
-                                if (clsClass && !env->ExceptionCheck()) {
-                                    jmethodID getDeclaredMethods = env->GetMethodID(clsClass, "getDeclaredMethods", "()[Ljava/lang/reflect/Method;");
-                                    if (!env->ExceptionCheck() && getDeclaredMethods) {
-                                        jobjectArray methods = (jobjectArray)env->CallObjectMethod(modeCls, getDeclaredMethods);
-                                        if (!env->ExceptionCheck() && methods) {
-                                            jclass methodClass = env->FindClass("java/lang/reflect/Method");
-                                            jmethodID getName = methodClass ? env->GetMethodID(methodClass, "getName", "()Ljava/lang/String;") : nullptr;
-                                            jmethodID toGenericString = methodClass ? env->GetMethodID(methodClass, "toGenericString", "()Ljava/lang/String;") : nullptr;
-                                            jint count = env->GetArrayLength(methods);
-                                            Log("AutoTotem: found " + std::to_string(count) + " methods (logging those with 'click','slot','container','input','item' in name)");
-                                            for (jint k = 0; k < count; k++) {
-                                                jobject methodObj = env->GetObjectArrayElement(methods, k);
-                                                if (methodObj && toGenericString) {
-                                                    jstring jSig = (jstring)env->CallObjectMethod(methodObj, toGenericString);
-                                                    if (!env->ExceptionCheck() && jSig) {
-                                                        const char* cs = env->GetStringUTFChars(jSig, nullptr);
-                                                        if (cs) {
-                                                            std::string fullSig(cs);
-                                                            std::string lower = fullSig;
-                                                            for (auto& c : lower) c = (char)std::tolower((unsigned char)c);
-                                                            if (lower.find("click") != std::string::npos ||
-                                                                lower.find("slot") != std::string::npos ||
-                                                                lower.find("container") != std::string::npos ||
-                                                                lower.find("input") != std::string::npos ||
-                                                                lower.find("item") != std::string::npos ||
-                                                                lower.find("pick") != std::string::npos ||
-                                                                lower.find("swap") != std::string::npos) {
-                                                                Log("  AUTO-TOTEM-METHOD: " + fullSig);
-                                                            }
-                                                            env->ReleaseStringUTFChars(jSig, cs);
-                                                        }
-                                                        env->DeleteLocalRef(jSig);
-                                                    } else { env->ExceptionClear(); }
-                                                    env->DeleteLocalRef(methodObj);
-                                                }
-                                            }
-                                            if (methodClass) env->DeleteLocalRef(methodClass);
-                                        } else { env->ExceptionClear(); }
-                                    } else { env->ExceptionClear(); }
-                                    env->DeleteLocalRef(clsClass);
-                                } else { env->ExceptionClear(); }
-                            }
-
-                            const char* methodNames[] = {
-                                "handleContainerClick", "handleContainerInput",
-                                "method_2906", "method_2907", "handleClick",
-                                "handleInventoryInteraction", "handleSlotClick", nullptr
-                            };
-                            const char* clickSigs[] = {
-                                "(IIILnet/minecraft/world/inventory/ContainerInput;Lnet/minecraft/world/entity/player/Player;)V",
-                                "(IIILnet/minecraft/world/inventory/ClickAction;Lnet/minecraft/world/entity/player/Player;)V",
-                                "(IIILnet/minecraft/world/inventory/ClickType;Lnet/minecraft/world/entity/player/Player;)V",
-                                "(IIILnet/minecraft/class_1713;Lnet/minecraft/class_1657;)V",
-                                "(IIILnet/minecraft/class_1713;Lnet/minecraft/class_1309;)V",
-                                "()V",
-                                nullptr
-                            };
-                            const char* foundMethodName = nullptr;
-                            for (int ni = 0; methodNames[ni] && !g_handleContainerInput_121; ni++) {
-                                for (int si = 0; clickSigs[si] && !g_handleContainerInput_121; si++) {
-                                    g_handleContainerInput_121 = env->GetMethodID(modeCls, methodNames[ni], clickSigs[si]);
-                                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_handleContainerInput_121 = nullptr; }
-                                    if (g_handleContainerInput_121) foundMethodName = methodNames[ni];
-                                }
-                            }
-                            Log(std::string("AutoTotem: handleContainerClick method=") + (g_handleContainerInput_121 ? foundMethodName : "NOT FOUND on ") + modeClassName);
-                            env->DeleteLocalRef(modeCls);
-                        } else { env->ExceptionClear(); }
-                        env->DeleteLocalRef(gameModeObj);
-                    } else { env->ExceptionClear(); }
-                }
-                env->DeleteLocalRef(mcCls);
-            } else { env->ExceptionClear(); }
+    if (!g_displayHealthScoreboardClass121) {
+        const char* names[] = {
+            "net.minecraft.class_269",
+            "net.minecraft.scoreboard.Scoreboard",
+            "net.minecraft.world.scores.Scoreboard",
+            "eyg",
+            nullptr
+        };
+        jclass c = LoadDisplayHealthClass121(env, names);
+        if (c) {
+            g_displayHealthScoreboardClass121 = (jclass)env->NewGlobalRef(c);
+            env->DeleteLocalRef(c);
         }
-
-        // Fallback: try loading by known class names
-        if (!g_handleContainerInput_121) {
-            const char* modeNames[] = {
-                "net.minecraft.client.multiplayer.MultiPlayerGameMode",
-                "net.minecraft.client.SingleplayerGameMode",
-                "net.minecraft.client.multiplayer.ClientPackSource",
-                "net.minecraft.class_636",
+    }
+    if (!g_displayHealthDisplaySlotClass121) {
+        const char* names[] = {
+            "net.minecraft.class_8646",
+            "net.minecraft.scoreboard.ScoreboardDisplaySlot",
+            "net.minecraft.scoreboard.DisplaySlot",
+            "net.minecraft.world.scores.DisplaySlot",
+            "exx",
+            nullptr
+        };
+        jclass c = LoadDisplayHealthClass121(env, names);
+        if (c) {
+            g_displayHealthDisplaySlotClass121 = (jclass)env->NewGlobalRef(c);
+            env->DeleteLocalRef(c);
+        }
+    }
+    if ((!g_displayHealthBelowNameSlot121 || !g_displayHealthListSlot121 || !g_displayHealthSidebarSlot121) &&
+        g_displayHealthDisplaySlotClass121) {
+        if (!g_displayHealthBelowNameSlot121) {
+            jfieldID field = nullptr;
+            lc::EnsureStaticFieldIDAnySig(env, g_displayHealthDisplaySlotClass121, &field,
+                {"BELOW_NAME", "c"},
+                {"Lnet/minecraft/class_8646;",
+                 "Lnet/minecraft/scoreboard/ScoreboardDisplaySlot;",
+                 "Lnet/minecraft/world/scores/DisplaySlot;",
+                 "Lexx;"});
+            if (field) {
+                jobject slot = env->GetStaticObjectField(g_displayHealthDisplaySlotClass121, field);
+                if (env->ExceptionCheck()) { env->ExceptionClear(); slot = nullptr; }
+                if (slot) {
+                    g_displayHealthBelowNameSlot121 = env->NewGlobalRef(slot);
+                    env->DeleteLocalRef(slot);
+                }
+            }
+        }
+        if (!g_displayHealthSidebarSlot121) {
+            jfieldID field = nullptr;
+            lc::EnsureStaticFieldIDAnySig(env, g_displayHealthDisplaySlotClass121, &field,
+                {"SIDEBAR", "b"},
+                {"Lnet/minecraft/class_8646;",
+                 "Lnet/minecraft/scoreboard/ScoreboardDisplaySlot;",
+                 "Lnet/minecraft/world/scores/DisplaySlot;",
+                 "Lexx;"});
+            if (field) {
+                jobject slot = env->GetStaticObjectField(g_displayHealthDisplaySlotClass121, field);
+                if (env->ExceptionCheck()) { env->ExceptionClear(); slot = nullptr; }
+                if (slot) {
+                    g_displayHealthSidebarSlot121 = env->NewGlobalRef(slot);
+                    env->DeleteLocalRef(slot);
+                }
+            }
+        }
+        if (!g_displayHealthBelowNameSlot121 || !g_displayHealthListSlot121 || !g_displayHealthSidebarSlot121) {
+            const char* valueSigs[] = {
+                "()[Lnet/minecraft/class_8646;",
+                "()[Lnet/minecraft/scoreboard/ScoreboardDisplaySlot;",
+                "()[Lnet/minecraft/world/scores/DisplaySlot;",
+                "()[Lexx;",
                 nullptr
             };
-            jclass modeCls = nullptr;
-            for (int i = 0; modeNames[i] && !modeCls; i++) {
-                modeCls = LoadClassWithLoader(env, g_gameClassLoader, modeNames[i]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); modeCls = nullptr; }
+            jmethodID valuesMid = nullptr;
+            for (int i = 0; valueSigs[i] && !valuesMid; ++i) {
+                valuesMid = lc::StaticMethodID(env, g_displayHealthDisplaySlotClass121, "values", valueSigs[i]);
             }
-            if (modeCls) {
-                const char* methodNames[] = {
-                    "handleContainerClick", "handleContainerInput",
-                    "method_2906", "method_2907", "handleClick", nullptr
-                };
-                const char* clickSigs[] = {
-                    "(IIILnet/minecraft/world/inventory/ContainerInput;Lnet/minecraft/world/entity/player/Player;)V",
-                    "(IIILnet/minecraft/world/inventory/ClickAction;Lnet/minecraft/world/entity/player/Player;)V",
-                    "(IIILnet/minecraft/world/inventory/ClickType;Lnet/minecraft/world/entity/player/Player;)V",
-                    "(IIILnet/minecraft/class_1713;Lnet/minecraft/class_1657;)V",
-                    "(IIILnet/minecraft/class_1713;Lnet/minecraft/class_1309;)V",
-                    nullptr
-                };
-                for (int ni = 0; methodNames[ni] && !g_handleContainerInput_121; ni++) {
-                    for (int si = 0; clickSigs[si] && !g_handleContainerInput_121; si++) {
-                        g_handleContainerInput_121 = env->GetMethodID(modeCls, methodNames[ni], clickSigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_handleContainerInput_121 = nullptr; }
+            if (valuesMid) {
+                jobjectArray values = (jobjectArray)env->CallStaticObjectMethod(
+                    g_displayHealthDisplaySlotClass121, valuesMid);
+                if (env->ExceptionCheck()) { env->ExceptionClear(); values = nullptr; }
+                if (values) {
+                    const jsize len = env->GetArrayLength(values);
+                    if (len > 0 && !g_displayHealthListSlot121) {
+                        jobject slot = env->GetObjectArrayElement(values, 0);
+                        if (slot) {
+                            g_displayHealthListSlot121 = env->NewGlobalRef(slot);
+                            env->DeleteLocalRef(slot);
+                        }
                     }
-                }
-                env->DeleteLocalRef(modeCls);
-            }
-        }
-    }
-
-    // Resolve Player.getInventory() -> Inventory
-    if (!g_getInventory_121 && g_playerEntityClass_121) {
-        const char* names[] = { "getInventory", "method_31548", nullptr };
-        const char* sigs[] = {
-            "()Lnet/minecraft/class_1661;",
-            "()Lnet/minecraft/world/entity/player/Inventory;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_getInventory_121; ni++) {
-            for (int si = 0; sigs[si] && !g_getInventory_121; si++) {
-                g_getInventory_121 = env->GetMethodID(g_playerEntityClass_121, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getInventory_121 = nullptr; }
-            }
-        }
-    }
-
-    // Resolve Inventory methods
-    if (!g_inventoryGetItem_121 || !g_inventoryGetContainerSize_121) {
-        const char* invNames[] = {
-            "net.minecraft.class_1661",
-            "net.minecraft.world.entity.player.Inventory",
-            "net.minecraft.world.entity.inventory.Inventory",
-            nullptr
-        };
-        jclass invCls = nullptr;
-        for (int i = 0; invNames[i] && !invCls; i++) {
-            invCls = LoadClassWithLoader(env, g_gameClassLoader, invNames[i]);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); invCls = nullptr; }
-        }
-        if (invCls) {
-            if (!g_inventoryGetItem_121) {
-                const char* names[] = { "getItem", "method_5438", nullptr };
-                const char* sigs[] = { "(I)Lnet/minecraft/class_1799;", "(I)Lnet/minecraft/world/item/ItemStack;", nullptr };
-                for (int ni = 0; names[ni] && !g_inventoryGetItem_121; ni++) {
-                    for (int si = 0; sigs[si] && !g_inventoryGetItem_121; si++) {
-                        g_inventoryGetItem_121 = env->GetMethodID(invCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_inventoryGetItem_121 = nullptr; }
+                    if (len > 1 && !g_displayHealthSidebarSlot121) {
+                        jobject slot = env->GetObjectArrayElement(values, 1);
+                        if (slot) {
+                            g_displayHealthSidebarSlot121 = env->NewGlobalRef(slot);
+                            env->DeleteLocalRef(slot);
+                        }
                     }
-                }
-            }
-            if (!g_inventoryGetContainerSize_121) {
-                const char* names[] = { "getContainerSize", "method_5439", nullptr };
-                for (int i = 0; names[i] && !g_inventoryGetContainerSize_121; i++) {
-                    g_inventoryGetContainerSize_121 = env->GetMethodID(invCls, names[i], "()I");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_inventoryGetContainerSize_121 = nullptr; }
-                }
-            }
-            env->DeleteLocalRef(invCls);
-        }
-    }
-
-    // Resolve ItemStack.getItem() and ItemStack.is(Item)
-    if (!g_itemStackGetItem_121) {
-        const char* stackNames[] = {
-            "net.minecraft.class_1799",
-            "net.minecraft.world.item.ItemStack",
-            nullptr
-        };
-        jclass stackCls = nullptr;
-        for (int i = 0; stackNames[i] && !stackCls; i++) {
-            stackCls = LoadClassWithLoader(env, g_gameClassLoader, stackNames[i]);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); stackCls = nullptr; }
-        }
-        if (stackCls) {
-            const char* names[] = { "getItem", "method_7909", nullptr };
-            const char* sigs[] = {
-                "()Lnet/minecraft/class_1792;",
-                "()Lnet/minecraft/world/item/Item;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_itemStackGetItem_121; ni++) {
-                for (int si = 0; sigs[si] && !g_itemStackGetItem_121; si++) {
-                    g_itemStackGetItem_121 = env->GetMethodID(stackCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetItem_121 = nullptr; }
-                }
-            }
-            env->DeleteLocalRef(stackCls);
-        }
-    }
-
-    // Resolve Items.TOTEM_OF_UNDYING
-    if (!g_totemOfUndyingField_121) {
-        const char* itemsNames[] = {
-            "net.minecraft.class_1802",
-            "net.minecraft.world.item.Items",
-            nullptr
-        };
-        for (int i = 0; itemsNames[i] && !g_itemsClass_121; i++) {
-            g_itemsClass_121 = LoadClassWithLoader(env, g_gameClassLoader, itemsNames[i]);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemsClass_121 = nullptr; }
-            if (g_itemsClass_121) {
-                g_itemsClass_121 = (jclass)env->NewGlobalRef(g_itemsClass_121);
-            }
-        }
-        if (g_itemsClass_121) {
-            const char* fieldNames[] = { "TOTEM_OF_UNDYING", "f_42577_", nullptr };
-            const char* sigs[] = {
-                "Lnet/minecraft/class_1792;",
-                "Lnet/minecraft/world/item/Item;",
-                nullptr
-            };
-            for (int ni = 0; fieldNames[ni] && !g_totemOfUndyingField_121; ni++) {
-                for (int si = 0; sigs[si] && !g_totemOfUndyingField_121; si++) {
-                    g_totemOfUndyingField_121 = env->GetStaticFieldID(g_itemsClass_121, fieldNames[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_totemOfUndyingField_121 = nullptr; }
-                }
-            }
-        }
-    }
-
-    // Resolve LivingEntity health methods
-    if (!g_getHealth_121 || !g_getAbsorptionAmount_121) {
-        const char* leNames[] = {
-            "net.minecraft.class_1309",
-            "net.minecraft.world.entity.LivingEntity",
-            nullptr
-        };
-        jclass leCls = nullptr;
-        for (int i = 0; leNames[i] && !leCls; i++) {
-            leCls = LoadClassWithLoader(env, g_gameClassLoader, leNames[i]);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); leCls = nullptr; }
-        }
-        if (leCls) {
-            if (!g_getHealth_121) {
-                const char* names[] = { "getHealth", "method_6032", nullptr };
-                g_getHealth_121 = env->GetMethodID(leCls, names[0], "()F");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getHealth_121 = nullptr; }
-                if (!g_getHealth_121) {
-                    g_getHealth_121 = env->GetMethodID(leCls, names[1], "()F");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_getHealth_121 = nullptr; }
-                }
-            }
-            if (!g_getAbsorptionAmount_121) {
-                const char* names[] = { "getAbsorptionAmount", "method_6067", nullptr };
-                g_getAbsorptionAmount_121 = env->GetMethodID(leCls, names[0], "()F");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getAbsorptionAmount_121 = nullptr; }
-                if (!g_getAbsorptionAmount_121) {
-                    g_getAbsorptionAmount_121 = env->GetMethodID(leCls, names[1], "()F");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_getAbsorptionAmount_121 = nullptr; }
-                }
-            }
-            env->DeleteLocalRef(leCls);
-        }
-    }
-
-    // Resolve Player offhand/chest slot/fallFlying
-    if (!g_getOffhandItem_121 || !g_getItemBySlot_121 || !g_isFallFlying_121) {
-        jclass playerCls = g_playerEntityClass_121;
-        if (!playerCls && g_mcInstance && g_playerField_121) {
-            jobject p = env->GetObjectField(g_mcInstance, g_playerField_121);
-            if (p) { playerCls = env->GetObjectClass(p); env->DeleteLocalRef(p); }
-        }
-        if (playerCls) {
-            if (!g_getOffhandItem_121) {
-                const char* names[] = { "getOffhandItem", "method_6079", nullptr };
-                const char* sigs[] = {
-                    "()Lnet/minecraft/class_1799;",
-                    "()Lnet/minecraft/world/item/ItemStack;",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_getOffhandItem_121; ni++) {
-                    for (int si = 0; sigs[si] && !g_getOffhandItem_121; si++) {
-                        g_getOffhandItem_121 = env->GetMethodID(playerCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_getOffhandItem_121 = nullptr; }
+                    if (len > 2 && !g_displayHealthBelowNameSlot121) {
+                        jobject slot = env->GetObjectArrayElement(values, 2);
+                        if (slot) {
+                            g_displayHealthBelowNameSlot121 = env->NewGlobalRef(slot);
+                            env->DeleteLocalRef(slot);
+                        }
                     }
-                }
-            }
-            if (!g_getItemBySlot_121) {
-                const char* names[] = { "getItemBySlot", "method_6112", nullptr };
-                const char* sigs[] = {
-                    "(Lnet/minecraft/class_1304;)Lnet/minecraft/class_1799;",
-                    "(Lnet/minecraft/world/entity/EquipmentSlot;)Lnet/minecraft/world/item/ItemStack;",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_getItemBySlot_121; ni++) {
-                    for (int si = 0; sigs[si] && !g_getItemBySlot_121; si++) {
-                        g_getItemBySlot_121 = env->GetMethodID(playerCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_getItemBySlot_121 = nullptr; }
-                    }
-                }
-            }
-            if (!g_isFallFlying_121) {
-                const char* names[] = { "isFallFlying", "method_7325", nullptr };
-                g_isFallFlying_121 = env->GetMethodID(playerCls, names[0], "()Z");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_isFallFlying_121 = nullptr; }
-                if (!g_isFallFlying_121) {
-                    g_isFallFlying_121 = env->GetMethodID(playerCls, names[1], "()Z");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_isFallFlying_121 = nullptr; }
-                }
-            }
-            if (playerCls != g_playerEntityClass_121) env->DeleteLocalRef(playerCls);
-        }
-    }
-
-    // Resolve EquipmentSlot.CHEST enum value
-    if (!g_equipmentSlotChest_121) {
-        const char* esNames[] = {
-            "net.minecraft.class_1304",
-            "net.minecraft.world.entity.EquipmentSlot",
-            nullptr
-        };
-        for (int i = 0; esNames[i] && !g_equipmentSlotClass_121; i++) {
-            g_equipmentSlotClass_121 = LoadClassWithLoader(env, g_gameClassLoader, esNames[i]);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_equipmentSlotClass_121 = nullptr; }
-            if (g_equipmentSlotClass_121) {
-                g_equipmentSlotClass_121 = (jclass)env->NewGlobalRef(g_equipmentSlotClass_121);
-            }
-        }
-        if (g_equipmentSlotClass_121) {
-            jfieldID chestField = env->GetStaticFieldID(g_equipmentSlotClass_121, "CHEST", "Lnet/minecraft/world/entity/EquipmentSlot;");
-            if (env->ExceptionCheck() || !chestField) {
-                env->ExceptionClear();
-                chestField = env->GetStaticFieldID(g_equipmentSlotClass_121, "CHEST", "Lnet/minecraft/class_1304;");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); chestField = nullptr; }
-            }
-            if (chestField) {
-                g_equipmentSlotChest_121 = env->GetStaticObjectField(g_equipmentSlotClass_121, chestField);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_equipmentSlotChest_121 = nullptr; }
-                if (g_equipmentSlotChest_121) {
-                    g_equipmentSlotChest_121 = env->NewGlobalRef(g_equipmentSlotChest_121);
+                    env->DeleteLocalRef(values);
                 }
             }
         }
     }
-
-    // Resolve cached hot-path JNI IDs for UpdateAutoTotem
-    if (!g_getConnectionMethod_121) {
-        jclass mcCls2 = env->GetObjectClass(g_mcInstance);
-        if (mcCls2) {
-            g_getConnectionMethod_121 = env->GetMethodID(mcCls2, "getConnection", "()Lnet/minecraft/client/multiplayer/ClientPacketListener;");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_getConnectionMethod_121 = nullptr; }
-            if (!g_getConnectionMethod_121) {
-                g_getConnectionMethod_121 = env->GetMethodID(mcCls2, "method_1558", "()Lnet/minecraft/class_634;");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getConnectionMethod_121 = nullptr; }
-            }
-
-            if (!g_gameModeFieldCached_121) {
-                g_gameModeFieldCached_121 = env->GetFieldID(mcCls2, "gameMode", "Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_gameModeFieldCached_121 = nullptr; }
-                if (!g_gameModeFieldCached_121) {
-                    g_gameModeFieldCached_121 = env->GetFieldID(mcCls2, "field_1761", "Lnet/minecraft/class_636;");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_gameModeFieldCached_121 = nullptr; }
-                }
-            }
-            env->DeleteLocalRef(mcCls2);
+    if (!g_displayHealthWorldGetScoreboard121) {
+        jclass worldCls = env->GetObjectClass(worldObj);
+        if (worldCls) {
+            lc::EnsureMethodIDAnySig(env, worldCls, &g_displayHealthWorldGetScoreboard121,
+                {"getScoreboard", "method_8428", "M"},
+                {"()Lnet/minecraft/world/scores/Scoreboard;",
+                 "()Lnet/minecraft/scoreboard/Scoreboard;",
+                 "()Lnet/minecraft/class_269;",
+                 "()Leyg;"});
+            env->DeleteLocalRef(worldCls);
         }
     }
-
-    // Resolve getCarried on AbstractContainerMenu (hot path in UpdateAutoTotem)
-    if (!g_getCarriedMethod_121) {
-        const char* menuNames[] = {
-            "net.minecraft.world.inventory.AbstractContainerMenu",
-            "net.minecraft.class_1703",
-            nullptr
-        };
-        jclass menuCls = nullptr;
-        for (int i = 0; menuNames[i] && !menuCls; i++) {
-            menuCls = LoadClassWithLoader(env, g_gameClassLoader, menuNames[i]);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); menuCls = nullptr; }
+    const bool ready = g_displayHealthScoreboardClass121 && g_displayHealthBelowNameSlot121 &&
+        g_displayHealthWorldGetScoreboard121;
+    if (!ready) {
+        g_displayHealthNextResolveMs121 = now + 1000;
+        static DWORD s_dhMapFailMs = 0;
+        if (now - s_dhMapFailMs >= 5000) {
+            s_dhMapFailMs = now;
+            Log("DisplayHealth: mappings incomplete scoreboard=" +
+                std::to_string(g_displayHealthScoreboardClass121 ? 1 : 0) +
+                " displaySlot=" + std::to_string(g_displayHealthDisplaySlotClass121 ? 1 : 0) +
+                " belowName=" + std::to_string(g_displayHealthBelowNameSlot121 ? 1 : 0) +
+                " worldGetScoreboard=" + std::to_string(g_displayHealthWorldGetScoreboard121 ? 1 : 0));
         }
-        if (menuCls) {
-            g_getCarriedMethod_121 = env->GetMethodID(menuCls, "getCarried", "()Lnet/minecraft/world/item/ItemStack;");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_getCarriedMethod_121 = nullptr; }
-            if (!g_getCarriedMethod_121) {
-                g_getCarriedMethod_121 = env->GetMethodID(menuCls, "method_7047", "()Lnet/minecraft/world/item/ItemStack;");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getCarriedMethod_121 = nullptr; }
-            }
-            env->DeleteLocalRef(menuCls);
-        }
+    } else {
+        g_displayHealthNextResolveMs121 = 0;
     }
-
-    // Resolve isEmpty on ItemStack (hot path in UpdateAutoTotem)
-    if (!g_isEmptyMethod_121) {
-        const char* stackNames[] = {
-            "net.minecraft.world.item.ItemStack",
-            "net.minecraft.class_1799",
-            nullptr
-        };
-        jclass stkCls = nullptr;
-        for (int i = 0; stackNames[i] && !stkCls; i++) {
-            stkCls = LoadClassWithLoader(env, g_gameClassLoader, stackNames[i]);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); stkCls = nullptr; }
-        }
-        if (stkCls) {
-            g_isEmptyMethod_121 = env->GetMethodID(stkCls, "isEmpty", "()Z");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_isEmptyMethod_121 = nullptr; }
-            env->DeleteLocalRef(stkCls);
-        }
-    }
-
-    g_autoTotemMethodsResolved = (
-        g_handleContainerInput_121 != nullptr &&
-        g_getInventory_121 != nullptr &&
-        g_inventoryGetItem_121 != nullptr &&
-        g_inventoryGetContainerSize_121 != nullptr &&
-        g_itemStackGetItem_121 != nullptr &&
-        g_totemOfUndyingField_121 != nullptr &&
-        g_getHealth_121 != nullptr &&
-        g_getAbsorptionAmount_121 != nullptr &&
-        g_getOffhandItem_121 != nullptr
-    );
-
-    if (!g_autoTotemMethodsResolved && !g_loggedAutoTotemResolveFail_121) {
-        g_loggedAutoTotemResolveFail_121 = true;
-        Log(std::string("AutoTotem JNI unresolved: handleContainer=") + (g_handleContainerInput_121 ? "1" : "0") +
-            " getInv=" + (g_getInventory_121 ? "1" : "0") +
-            " getItem=" + (g_inventoryGetItem_121 ? "1" : "0") +
-            " getSize=" + (g_inventoryGetContainerSize_121 ? "1" : "0") +
-            " stackGetItem=" + (g_itemStackGetItem_121 ? "1" : "0") +
-            " totemField=" + (g_totemOfUndyingField_121 ? "1" : "0") +
-            " getHealth=" + (g_getHealth_121 ? "1" : "0") +
-            " getAbsorb=" + (g_getAbsorptionAmount_121 ? "1" : "0") +
-            " getOffhand=" + (g_getOffhandItem_121 ? "1" : "0") +
-            " (HandleContainerInput failed - try more method names/signatures);");
-    }
+    return ready;
 }
 
-// Convert inventory index to PlayerInventory container slot ID
-static int InventoryIndexToContainerSlotId(int index) {
-    // Survival inventory slot IDs:
-    // Hotbar 0-8 -> 36-44
-    // Main 9-35 -> 9-35
-    // Armor 36-39 -> 5-8
-    // Offhand 40 -> 45
-    if (index >= 0 && index <= 8) return 36 + index;
-    if (index >= 9 && index <= 35) return index;
-    if (index == 40) return 45;
-    return -1;
+struct DisplayHealthObjective121 {
+    jobject scoreboard = nullptr;
+    jobject objective = nullptr;
+    aoko::display_health::ObjectiveKind kind = aoko::display_health::OBJECTIVE_NONE;
+    jobject sidebarObjective = nullptr;
+    aoko::display_health::ObjectiveKind sidebarKind = aoko::display_health::OBJECTIVE_NONE;
+};
+
+static std::string DisplayHealthReadJavaString121(JNIEnv* env, jstring js) {
+    if (!env || !js) return "";
+    std::string out;
+    const char* chars = env->GetStringUTFChars(js, nullptr);
+    if (chars) {
+        out = chars;
+        env->ReleaseStringUTFChars(js, chars);
+    }
+    env->DeleteLocalRef(js);
+    return out;
 }
 
-static bool SendContainerClick(JNIEnv* env, jobject gameModeObj, int containerId, int slotId, jobject clickType, jobject player) {
-    if (!env || !gameModeObj || !g_handleContainerInput_121 || !clickType || !player) return false;
-    env->CallVoidMethod(gameModeObj, g_handleContainerInput_121, containerId, slotId, 0, clickType, player);
+static void ResolveDisplayHealthObjectiveMethods121(JNIEnv* env, jclass objectiveCls) {
+    if (!env || !objectiveCls) return;
+    lc::EnsureMethodID(env, objectiveCls, &g_displayHealthGetObjectiveName121,
+        {"getName", "b"}, "()Ljava/lang/String;");
+    lc::EnsureMethodIDAnySig(env, objectiveCls, &g_displayHealthGetObjectiveCriteria121,
+        {"getCriteria", "getCriterion", "c"},
+        {"()Lnet/minecraft/world/scores/criteria/ObjectiveCriteria;",
+         "()Lnet/minecraft/scoreboard/ScoreboardCriterion;",
+         "()Lnet/minecraft/scoreboard/ScoreboardObjectiveCriterion;",
+         "()Leyj;"});
+    lc::EnsureMethodIDAnySig(env, objectiveCls, &g_displayHealthGetObjectiveDisplayName121,
+        {"getDisplayName", "d"},
+        {"()Lnet/minecraft/network/chat/Component;",
+         "()Lnet/minecraft/class_2561;",
+         "()Lnet/minecraft/text/Text;",
+         "()Lwz;"});
+}
+
+static aoko::display_health::ObjectiveKind ClassifyDisplayHealthObjective121(
+    JNIEnv* env, jobject objective, std::string* criteriaOut, std::string* displayOut,
+    std::string* nameOut = nullptr) {
+    if (!env || !objective) return aoko::display_health::OBJECTIVE_NONE;
+    if (!g_displayHealthGetObjectiveCriteria121 || !g_displayHealthGetObjectiveDisplayName121 ||
+        !g_displayHealthGetObjectiveName121) {
+        jclass objectiveCls = env->GetObjectClass(objective);
+        if (objectiveCls) {
+            ResolveDisplayHealthObjectiveMethods121(env, objectiveCls);
+            env->DeleteLocalRef(objectiveCls);
+        }
+    }
+    if (!g_displayHealthGetObjectiveCriteria121 || !g_displayHealthGetObjectiveDisplayName121) {
+        return aoko::display_health::OBJECTIVE_NONE;
+    }
+    std::string objectiveName;
+    if (g_displayHealthGetObjectiveName121) {
+        jstring nameJs = (jstring)env->CallObjectMethod(objective, g_displayHealthGetObjectiveName121);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); nameJs = nullptr; }
+        objectiveName = DisplayHealthReadJavaString121(env, nameJs);
+    }
+    std::string criteriaName;
+    jobject criteria = env->CallObjectMethod(objective, g_displayHealthGetObjectiveCriteria121);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); criteria = nullptr; }
+    if (criteria) {
+        if (!g_displayHealthGetCriteriaName121) {
+            jclass criteriaCls = env->GetObjectClass(criteria);
+            if (criteriaCls) {
+                lc::EnsureMethodIDAnySig(env, criteriaCls, &g_displayHealthGetCriteriaName121,
+                    {"getName", "d"}, {"()Ljava/lang/String;"});
+                env->DeleteLocalRef(criteriaCls);
+            }
+        }
+        if (g_displayHealthGetCriteriaName121) {
+            jstring js = (jstring)env->CallObjectMethod(criteria, g_displayHealthGetCriteriaName121);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); js = nullptr; }
+            criteriaName = DisplayHealthReadJavaString121(env, js);
+        }
+        env->DeleteLocalRef(criteria);
+    }
+    std::string displayName;
+    jobject displayComponent = env->CallObjectMethod(objective, g_displayHealthGetObjectiveDisplayName121);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); displayComponent = nullptr; }
+    if (displayComponent) {
+        displayName = CallTextToString(env, displayComponent);
+        env->DeleteLocalRef(displayComponent);
+    }
+    if (criteriaOut) *criteriaOut = criteriaName;
+    if (displayOut) *displayOut = displayName;
+    if (nameOut) *nameOut = objectiveName;
+    return aoko::display_health::ClassifyHealthObjective(criteriaName, displayName, objectiveName);
+}
+
+static DisplayHealthObjective121 OpenDisplayHealthObjective121(JNIEnv* env, jobject worldObj) {
+    DisplayHealthObjective121 out;
+    if (!EnsureDisplayHealthMappings121(env, worldObj)) return out;
+    if (!g_displayHealthGetObjective121 && g_displayHealthScoreboardClass121) {
+        lc::EnsureMethodIDAnySig(env, g_displayHealthScoreboardClass121, &g_displayHealthGetObjective121,
+            {"method_1184", "getObjectiveForSlot", "getDisplayObjective", "a"},
+            {"(Lnet/minecraft/class_8646;)Lnet/minecraft/class_266;",
+             "(Lnet/minecraft/scoreboard/ScoreboardDisplaySlot;)Lnet/minecraft/scoreboard/ScoreboardObjective;",
+             "(Lnet/minecraft/world/scores/DisplaySlot;)Lnet/minecraft/world/scores/Objective;",
+             "(Lexx;)Lexy;"});
+    }
+    if (!g_displayHealthGetObjective121) return out;
+    jobject scoreboard = env->CallObjectMethod(worldObj, g_displayHealthWorldGetScoreboard121);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); scoreboard = nullptr; }
+    if (!scoreboard) return out;
+
+    std::string slotSummary;
+    auto trySlot = [&](const char* label, jobject slot, std::string& criteriaName,
+                       std::string& displayName, std::string& objectiveName,
+                       aoko::display_health::ObjectiveKind& kind) -> jobject {
+        if (!slot) {
+            slotSummary += std::string(label) + "=unmapped ";
+            return nullptr;
+        }
+        jobject obj = env->CallObjectMethod(scoreboard, g_displayHealthGetObjective121, slot);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); obj = nullptr; }
+        if (!obj) {
+            slotSummary += std::string(label) + "=null ";
+            return nullptr;
+        }
+        kind = ClassifyDisplayHealthObjective121(env, obj, &criteriaName, &displayName, &objectiveName);
+        slotSummary += std::string(label) + "={name='" + objectiveName + "',criteria='" +
+            criteriaName + "',display='" + displayName + "',kind=" + std::to_string((int)kind) + "} ";
+        if (kind == aoko::display_health::OBJECTIVE_NONE) {
+            env->DeleteLocalRef(obj);
+            return nullptr;
+        }
+        return obj;
+    };
+
+    std::string criteriaName, displayName, objectiveName;
+    aoko::display_health::ObjectiveKind kind = aoko::display_health::OBJECTIVE_NONE;
+    jobject objective = trySlot("BELOW_NAME", g_displayHealthBelowNameSlot121,
+                                criteriaName, displayName, objectiveName, kind);
+    if (!objective) {
+        objective = trySlot("LIST", g_displayHealthListSlot121,
+                            criteriaName, displayName, objectiveName, kind);
+    }
+    std::string sbCriteria, sbDisplay, sbName;
+    aoko::display_health::ObjectiveKind sbKind = aoko::display_health::OBJECTIVE_NONE;
+    jobject sidebarObjective = nullptr;
+    if (!objective) {
+        sidebarObjective = trySlot("SIDEBAR", g_displayHealthSidebarSlot121,
+                                   sbCriteria, sbDisplay, sbName, sbKind);
+    }
+    if (!objective && !sidebarObjective) {
+        const DWORD now = GetTickCount();
+        bool shouldLog = false;
+        {
+            LockGuard lk(g_displayHealthStateMutex121);
+            if (slotSummary != g_displayHealthLastSlotSummary121 || now - g_displayHealthMissLogMs121 >= 5000) {
+                g_displayHealthLastSlotSummary121 = slotSummary;
+                g_displayHealthMissLogMs121 = now;
+                shouldLog = true;
+            }
+        }
+        if (shouldLog) {
+            Log("DisplayHealth: no health objective [" + slotSummary + "]");
+        }
+        env->DeleteLocalRef(scoreboard);
+        return out;
+    }
+    static DWORD s_dhObjLogMs = 0;
+    const DWORD dhObjNow = GetTickCount();
+    if (dhObjNow - s_dhObjLogMs >= 5000) {
+        s_dhObjLogMs = dhObjNow;
+        if (objective) {
+            Log("DisplayHealth: objective name='" + objectiveName +
+                "' criteria='" + criteriaName +
+                "' display='" + displayName +
+                "' kind=" + std::to_string((int)kind));
+        } else {
+            Log("DisplayHealth: sidebar fallback name='" + sbName +
+                "' criteria='" + sbCriteria +
+                "' display='" + sbDisplay +
+                "' kind=" + std::to_string((int)sbKind));
+        }
+    }
+    out.scoreboard = scoreboard;
+    out.objective = objective;
+    out.kind = kind;
+    out.sidebarObjective = sidebarObjective;
+    out.sidebarKind = sbKind;
+    return out;
+}
+
+static bool ReadDisplayHealthObjectiveScore121(JNIEnv* env, const DisplayHealthObjective121& ctx,
+                                               jobject playerObj, float* hpOut) {
+    if (!env || !playerObj || !hpOut || !ctx.scoreboard || !ctx.objective ||
+        ctx.kind == aoko::display_health::OBJECTIVE_NONE) {
+        return false;
+    }
+    if (!g_displayHealthGetPlayerScoreInfo121) {
+        jclass scoreboardCls = env->GetObjectClass(ctx.scoreboard);
+        if (scoreboardCls) {
+            lc::EnsureMethodIDAnySig(env, scoreboardCls, &g_displayHealthGetPlayerScoreInfo121,
+                {"getPlayerScoreInfo", "getScoreInfo", "getScore", "d"},
+                {"(Lnet/minecraft/world/scores/ScoreHolder;Lnet/minecraft/world/scores/Objective;)Lnet/minecraft/world/scores/ReadOnlyScoreInfo;",
+                 "(Lnet/minecraft/scoreboard/ScoreHolder;Lnet/minecraft/scoreboard/ScoreboardObjective;)Lnet/minecraft/scoreboard/ScoreboardScoreInfo;",
+                 "(Leyf;Lexy;)Leyc;"});
+            env->DeleteLocalRef(scoreboardCls);
+        }
+    }
+    if (!g_displayHealthGetPlayerScoreInfo121) return false;
+    jobject info = env->CallObjectMethod(ctx.scoreboard, g_displayHealthGetPlayerScoreInfo121,
+                                          playerObj, ctx.objective);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); info = nullptr; }
+    if (!info) return false;
+    if (!g_displayHealthScoreInfoValue121) {
+        jclass infoCls = env->GetObjectClass(info);
+        if (infoCls) {
+            lc::EnsureMethodIDAnySig(env, infoCls, &g_displayHealthScoreInfoValue121,
+                {"value", "getScore", "a"}, {"()I"});
+            env->DeleteLocalRef(infoCls);
+        }
+    }
+    if (!g_displayHealthScoreInfoValue121) {
+        env->DeleteLocalRef(info);
+        return false;
+    }
+    jint value = env->CallIntMethod(info, g_displayHealthScoreInfoValue121);
+    env->DeleteLocalRef(info);
     if (env->ExceptionCheck()) { env->ExceptionClear(); return false; }
+    const aoko::display_health::Result result =
+        aoko::display_health::ScoreToHealth(ctx.kind, (int)value);
+    if (!result.valid) return false;
+    *hpOut = result.hp;
     return true;
 }
 
-static jobject ResolvePickupClickType(JNIEnv* env) {
-    const char* clickTypeNames[] = {
-        "net.minecraft.world.inventory.ContainerInput",
-        "net.minecraft.world.inventory.ClickType",
-        "net.minecraft.world.inventory.ClickAction",
-        "net.minecraft.class_1713",
-        nullptr
-    };
-    jclass clickTypeCls = nullptr;
-    for (int i = 0; clickTypeNames[i] && !clickTypeCls; i++) {
-        clickTypeCls = LoadClassWithLoader(env, g_gameClassLoader, clickTypeNames[i]);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); clickTypeCls = nullptr; }
-    }
-    jobject pickupValue = nullptr;
-    if (clickTypeCls) {
-        jfieldID pickupField = env->GetStaticFieldID(clickTypeCls, "PICKUP", "Lnet/minecraft/world/inventory/ContainerInput;");
-        if (env->ExceptionCheck() || !pickupField) {
-            env->ExceptionClear();
-            pickupField = env->GetStaticFieldID(clickTypeCls, "PICKUP", "Lnet/minecraft/world/inventory/ClickType;");
-            if (env->ExceptionCheck() || !pickupField) {
-                env->ExceptionClear();
-                pickupField = env->GetStaticFieldID(clickTypeCls, "PICKUP", "Lnet/minecraft/world/inventory/ClickAction;");
-                if (env->ExceptionCheck() || !pickupField) {
-                    env->ExceptionClear();
-                    pickupField = env->GetStaticFieldID(clickTypeCls, "PICKUP", "Lnet/minecraft/class_1713;");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); pickupField = nullptr; }
-                }
-            }
-        }
-        if (pickupField) {
-            pickupValue = env->GetStaticObjectField(clickTypeCls, pickupField);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); pickupValue = nullptr; }
+static std::string ReadDisplayHealthPlayerLabel121(JNIEnv* env, jobject entity) {
+    if (!env || !entity) return "";
+    if (!g_displayHealthEntityGetDisplayName121) {
+        jclass cls = env->GetObjectClass(entity);
+        if (cls) {
+            lc::EnsureMethodIDAnySig(env, cls, &g_displayHealthEntityGetDisplayName121,
+                {"getDisplayName", "method_5477", "S_"},
+                {"()Lnet/minecraft/network/chat/Component;",
+                 "()Lnet/minecraft/class_2561;",
+                 "()Lnet/minecraft/text/Text;",
+                 "()Lwz;"});
+            env->DeleteLocalRef(cls);
         }
     }
-    if (clickTypeCls) env->DeleteLocalRef(clickTypeCls);
-    return pickupValue; // caller must DeleteLocalRef
+    if (!g_displayHealthEntityGetDisplayName121) return "";
+    jobject component = env->CallObjectMethod(entity, g_displayHealthEntityGetDisplayName121);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); component = nullptr; }
+    if (!component) return "";
+    std::string text = CallTextToString(env, component);
+    env->DeleteLocalRef(component);
+    return text;
 }
 
-static void EnsureAntiDebuffJni(JNIEnv* env) {
+static std::string ReadDisplayHealthPlayerCustomName121(JNIEnv* env, jobject entity) {
+    if (!env || !entity) return "";
+    if (!g_displayHealthEntityGetCustomName121) {
+        jclass cls = env->GetObjectClass(entity);
+        if (cls) {
+            lc::EnsureMethodIDAnySig(env, cls, &g_displayHealthEntityGetCustomName121,
+                {"getCustomName", "method_5772"},
+                {"()Lnet/minecraft/network/chat/Component;",
+                 "()Lnet/minecraft/class_2561;",
+                 "()Lnet/minecraft/text/Text;"});
+            env->DeleteLocalRef(cls);
+        }
+    }
+    if (!g_displayHealthEntityGetCustomName121) return "";
+    jobject component = env->CallObjectMethod(entity, g_displayHealthEntityGetCustomName121);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); component = nullptr; }
+    if (!component) return "";
+    std::string text = CallTextToString(env, component);
+    env->DeleteLocalRef(component);
+    return text;
+}
+
+static void EnsureDisplayHealthHologramClasses121(JNIEnv* env) {
     if (!env) return;
-    if (!g_gameClassLoader) return;
-
-    const DWORD nowMs = GetTickCount();
-    if (g_nextAntiDebuffResolveMs_121 != 0 &&
-        (LONG)(nowMs - g_nextAntiDebuffResolveMs_121) < 0) return;
-    g_nextAntiDebuffResolveMs_121 = nowMs + 5000;
-    const bool wasOperational = g_antiDebuffMethodsResolved;
-
-    // Resolve LivingEntity.removeEffect(Holder<MobEffect>) -> boolean
-    if (!g_removeEffect_121) {
-        const char* leNames[] = {
-            "net.minecraft.class_1309",
-            "net.minecraft.world.entity.LivingEntity",
+    if (g_displayHealthArmorStandClass121 && g_displayHealthTextDisplayClass121 &&
+        g_displayHealthAreaEffectCloudClass121) {
+        return;
+    }
+    const DWORD now = GetTickCount();
+    if (g_displayHealthHologramResolveMs121 != 0 &&
+        static_cast<LONG>(now - g_displayHealthHologramResolveMs121) < 0) {
+        return;
+    }
+    g_displayHealthHologramResolveMs121 = now + 5000;
+    if (!g_displayHealthArmorStandClass121) {
+        const char* names[] = {
+            "net.minecraft.class_1531",
+            "net.minecraft.entity.decoration.ArmorStandEntity",
+            "net.minecraft.world.entity.decoration.ArmorStand",
             nullptr
         };
-        jclass leCls = nullptr;
-        for (int i = 0; leNames[i] && !leCls; i++) {
-            leCls = LoadClassWithLoader(env, g_gameClassLoader, leNames[i]);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); leCls = nullptr; }
-        }
-        if (leCls) {
-            // Yarn intermediary first, then Mojmap.
-            const char* mNames[] = { "method_6016", "removeEffect", nullptr };
-            const char* mSigs[]  = {
-                "(Lnet/minecraft/class_6880;)Z",   // Yarn RegistryEntry<StatusEffect>
-                "(Lnet/minecraft/core/Holder;)Z",  // Mojmap Holder<MobEffect>
-                nullptr
-            };
-            for (int ni = 0; mNames[ni] && !g_removeEffect_121; ni++) {
-                for (int si = 0; mSigs[si] && !g_removeEffect_121; si++) {
-                    g_removeEffect_121 = env->GetMethodID(leCls, mNames[ni], mSigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_removeEffect_121 = nullptr; }
-                }
-            }
-            env->DeleteLocalRef(leCls);
-        }
+        jclass c = LoadDisplayHealthClass121(env, names);
+        if (c) { g_displayHealthArmorStandClass121 = (jclass)env->NewGlobalRef(c); env->DeleteLocalRef(c); }
     }
-
-    // Used only by the fog-render callback. All non-blindness checks are delegated to
-    // this original method, and gameplay callers are never rewritten.
-    if (!g_hasEffect_121) {
-        const char* leNames[] = {
-            "net.minecraft.class_1309",
-            "net.minecraft.world.entity.LivingEntity",
+    if (!g_displayHealthTextDisplayClass121) {
+        const char* names[] = {
+            "net.minecraft.class_8113$class_8123",
+            "net.minecraft.entity.decoration.DisplayEntity$TextDisplayEntity",
+            "net.minecraft.world.entity.Display$TextDisplay",
             nullptr
         };
-        jclass leCls = nullptr;
-        for (int i = 0; leNames[i] && !leCls; i++) {
-            leCls = LoadClassWithLoader(env, g_gameClassLoader, leNames[i]);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); leCls = nullptr; }
-        }
-        if (leCls) {
-            const char* names[] = {
-                "method_6059", "hasEffect", "hasStatusEffect", "m_21023_", nullptr
-            };
-            const char* sigs[] = {
-                "(Lnet/minecraft/class_6880;)Z",
-                "(Lnet/minecraft/core/Holder;)Z",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_hasEffect_121; ni++) {
-                for (int si = 0; sigs[si] && !g_hasEffect_121; si++) {
-                    g_hasEffect_121 = env->GetMethodID(leCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_hasEffect_121 = nullptr; }
-                }
-            }
-            env->DeleteLocalRef(leCls);
-        }
+        jclass c = LoadDisplayHealthClass121(env, names);
+        if (c) { g_displayHealthTextDisplayClass121 = (jclass)env->NewGlobalRef(c); env->DeleteLocalRef(c); }
     }
-
-    // Resolve MobEffects / StatusEffects class and the targeted effect holders.
-    if (!g_mobEffectsClass_121) {
-        const char* clsNames[] = {
-            "net.minecraft.class_1294",                 // Yarn StatusEffects
-            "net.minecraft.world.effect.MobEffects",    // Mojmap
+    if (!g_displayHealthAreaEffectCloudClass121) {
+        const char* names[] = {
+            "net.minecraft.class_1295",
+            "net.minecraft.entity.AreaEffectCloudEntity",
+            "net.minecraft.world.entity.AreaEffectCloud",
             nullptr
         };
-        for (int i = 0; clsNames[i] && !g_mobEffectsClass_121; i++) {
-            jclass c = LoadClassWithLoader(env, g_gameClassLoader, clsNames[i]);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); c = nullptr; }
-            if (c) {
-                g_mobEffectsClass_121 = (jclass)env->NewGlobalRef(c);
-                env->DeleteLocalRef(c);
-            }
-        }
-    }
-
-    if (g_mobEffectsClass_121) {
-        const char* holderSigs[] = {
-            "Lnet/minecraft/class_6880;",   // Yarn RegistryEntry
-            "Lnet/minecraft/core/Holder;",  // Mojmap Holder
-            nullptr
-        };
-        struct EffDesc { jobject* slot; const char* yarn; const char* mojmap; const char* mojmapAlt; };
-        EffDesc effects[] = {
-            { &g_effectBlindness_121, "field_5919", "BLINDNESS", nullptr },
-            // Registry id "nausea": current official Mojang mappings name the field
-            // NAUSEA, while older MCP/Searge-derived mappings used CONFUSION. The
-            // unobfuscated 26.1 build ships NAUSEA, so try it first then fall back.
-            { &g_effectNausea_121,    "field_5916", "NAUSEA", "CONFUSION" },
-            { &g_effectDarkness_121,  "field_38092", "DARKNESS", nullptr }, // 1.19+; resolves null on older worlds
-        };
-        for (auto& e : effects) {
-            if (*e.slot) continue;
-            const char* fNames[] = { e.yarn, e.mojmap, e.mojmapAlt, nullptr };
-            jfieldID fid = nullptr;
-            for (int ni = 0; fNames[ni] && !fid; ni++) {
-                for (int si = 0; holderSigs[si] && !fid; si++) {
-                    fid = env->GetStaticFieldID(g_mobEffectsClass_121, fNames[ni], holderSigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); fid = nullptr; }
-                }
-            }
-            if (fid) {
-                jobject h = env->GetStaticObjectField(g_mobEffectsClass_121, fid);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); h = nullptr; }
-                if (h) {
-                    *e.slot = env->NewGlobalRef(h);
-                    env->DeleteLocalRef(h);
-                }
-            }
-        }
-    }
-
-    // Resolve targets independently. Requiring every static field made one renamed or
-    // absent optional effect disable all otherwise valid removals on that runtime.
-    if (g_removeEffect_121 &&
-        (g_effectBlindness_121 || g_effectNausea_121 || g_effectDarkness_121)) {
-        g_antiDebuffMethodsResolved = true;
-        if (!wasOperational) {
-            Log(std::string("AntiDebuff: JNI resolved (removeEffect")
-                + (g_effectBlindness_121 ? ", BLINDNESS" : "")
-                + (g_effectNausea_121 ? ", NAUSEA" : "")
-                + (g_effectDarkness_121 ? ", DARKNESS" : "") + ").");
-        }
-    } else if (!g_loggedAntiDebuffResolveFail_121) {
-        g_loggedAntiDebuffResolveFail_121 = true;
-        Log(std::string("AntiDebuff: local nausea/darkness removal mappings unavailable - removeEffect=")
-            + (g_removeEffect_121 ? "1" : "0")
-            + " blindness=" + (g_effectBlindness_121 ? "1" : "0")
-            + " nausea=" + (g_effectNausea_121 ? "1" : "0")
-            + " (render-only blindness hook resolves independently).");
-    }
-
-    if (g_effectBlindness_121 && g_hasEffect_121) {
-        anti_debuff_jvmti::BindBlindness(env, g_effectBlindness_121, g_hasEffect_121);
-        anti_debuff_jvmti::Arm(env, g_gameClassLoader);
+        jclass c = LoadDisplayHealthClass121(env, names);
+        if (c) { g_displayHealthAreaEffectCloudClass121 = (jclass)env->NewGlobalRef(c); env->DeleteLocalRef(c); }
     }
 }
 
-static void UpdateAntiDebuff(JNIEnv* env, const Config& cfg) {
-    if (!env || !g_mcInstance || !g_playerField_121) return;
-    if (!cfg.antiDebuffEnabled) return;
-    if (!g_jniInWorld) return;
-
-    DWORD nowMs = GetTickCount();
-    if (IsWorldTransitionActive()) return;
-    if (nowMs - g_lastAntiDebuffTickMs < 50) return; // ~20 tps
-    g_lastAntiDebuffTickMs = nowMs;
-
-    EnsureAntiDebuffJni(env);
-    if (!g_antiDebuffMethodsResolved) return;
-
-    jobject selfObj = env->GetObjectField(g_mcInstance, g_playerField_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); selfObj = nullptr; }
-    if (!selfObj) return;
-
-    // Blindness remains in the effect map. The fog-class JVMTI rewrite suppresses only
-    // renderer hasEffect(BLINDNESS) calls, matching Vape's render-only behavior.
-    jobject targets[] = {
-        g_effectNausea_121,
-        g_effectDarkness_121
-    };
-    for (jobject holder : targets) {
-        if (!holder) continue;
-        env->CallBooleanMethod(selfObj, g_removeEffect_121, holder);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); }
+static std::string ReadDisplayHealthHologramEntityText121(JNIEnv* env, jobject entity) {
+    if (!env || !entity) return "";
+    std::string text = ReadDisplayHealthPlayerCustomName121(env, entity);
+    if (!text.empty()) return text;
+    if (g_displayHealthTextDisplayClass121 &&
+        env->IsInstanceOf(entity, g_displayHealthTextDisplayClass121) == JNI_TRUE) {
+        if (!g_displayHealthTextDisplayGetText121) {
+            lc::EnsureMethodIDAnySig(env, g_displayHealthTextDisplayClass121, &g_displayHealthTextDisplayGetText121,
+                {"method_48905", "getText"},
+                {"()Lnet/minecraft/class_2561;",
+                 "()Lnet/minecraft/text/Text;",
+                 "()Lnet/minecraft/network/chat/Component;"});
+        }
+        if (g_displayHealthTextDisplayGetText121) {
+            jobject comp = env->CallObjectMethod(entity, g_displayHealthTextDisplayGetText121);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); comp = nullptr; }
+            if (comp) {
+                text = CallTextToString(env, comp);
+                env->DeleteLocalRef(comp);
+            }
+        }
     }
-
-    env->DeleteLocalRef(selfObj);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    return text;
 }
 
-static bool IsInventoryScreenOpen() {
-    // Ghost mode requires the player inventory screen specifically.
-    // Screen class names we expect:
-    // Mojmap: net.minecraft.client.gui.screens.inventory.InventoryScreen
-    // Yarn:   net.minecraft.client.gui.screen.ingame.InventoryScreen
-    if (g_jniScreenName.empty()) return false;
-    return g_jniScreenName.find("InventoryScreen") != std::string::npos;
+static bool ReadDisplayHealthPassenger121(JNIEnv* env, jobject entity, const std::string& playerName,
+                                          float* hpOut, std::string* sampleTextOut, int depth = 0) {
+    if (!env || !entity || !hpOut || depth >= 3) return false;
+    EnsureDisplayHealthHologramClasses121(env);
+    if (!g_displayHealthEntityGetPassengers121) {
+        jclass cls = env->GetObjectClass(entity);
+        if (cls) {
+            lc::EnsureMethodID(env, cls, &g_displayHealthEntityGetPassengers121,
+                {"method_5685", "getPassengerList", "getPassengers"}, "()Ljava/util/List;");
+            env->DeleteLocalRef(cls);
+        }
+    }
+    if (!g_displayHealthEntityGetPassengers121) return false;
+    jobject listObj = env->CallObjectMethod(entity, g_displayHealthEntityGetPassengers121);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); listObj = nullptr; }
+    if (!listObj) return false;
+    if (!g_displayHealthListSize121 || !g_displayHealthListGet121) {
+        jclass listCls = env->FindClass("java/util/List");
+        if (listCls) {
+            g_displayHealthListSize121 = env->GetMethodID(listCls, "size", "()I");
+            g_displayHealthListGet121 = env->GetMethodID(listCls, "get", "(I)Ljava/lang/Object;");
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                g_displayHealthListSize121 = nullptr;
+                g_displayHealthListGet121 = nullptr;
+            }
+            env->DeleteLocalRef(listCls);
+        } else if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+    }
+    if (!g_displayHealthListSize121 || !g_displayHealthListGet121) {
+        env->DeleteLocalRef(listObj);
+        return false;
+    }
+    jint count = env->CallIntMethod(listObj, g_displayHealthListSize121);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); count = 0; }
+    if (count > 8) count = 8;
+    bool found = false;
+    for (jint i = 0; i < count && !found; ++i) {
+        jobject passenger = env->CallObjectMethod(listObj, g_displayHealthListGet121, i);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); continue; }
+        if (!passenger) continue;
+        const std::string text = ReadDisplayHealthHologramEntityText121(env, passenger);
+        if (!text.empty()) {
+            const aoko::display_health::Result parsed =
+                aoko::display_health::ParseHologramHealthText(text, playerName);
+            if (parsed.valid) {
+                if (sampleTextOut) *sampleTextOut = text;
+                *hpOut = parsed.hp;
+                found = true;
+            } else if (sampleTextOut && sampleTextOut->empty()) {
+                *sampleTextOut = text;
+            }
+        }
+        if (!found) {
+            found = ReadDisplayHealthPassenger121(env, passenger, playerName, hpOut, sampleTextOut, depth + 1);
+        }
+        env->DeleteLocalRef(passenger);
+    }
+    env->DeleteLocalRef(listObj);
+    return found;
 }
 
-static void UpdateAutoTotem(JNIEnv* env, const Config& cfg) {
-    if (!env || !g_mcInstance || !g_playerField_121) return;
-    if (!cfg.autoTotemEnabled) return;
+struct DisplayHealthAnchor121 {
+    double x, y, z;
+    bool isSelf;
+};
 
-    if (!g_jniInWorld) return;
-    DWORD nowMs = GetTickCount();
-    if (IsWorldTransitionActive()) return;
+static std::string ReadDisplayHealthTabList121(JNIEnv* env, const std::string& playerName) {
+    if (!env || !g_mcInstance || playerName.empty()) return "";
+    if (!g_getConnectionMethod_121) {
+        jclass mcCls = env->GetObjectClass(g_mcInstance);
+        if (mcCls) {
+            lc::EnsureMethodIDAnySig(env, mcCls, &g_getConnectionMethod_121,
+                {"method_1558", "getConnection", "getNetworkHandler"},
+                {"()Lnet/minecraft/class_634;",
+                 "()Lnet/minecraft/client/multiplayer/ClientPacketListener;",
+                 "()Lnet/minecraft/client/network/ClientPlayNetworkHandler;"});
+            env->DeleteLocalRef(mcCls);
+        }
+    }
+    if (!g_getConnectionMethod_121) return "";
+    jobject connection = env->CallObjectMethod(g_mcInstance, g_getConnectionMethod_121);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); connection = nullptr; }
+    if (!connection) return "";
+    if (!g_connGetPlayerInfoByName_121) {
+        EnsureModernNickHiderConnectionCaches(env, connection);
+    }
+    if (!g_connGetPlayerInfoByName_121) {
+        env->DeleteLocalRef(connection);
+        return "";
+    }
+    jstring jName = env->NewStringUTF(playerName.c_str());
+    if (!jName) {
+        env->DeleteLocalRef(connection);
+        return "";
+    }
+    jobject info = env->CallObjectMethod(connection, g_connGetPlayerInfoByName_121, jName);
+    env->DeleteLocalRef(jName);
+    env->DeleteLocalRef(connection);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); info = nullptr; }
+    if (!info) return "";
+    if (!g_displayHealthPlayerInfoGetTabDisplayName121) {
+        jclass infoCls = env->GetObjectClass(info);
+        if (infoCls) {
+            lc::EnsureMethodIDAnySig(env, infoCls, &g_displayHealthPlayerInfoGetTabDisplayName121,
+                {"method_2971", "getDisplayName", "getTabListDisplayName"},
+                {"()Lnet/minecraft/class_2561;",
+                 "()Lnet/minecraft/text/Text;",
+                 "()Lnet/minecraft/network/chat/Component;"});
+            env->DeleteLocalRef(infoCls);
+        }
+    }
+    std::string text;
+    if (g_displayHealthPlayerInfoGetTabDisplayName121) {
+        jobject component = env->CallObjectMethod(info, g_displayHealthPlayerInfoGetTabDisplayName121);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); component = nullptr; }
+        if (component) {
+            text = CallTextToString(env, component);
+            env->DeleteLocalRef(component);
+        }
+    }
+    env->DeleteLocalRef(info);
+    return text;
+}
 
-    // Throttle to game tick rate (~20 tps)
-    if (nowMs - g_lastAutoTotemTickMs < 50) return;
-
-    // --- Ghost mode: only act when inventory GUI is open ---
-    if (cfg.autoTotemBehaviorMode == 0) {
-        if (!g_jniGuiOpen || !IsInventoryScreenOpen()) {
-            // Reset any pending anarchy state when switching / closing GUI
-            g_autoTotemPendingSlot = -1;
+static void CollectDisplayHealthHolograms121(JNIEnv* env, jobject worldObj,
+                                             const std::vector<DisplayHealthAnchor121>& anchors,
+                                             std::vector<DisplayHealthHologram121>& out) {
+    out.clear();
+    if (!env || !worldObj || anchors.empty()) return;
+    const DWORD now = GetTickCount();
+    {
+        LockGuard lk(g_displayHealthStateMutex121);
+        if (g_displayHealthHoloNextMs121 != 0 &&
+            static_cast<LONG>(now - g_displayHealthHoloNextMs121) < 0) {
+            out = g_displayHealthHoloCache121;
             return;
         }
     }
-    // Anarchy mode: abort if any GUI is open (chests, crafting, etc.)
-    else if (g_jniGuiOpen) {
-        g_autoTotemPendingSlot = -1;
+    EnsureDisplayHealthHologramClasses121(env);
+    if (!g_displayHealthArmorStandClass121 && !g_displayHealthTextDisplayClass121 &&
+        !g_displayHealthAreaEffectCloudClass121) {
         return;
     }
-
-    EnsureAutoTotemJni(env);
-    if (!g_autoTotemMethodsResolved) return;
-
-    jobject selfObj = env->GetObjectField(g_mcInstance, g_playerField_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); selfObj = nullptr; }
-    if (!selfObj) return;
-
-    // Tick delay (Meteor pattern)
-    if (g_autoTotemTicks < cfg.autoTotemDelay) {
-        g_autoTotemTicks++;
-        env->DeleteLocalRef(selfObj);
-        return;
-    }
-    g_autoTotemTicks = 0;
-
-    // Get inventory
-    jobject invObj = env->CallObjectMethod(selfObj, g_getInventory_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); invObj = nullptr; }
-    if (!invObj) {
-        env->DeleteLocalRef(selfObj);
-        return;
-    }
-
-    int containerSize = env->CallIntMethod(invObj, g_inventoryGetContainerSize_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); containerSize = 0; }
-
-    jobject totemItem = env->GetStaticObjectField(g_itemsClass_121, g_totemOfUndyingField_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); totemItem = nullptr; }
-
-    int totemSlot = -1;
-    if (totemItem) {
-        for (int i = 0; i < containerSize && totemSlot == -1; i++) {
-            jobject stack = env->CallObjectMethod(invObj, g_inventoryGetItem_121, i);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); stack = nullptr; }
-            if (stack) {
-                jobject item = env->CallObjectMethod(stack, g_itemStackGetItem_121);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); item = nullptr; }
-                if (item && env->IsSameObject(item, totemItem)) {
-                    totemSlot = i;
-                }
-                if (item) env->DeleteLocalRef(item);
-                env->DeleteLocalRef(stack);
-            }
+    if (!g_displayHealthWorldGetEntities121) {
+        jclass worldCls = env->GetObjectClass(worldObj);
+        if (worldCls) {
+            lc::EnsureMethodID(env, worldCls, &g_displayHealthWorldGetEntities121,
+                {"method_18112", "getEntities", "entitiesForRendering", "m_104812_"},
+                "()Ljava/lang/Iterable;");
+            env->DeleteLocalRef(worldCls);
         }
     }
-
-    env->DeleteLocalRef(invObj);
-
-    if (totemSlot == -1) {
-        g_autoTotemLocked = false;
-        if (totemItem) env->DeleteLocalRef(totemItem);
-        env->DeleteLocalRef(selfObj);
-        g_autoTotemPendingSlot = -1;
-        return;
-    }
-
-    // Check offhand
-    jobject offhandStack = env->CallObjectMethod(selfObj, g_getOffhandItem_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); offhandStack = nullptr; }
-    bool offhandHasTotem = false;
-    if (offhandStack && totemItem) {
-        jobject offhandItem = env->CallObjectMethod(offhandStack, g_itemStackGetItem_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); offhandItem = nullptr; }
-        if (offhandItem) {
-            offhandHasTotem = env->IsSameObject(offhandItem, totemItem);
-            env->DeleteLocalRef(offhandItem);
-        }
-    }
-    if (offhandStack) env->DeleteLocalRef(offhandStack);
-
-    if (offhandHasTotem) {
-        if (totemItem) env->DeleteLocalRef(totemItem);
-        env->DeleteLocalRef(selfObj);
-        g_autoTotemPendingSlot = -1;
-        return;
-    }
-
-    // Smart / Strict checks
-    bool shouldLock = true;
-    if (cfg.autoTotemMode == 0) { // Smart
-        float health = env->CallFloatMethod(selfObj, g_getHealth_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); health = 20.0f; }
-        float absorption = env->CallFloatMethod(selfObj, g_getAbsorptionAmount_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); absorption = 0.0f; }
-
-        float currTotal = health + absorption;
-        if (g_autoTotemPrevHealth - currTotal > 8.0f || currTotal <= 5.0f) {
-            g_autoTotemTicks = 0;
-        }
-        g_autoTotemPrevHealth = currTotal;
-
-        bool lowHealth = currTotal <= (float)cfg.autoTotemHealth;
-
-        bool isFlyingElytra = false;
-        if (cfg.autoTotemElytra && g_getItemBySlot_121 && g_equipmentSlotChest_121 && g_isFallFlying_121) {
-            jobject chestStack = env->CallObjectMethod(selfObj, g_getItemBySlot_121, g_equipmentSlotChest_121);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); chestStack = nullptr; }
-            if (chestStack) {
-                jobject chestItem = env->CallObjectMethod(chestStack, g_itemStackGetItem_121);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); chestItem = nullptr; }
-                if (chestItem) env->DeleteLocalRef(chestItem);
-                env->DeleteLocalRef(chestStack);
-            }
-            isFlyingElytra = env->CallBooleanMethod(selfObj, g_isFallFlying_121);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); isFlyingElytra = false; }
-        }
-
-        shouldLock = lowHealth || isFlyingElytra;
-    } else {
-        float health = env->CallFloatMethod(selfObj, g_getHealth_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); health = 20.0f; }
-        float absorption = env->CallFloatMethod(selfObj, g_getAbsorptionAmount_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); absorption = 0.0f; }
-        g_autoTotemPrevHealth = health + absorption;
-    }
-    g_autoTotemLocked = shouldLock;
-
-    if (!g_autoTotemLocked) {
-        if (totemItem) env->DeleteLocalRef(totemItem);
-        env->DeleteLocalRef(selfObj);
-        g_autoTotemTicks = 0;
-        g_autoTotemPendingSlot = -1;
-        return;
-    }
-
-    // Connection sanity
-    if (g_getConnectionMethod_121) {
-        jobject conn = env->CallObjectMethod(g_mcInstance, g_getConnectionMethod_121);
-        if (env->ExceptionCheck() || !conn) {
+    if (!g_displayHealthWorldGetEntities121) return;
+    if (!g_displayHealthIterableIter121) {
+        jclass itbCls = env->FindClass("java/lang/Iterable");
+        if (itbCls) {
+            g_displayHealthIterableIter121 = env->GetMethodID(itbCls, "iterator", "()Ljava/util/Iterator;");
+            if (env->ExceptionCheck()) { env->ExceptionClear(); g_displayHealthIterableIter121 = nullptr; }
+            env->DeleteLocalRef(itbCls);
+        } else if (env->ExceptionCheck()) {
             env->ExceptionClear();
-            if (totemItem) env->DeleteLocalRef(totemItem);
-            env->DeleteLocalRef(selfObj);
-            return;
         }
-        env->DeleteLocalRef(conn);
     }
-
-    if (!g_gameModeFieldCached_121) {
-        if (totemItem) env->DeleteLocalRef(totemItem);
-        env->DeleteLocalRef(selfObj);
-        return;
-    }
-
-    jobject gameModeObj = env->GetObjectField(g_mcInstance, g_gameModeFieldCached_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); gameModeObj = nullptr; }
-    if (!gameModeObj) {
-        if (totemItem) env->DeleteLocalRef(totemItem);
-        env->DeleteLocalRef(selfObj);
-        return;
-    }
-
-    // Resolve containerMenu for containerId & carried-item safety
-    jclass playerCls = env->GetObjectClass(selfObj);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); playerCls = nullptr; }
-    jfieldID containerMenuField = nullptr;
-    if (playerCls) {
-        containerMenuField = env->GetFieldID(playerCls, "containerMenu", "Lnet/minecraft/world/inventory/AbstractContainerMenu;");
-        if (env->ExceptionCheck() || !containerMenuField) {
+    if (!g_displayHealthIterHasNext121 || !g_displayHealthIterNext121) {
+        jclass iterCls = env->FindClass("java/util/Iterator");
+        if (iterCls) {
+            g_displayHealthIterHasNext121 = env->GetMethodID(iterCls, "hasNext", "()Z");
+            g_displayHealthIterNext121 = env->GetMethodID(iterCls, "next", "()Ljava/lang/Object;");
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                g_displayHealthIterHasNext121 = nullptr;
+                g_displayHealthIterNext121 = nullptr;
+            }
+            env->DeleteLocalRef(iterCls);
+        } else if (env->ExceptionCheck()) {
             env->ExceptionClear();
-            containerMenuField = env->GetFieldID(playerCls, "field_7512", "Lnet/minecraft/class_1703;");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); containerMenuField = nullptr; }
         }
-        env->DeleteLocalRef(playerCls);
     }
-
-    int containerId = 0;
-    jobject menuObj = nullptr;
-    if (containerMenuField) {
-        menuObj = env->GetObjectField(selfObj, containerMenuField);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); menuObj = nullptr; }
-        if (menuObj) {
-            jclass menuCls = env->GetObjectClass(menuObj);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); menuCls = nullptr; }
-            jfieldID containerIdField = nullptr;
-            if (menuCls) {
-                containerIdField = env->GetFieldID(menuCls, "containerId", "I");
-                if (env->ExceptionCheck() || !containerIdField) {
-                    env->ExceptionClear();
-                    containerIdField = env->GetFieldID(menuCls, "field_7760", "I");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); containerIdField = nullptr; }
-                }
-                env->DeleteLocalRef(menuCls);
+    if (!g_displayHealthIterableIter121 || !g_displayHealthIterHasNext121 || !g_displayHealthIterNext121) {
+        return;
+    }
+    jobject iterable = env->CallObjectMethod(worldObj, g_displayHealthWorldGetEntities121);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); iterable = nullptr; }
+    if (!iterable) return;
+    jobject iter = env->CallObjectMethod(iterable, g_displayHealthIterableIter121);
+    env->DeleteLocalRef(iterable);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); iter = nullptr; }
+    if (!iter) return;
+    int scanned = 0;
+    while (scanned < 512 && out.size() < 64) {
+        jboolean more = env->CallBooleanMethod(iter, g_displayHealthIterHasNext121);
+        if (env->ExceptionCheck() || more != JNI_TRUE) {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            break;
+        }
+        jobject ent = env->CallObjectMethod(iter, g_displayHealthIterNext121);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); break; }
+        if (!ent) continue;
+        ++scanned;
+        const bool isHolo =
+            (g_displayHealthArmorStandClass121 && env->IsInstanceOf(ent, g_displayHealthArmorStandClass121) == JNI_TRUE) ||
+            (g_displayHealthTextDisplayClass121 && env->IsInstanceOf(ent, g_displayHealthTextDisplayClass121) == JNI_TRUE) ||
+            (g_displayHealthAreaEffectCloudClass121 && env->IsInstanceOf(ent, g_displayHealthAreaEffectCloudClass121) == JNI_TRUE);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); env->DeleteLocalRef(ent); continue; }
+        if (!isHolo) {
+            env->DeleteLocalRef(ent);
+            continue;
+        }
+        double hx = 0.0, hy = 0.0, hz = 0.0;
+        bool posOk = false;
+        if (g_entityPosField_121 && g_vec3dX_121 && g_vec3dY_121 && g_vec3dZ_121) {
+            jobject posVec = env->GetObjectField(ent, g_entityPosField_121);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); posVec = nullptr; }
+            if (posVec) {
+                hx = env->GetDoubleField(posVec, g_vec3dX_121);
+                hy = env->GetDoubleField(posVec, g_vec3dY_121);
+                hz = env->GetDoubleField(posVec, g_vec3dZ_121);
+                env->DeleteLocalRef(posVec);
+                if (env->ExceptionCheck()) env->ExceptionClear();
+                else posOk = std::isfinite(hx) && std::isfinite(hy) && std::isfinite(hz);
             }
-            if (containerIdField) {
-                containerId = env->GetIntField(menuObj, containerIdField);
+        }
+        if (!posOk && g_getX_121 && g_getY_121 && g_getZ_121) {
+            hx = CallDoubleNoArgs(env, ent, g_getX_121);
+            hy = CallDoubleNoArgs(env, ent, g_getY_121);
+            hz = CallDoubleNoArgs(env, ent, g_getZ_121);
+            posOk = std::isfinite(hx) && std::isfinite(hy) && std::isfinite(hz);
+        }
+        bool nearAnyPlayer = false;
+        if (posOk) {
+            for (const auto& a : anchors) {
+                if (a.isSelf) continue;
+                const double dx = hx - a.x;
+                const double dz = hz - a.z;
+                const double dy = hy - a.y;
+                if (dx * dx + dz * dz <= 1.5 * 1.5 && dy >= -0.5 && dy <= 4.0) {
+                    nearAnyPlayer = true;
+                    break;
+                }
             }
         }
-    }
-
-    if (containerId != 0) {
-        if (menuObj) env->DeleteLocalRef(menuObj);
-        env->DeleteLocalRef(gameModeObj);
-        if (totemItem) env->DeleteLocalRef(totemItem);
-        env->DeleteLocalRef(selfObj);
-        g_autoTotemPendingSlot = -1;
-        return;
-    }
-
-    int fromSlotId = InventoryIndexToContainerSlotId(totemSlot);
-    int toSlotId = 45; // Offhand
-    if (fromSlotId < 0 || fromSlotId == toSlotId) {
-        if (menuObj) env->DeleteLocalRef(menuObj);
-        env->DeleteLocalRef(gameModeObj);
-        if (totemItem) env->DeleteLocalRef(totemItem);
-        env->DeleteLocalRef(selfObj);
-        g_autoTotemPendingSlot = -1;
-        return;
-    }
-
-    jobject pickupValue = ResolvePickupClickType(env);
-    if (!pickupValue) {
-        if (menuObj) env->DeleteLocalRef(menuObj);
-        env->DeleteLocalRef(gameModeObj);
-        if (totemItem) env->DeleteLocalRef(totemItem);
-        env->DeleteLocalRef(selfObj);
-        g_autoTotemPendingSlot = -1;
-        return;
-    }
-
-    if (cfg.autoTotemBehaviorMode == 0) {
-        // ========== Ghost mode ==========
-        // One-shot back-to-back clicks (legitimate because inventory is open)
-        bool hadEmptyCursor = true;
-        if (menuObj && g_getCarriedMethod_121 && g_isEmptyMethod_121) {
-            jobject carried = env->CallObjectMethod(menuObj, g_getCarriedMethod_121);
-            if (!env->ExceptionCheck() && carried) {
-                hadEmptyCursor = env->CallBooleanMethod(carried, g_isEmptyMethod_121);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); hadEmptyCursor = true; }
-                env->DeleteLocalRef(carried);
-            } else { env->ExceptionClear(); }
+        if (nearAnyPlayer) {
+            const std::string text = ReadDisplayHealthHologramEntityText121(env, ent);
+            if (!text.empty()) {
+                out.push_back({hx, hy, hz, text});
+            }
         }
+        env->DeleteLocalRef(ent);
+    }
+    env->DeleteLocalRef(iter);
+    // Unconditional 500 ms cooldown regardless of whether holograms were found:
+    // prevents walking 512 world entities on every scan pass in populated lobbies.
+    LockGuard lk(g_displayHealthStateMutex121);
+    g_displayHealthHoloCache121 = out;
+    g_displayHealthHoloNextMs121 = now + 500;
+}
 
-        SendContainerClick(env, gameModeObj, containerId, fromSlotId, pickupValue, selfObj);
-        SendContainerClick(env, gameModeObj, containerId, toSlotId, pickupValue, selfObj);
-
-        if (hadEmptyCursor && menuObj && g_getCarriedMethod_121 && g_isEmptyMethod_121) {
-            jobject carried = env->CallObjectMethod(menuObj, g_getCarriedMethod_121);
-            if (!env->ExceptionCheck() && carried) {
-                bool stillHasItem = !env->CallBooleanMethod(carried, g_isEmptyMethod_121);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); stillHasItem = false; }
-                if (stillHasItem) {
-                    SendContainerClick(env, gameModeObj, containerId, fromSlotId, pickupValue, selfObj);
-                }
-                env->DeleteLocalRef(carried);
-            } else { env->ExceptionClear(); }
+static bool MatchDisplayHealthHologram121(const std::vector<DisplayHealthHologram121>& holograms,
+                                          const std::vector<DisplayHealthAnchor121>& anchors,
+                                          double px, double py, double pz,
+                                          const std::string& playerName,
+                                          float* hpOut, std::string* sampleTextOut) {
+    if (!hpOut || holograms.empty()) return false;
+    double bestHorizSq = 0.75 * 0.75;
+    float bestHp = 0.0f;
+    std::string bestText;
+    bool found = false;
+    for (const auto& h : holograms) {
+        const double dx = h.x - px;
+        const double dz = h.z - pz;
+        const double dy = h.y - py;
+        const double horizSq = dx * dx + dz * dz;
+        if (horizSq > bestHorizSq || dy < -0.2 || dy > 3.6) continue;
+        // Do not borrow a hologram that sits strictly closer to another player.
+        bool closerToOther = false;
+        for (const auto& a : anchors) {
+            if (std::fabs(a.x - px) < 1e-4 && std::fabs(a.y - py) < 1e-4 && std::fabs(a.z - pz) < 1e-4) continue;
+            const double odx = h.x - a.x;
+            const double odz = h.z - a.z;
+            const double ody = h.y - a.y;
+            if (ody >= -0.2 && ody <= 3.6 && odx * odx + odz * odz + 0.01 < horizSq) {
+                closerToOther = true;
+                break;
+            }
         }
-
-        g_autoTotemPendingSlot = -1;
-        g_lastAutoTotemTickMs = nowMs;
-    } else {
-        // ========== Anarchy mode ==========
-        // Two-step state machine to avoid Matrix DELAY flag
-        if (g_autoTotemPendingSlot >= 0) {
-            // Step 2: place into offhand (must be ≥50ms after step 1)
-            SendContainerClick(env, gameModeObj, containerId, toSlotId, pickupValue, selfObj);
-            g_autoTotemPendingSlot = -1;
-            g_lastAutoTotemTickMs = nowMs;
-        } else {
-            // Step 1: pickup totem
-            SendContainerClick(env, gameModeObj, containerId, fromSlotId, pickupValue, selfObj);
-            g_autoTotemPendingSlot = fromSlotId;
-            g_lastAutoTotemTickMs = nowMs;
+        if (closerToOther) continue;
+        const aoko::display_health::Result parsed =
+            aoko::display_health::ParseHologramHealthText(h.text, playerName);
+        if (parsed.valid) {
+            bestHorizSq = horizSq;
+            bestHp = parsed.hp;
+            bestText = h.text;
+            found = true;
+        } else if (!found && sampleTextOut && sampleTextOut->empty()) {
+            *sampleTextOut = h.text;
         }
     }
-
-    env->DeleteLocalRef(pickupValue);
-    if (menuObj) env->DeleteLocalRef(menuObj);
-    env->DeleteLocalRef(gameModeObj);
-    if (totemItem) env->DeleteLocalRef(totemItem);
-    env->DeleteLocalRef(selfObj);
+    if (found) {
+        *hpOut = bestHp;
+        if (sampleTextOut) *sampleTextOut = bestText;
+    }
+    return found;
 }
 
 static void UpdatePlayerListOverlay(JNIEnv* env) {
@@ -6610,15 +5416,21 @@ static void UpdatePlayerListOverlay(JNIEnv* env) {
         fightStatusActive = !g_jniGuiOpen;
     }
     if (cfg.fightStatus && !fightStatusActive) ResetFightStatusState121();
-    const bool hideVanillaTags = cfg.nametagHideVanilla;
-    const bool restoreVanillaTags = (!hideVanillaTags && g_nametagSuppressionActive_121);
+    // Hide vanilla tags belongs to the Nametags module: disabling Nametags must
+    // restore the scoreboard even if the Hide vanilla tags checkbox stays on.
+    const bool hideVanillaTags = cfg.nametags && cfg.nametagHideVanilla;
+    const bool restoreVanillaTags = (!hideVanillaTags &&
+        (g_nametagSuppressionActive_121 || g_nametagSuppressionScoreboard_121 != nullptr ||
+         !g_modifiedTeamVisibility_121.empty() || !g_lcHideTagsMembers_121.empty()));
     bool suppressionAppliedThisPass = false;
     bool suppressionAttemptedThisPass = false;
 
     DWORD now = GetTickCount();
-    DWORD throttle = (cfg.aimAssist || cfg.triggerbot) ? 8 : 100;
-    if (now - g_lastPlayerListUpdateMs < throttle) return;
-    g_lastPlayerListUpdateMs = now;
+    // Visual player snapshots run at natural 20 Hz tick cadence, completely
+    // independent of AimAssist/Triggerbot. Poll the cached tick field on a
+    // 15 ms beat so we catch tick edges promptly without spinning at 125 Hz.
+    static thread_local int s_lastVisualPlayerTick121 = -1;
+    static thread_local bool s_visualTickSeeded121 = false;
     EnsureClosestPlayerCaches(env);
     if (!g_mcInstance || !g_worldField_121 || !g_playerField_121) {
         if (cfg.fightStatus) ResetFightStatusState121();
@@ -6629,7 +5441,9 @@ static void UpdatePlayerListOverlay(JNIEnv* env) {
     jobject selfObj = env->GetObjectField(g_mcInstance, g_playerField_121);
     if (env->ExceptionCheck()) { env->ExceptionClear(); worldObj = nullptr; selfObj = nullptr; }
     if (!worldObj || !selfObj) {
-        if (g_nametagSuppressionActive_121 || !g_modifiedTeamVisibility_121.empty() || !g_lcHideTagsMembers_121.empty()) {
+        s_visualTickSeeded121 = false;
+        if (g_nametagSuppressionActive_121 || g_nametagSuppressionScoreboard_121 ||
+            !g_modifiedTeamVisibility_121.empty() || !g_lcHideTagsMembers_121.empty()) {
             ResetNametagSuppressionCaches121(env, "world-or-player-null");
         }
         if (worldObj) env->DeleteLocalRef(worldObj);
@@ -6642,11 +5456,26 @@ static void UpdatePlayerListOverlay(JNIEnv* env) {
         // The world object changed during this producer pass. Do not continue
         // walking entities or scoreboard state from the old context after the
         // transition guard has invalidated its caches.
+        s_visualTickSeeded121 = false;
         env->DeleteLocalRef(worldObj);
         env->DeleteLocalRef(selfObj);
         if (cfg.fightStatus) ResetFightStatusState121();
         return;
     }
+
+    int curVisualTick = -1;
+    const bool haveVisualTick = ReadAutoRodPlayerTick121(env, selfObj, &curVisualTick);
+    const bool tickAdvanced = haveVisualTick && (!s_visualTickSeeded121 || curVisualTick != s_lastVisualPlayerTick121);
+    if (!tickAdvanced && (now - g_lastPlayerListUpdateMs < lc::kPlayerOverlayIntervalMs)) {
+        env->DeleteLocalRef(worldObj);
+        env->DeleteLocalRef(selfObj);
+        return;
+    }
+    if (haveVisualTick) {
+        s_lastVisualPlayerTick121 = curVisualTick;
+        s_visualTickSeeded121 = true;
+    }
+    g_lastPlayerListUpdateMs = now;
 
     EnsureEntityMethods(env, selfObj);
     const std::string localAccountName = !g_nickHiderOriginalProfileName_121.empty()
@@ -6687,16 +5516,22 @@ static void UpdatePlayerListOverlay(JNIEnv* env) {
         }
     }
     if (restoreVanillaTags) {
-        jobject restoreScoreboard = GetScoreboard121(env, worldObj);
-        if (restoreScoreboard) {
-            RestoreVanillaNametagSuppression121(env, restoreScoreboard);
-            env->DeleteLocalRef(restoreScoreboard);
+        if (g_nametagSuppressionScoreboard_121) {
+            RestoreVanillaNametagSuppression121(env, g_nametagSuppressionScoreboard_121);
+            env->DeleteGlobalRef(g_nametagSuppressionScoreboard_121);
+            g_nametagSuppressionScoreboard_121 = nullptr;
         } else {
-            for (auto& entry : g_modifiedTeamVisibility_121) {
-                if (entry.second && env) env->DeleteGlobalRef(entry.second);
+            jobject restoreScoreboard = GetScoreboard121(env, worldObj);
+            if (restoreScoreboard) {
+                RestoreVanillaNametagSuppression121(env, restoreScoreboard);
+                env->DeleteLocalRef(restoreScoreboard);
+            } else {
+                for (auto& entry : g_modifiedTeamVisibility_121) {
+                    if (entry.second && env) env->DeleteGlobalRef(entry.second);
+                }
+                g_modifiedTeamVisibility_121.clear();
+                g_lcHideTagsMembers_121.clear();
             }
-            g_modifiedTeamVisibility_121.clear();
-            g_lcHideTagsMembers_121.clear();
         }
         g_nametagSuppressionActive_121 = false;
     }
@@ -6733,7 +5568,19 @@ static void UpdatePlayerListOverlay(JNIEnv* env) {
     if (hideVanillaTags && suppressionMappingsReady) {
         hideScoreboardObj = GetScoreboard121(env, worldObj);
         if (hideScoreboardObj) {
-            hideTeamObj = EnsureNametagHideTeam121(env, hideScoreboardObj);
+            if (g_nametagSuppressionScoreboard_121 &&
+                env->IsSameObject(g_nametagSuppressionScoreboard_121, hideScoreboardObj) == JNI_FALSE) {
+                RestoreVanillaNametagSuppression121(env, g_nametagSuppressionScoreboard_121);
+                env->DeleteGlobalRef(g_nametagSuppressionScoreboard_121);
+                g_nametagSuppressionScoreboard_121 = nullptr;
+            }
+            if (!g_nametagSuppressionScoreboard_121) {
+                g_nametagSuppressionScoreboard_121 = env->NewGlobalRef(hideScoreboardObj);
+                if (env->ExceptionCheck()) { env->ExceptionClear(); g_nametagSuppressionScoreboard_121 = nullptr; }
+            }
+            if (g_nametagSuppressionScoreboard_121) {
+                hideTeamObj = EnsureNametagHideTeam121(env, hideScoreboardObj);
+            }
             if (!hideTeamObj && !g_loggedNametagSuppressionUnavailable_121) {
                 g_loggedNametagSuppressionUnavailable_121 = true;
                 Log("NametagHideVanilla: modern hide team unavailable; fail-open (vanilla nametags remain visible).");
@@ -6744,11 +5591,21 @@ static void UpdatePlayerListOverlay(JNIEnv* env) {
         }
     }
 
+    const bool needDisplayHealth =
+        cfg.closestPlayer || fightStatusActive || cfg.playerEsp || (cfg.nametags && cfg.nametagHealth);
+    DisplayHealthObjective121 displayHealthObjective;
+    if (needDisplayHealth) displayHealthObjective = OpenDisplayHealthObjective121(env, worldObj);
+
     // Accumulate in localList; atomically publish to g_playerList at scope exit.
     std::vector<PlayerData121> localList;
     struct PublishOnExit {
         std::vector<PlayerData121>& local;
-        ~PublishOnExit() { LockGuard lk(g_playerListMutex); g_playerList.swap(local); }
+        ~PublishOnExit() {
+            auto snap = std::make_shared<std::vector<PlayerData121>>(local);
+            g_playerSnapSlot121.store(snap);
+            LockGuard lk(g_playerListMutex);
+            g_playerList.swap(local);
+        }
     } pub{localList};
 
     // Fight Status distance must use the local entity position; camera state is
@@ -6780,6 +5637,21 @@ static void UpdatePlayerListOverlay(JNIEnv* env) {
         }
     }
 
+    // Read the local player tick once per scan so RenderOverlayPanels and
+    // SendState can align render-thread partialTicks to the sampled tick.
+    int32_t scanWorldTick = 0;
+    bool scanHasWorldTick = false;
+    EnsureEntityMethods(env, selfObj);
+    if (g_tickCountField_121) {
+        const jint t = env->GetIntField(selfObj, g_tickCountField_121);
+        if (!env->ExceptionCheck()) {
+            scanWorldTick = static_cast<int32_t>(t);
+            scanHasWorldTick = true;
+        } else {
+            env->ExceptionClear();
+        }
+    }
+
     FightStatusLocalSample121 localFightSample;
     if (fightStatusActive && g_getHealth_121) {
         float health = env->CallFloatMethod(selfObj, g_getHealth_121);
@@ -6796,7 +5668,7 @@ static void UpdatePlayerListOverlay(JNIEnv* env) {
             if (g_getArmor_121)
                 armor = fightstatus::ArmorProfile::Modern((float)GetEntityArmor(env, selfObj), 0.0f);
             localFightSample.telemetry = fightstatus::CombatantTelemetry(
-                health, absorption, armor, 20.0f);
+                health, absorption, armor, (std::max)(20.0f, health));
         } else {
             env->ExceptionClear();
         }
@@ -6807,11 +5679,13 @@ static void UpdatePlayerListOverlay(JNIEnv* env) {
         }
     }
 
-    // 1. Fetch lightweight info (XYZ only) — use Entity.pos field if available
+    // 1. Fetch lightweight info (XYZ + previous-tick XYZ for smooth interpolation).
     struct LightweightEntity {
         jobject obj;
         double dist;
         double x, y, z;
+        double prevX, prevY, prevZ;
+        bool hasPrevPos;
     };
     std::vector<LightweightEntity> lwList;
 
@@ -6824,8 +5698,8 @@ static void UpdatePlayerListOverlay(JNIEnv* env) {
         if (env->IsSameObject(entObj, selfObj)) { env->DeleteLocalRef(entObj); continue; }
 
         EnsureEntityMethods(env, entObj);
-        if (hideVanillaTags && hideScoreboardObj && hideTeamObj) {
-            std::string suppressionName = GetStablePlayerName(env, entObj);
+        if (hideVanillaTags && g_nametagSuppressionScoreboard_121 && hideScoreboardObj && hideTeamObj) {
+            std::string suppressionName = GetScoreboardHolderName(env, entObj);
             if (!suppressionName.empty() && !LooksLikeFakePlayerLine(suppressionName)) {
                 suppressionAttemptedThisPass = true;
                 bool applied = ApplyVanillaNametagSuppression121(env, hideScoreboardObj, hideTeamObj, suppressionName);
@@ -6853,11 +5727,26 @@ static void UpdatePlayerListOverlay(JNIEnv* env) {
             ey = CallDoubleNoArgs(env, entObj, g_getY_121);
             ez = CallDoubleNoArgs(env, entObj, g_getZ_121);
         }
+        double prevX = ex, prevY = ey, prevZ = ez;
+        bool hasPrevPos = false;
+        if (g_prevX_121 && g_prevY_121 && g_prevZ_121) {
+            double rx = env->GetDoubleField(entObj, g_prevX_121);
+            double ry = env->GetDoubleField(entObj, g_prevY_121);
+            double rz = env->GetDoubleField(entObj, g_prevZ_121);
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+            } else if (std::isfinite(rx) && std::isfinite(ry) && std::isfinite(rz)) {
+                prevX = rx;
+                prevY = ry;
+                prevZ = rz;
+                hasPrevPos = true;
+            }
+        }
         double dx = ex - sx, dy = ey - sy, dz = ez - sz;
         double dist = sqrt(dx*dx + dy*dy + dz*dz);
         if (dist != dist) { env->DeleteLocalRef(entObj); continue; }
 
-        lwList.push_back({entObj, dist, ex, ey, ez});
+        lwList.push_back({entObj, dist, ex, ey, ez, prevX, prevY, prevZ, hasPrevPos});
     }
     env->DeleteLocalRef(entArr);
 
@@ -6880,25 +5769,213 @@ static void UpdatePlayerListOverlay(JNIEnv* env) {
         gameRendererForProjection = env->GetObjectField(g_mcInstance, g_gameRendererField_121);
         if (env->ExceptionCheck()) { env->ExceptionClear(); gameRendererForProjection = nullptr; }
     }
+    static DWORD s_dhPlayerLogMs = 0;
+    const bool logDisplayHealthSample = needDisplayHealth && (now - s_dhPlayerLogMs >= 5000);
+    bool loggedDisplayHealthSample = false;
+    bool hologramsCollected = false;
+    std::vector<DisplayHealthAnchor121> hologramAnchors;
+    std::vector<DisplayHealthHologram121> worldHolograms;
+    auto ensureWorldHolograms = [&]() {
+        if (hologramsCollected) return;
+        hologramsCollected = true;
+        hologramAnchors.reserve(lwList.size() + 1);
+        for (const auto& item : lwList) {
+            hologramAnchors.push_back({item.x, item.y, item.z, false});
+        }
+        // Include the local player's feet position so self-holograms are not
+        // borrowed by an opponent standing within melee range.
+        double selfX = sx, selfY = sy, selfZ = sz;
+        if (!fightStatusActive && selfObj && g_getX_121 && g_getY_121 && g_getZ_121) {
+            selfX = CallDoubleNoArgs(env, selfObj, g_getX_121);
+            selfY = CallDoubleNoArgs(env, selfObj, g_getY_121);
+            selfZ = CallDoubleNoArgs(env, selfObj, g_getZ_121);
+        }
+        if (std::isfinite(selfX) && std::isfinite(selfY) && std::isfinite(selfZ)) {
+            hologramAnchors.push_back({selfX, selfY, selfZ, true});
+        }
+        CollectDisplayHealthHolograms121(env, worldObj, hologramAnchors, worldHolograms);
+    };
+    auto resolvePlayerDisplayHealth = [&](const LightweightEntity& lw, const std::string& stableName,
+                                          double rawHp, double* displayHp, bool* displayHealthValid) {
+        *displayHp = rawHp;
+        *displayHealthValid = false;
+        if (!needDisplayHealth || !lw.obj) return;
+        float objectiveHp = 0.0f;
+        if (ReadDisplayHealthObjectiveScore121(env, displayHealthObjective, lw.obj, &objectiveHp)) {
+            *displayHp = objectiveHp;
+            *displayHealthValid = true;
+            if (logDisplayHealthSample && !loggedDisplayHealthSample) {
+                loggedDisplayHealthSample = true;
+                s_dhPlayerLogMs = now;
+                Log("DisplayHealth: sample player='" + stableName +
+                    "' source=objective rawHp=" + std::to_string(rawHp) +
+                    " displayHp=" + std::to_string(objectiveHp));
+            }
+            return;
+        }
+        float passengerHp = 0.0f;
+        std::string passengerSample;
+        if (ReadDisplayHealthPassenger121(env, lw.obj, stableName, &passengerHp, &passengerSample)) {
+            *displayHp = passengerHp;
+            *displayHealthValid = true;
+            if (logDisplayHealthSample && !loggedDisplayHealthSample) {
+                loggedDisplayHealthSample = true;
+                s_dhPlayerLogMs = now;
+                Log("DisplayHealth: sample player='" + stableName +
+                    "' source=passenger rawHp=" + std::to_string(rawHp) +
+                    " text='" + passengerSample +
+                    "' displayHp=" + std::to_string(passengerHp));
+            }
+            return;
+        }
+        const std::string playerLabel = ReadDisplayHealthPlayerLabel121(env, lw.obj);
+        const std::string customName = ReadDisplayHealthPlayerCustomName121(env, lw.obj);
+        const aoko::display_health::Result parsed =
+            aoko::display_health::ParsePlayerLabelHealth(playerLabel, stableName, customName);
+        if (parsed.valid) {
+            *displayHp = parsed.hp;
+            *displayHealthValid = true;
+            if (logDisplayHealthSample && !loggedDisplayHealthSample) {
+                loggedDisplayHealthSample = true;
+                s_dhPlayerLogMs = now;
+                Log("DisplayHealth: sample player='" + stableName +
+                    "' source=label rawHp=" + std::to_string(rawHp) +
+                    " label='" + playerLabel + "' displayHp=" + std::to_string(*displayHp));
+            }
+            return;
+        }
+        ensureWorldHolograms();
+        float hologramHp = 0.0f;
+        std::string hologramSample;
+        if (MatchDisplayHealthHologram121(worldHolograms, hologramAnchors,
+                                          lw.x, lw.y, lw.z, stableName,
+                                          &hologramHp, &hologramSample)) {
+            *displayHp = hologramHp;
+            *displayHealthValid = true;
+            if (logDisplayHealthSample && !loggedDisplayHealthSample) {
+                loggedDisplayHealthSample = true;
+                s_dhPlayerLogMs = now;
+                Log("DisplayHealth: sample player='" + stableName +
+                    "' source=hologram rawHp=" + std::to_string(rawHp) +
+                    " text='" + hologramSample +
+                    "' displayHp=" + std::to_string(hologramHp));
+            }
+            return;
+        }
+        const std::string tabLabel = ReadDisplayHealthTabList121(env, stableName);
+        if (!tabLabel.empty()) {
+            const aoko::display_health::Result tabParsed =
+                aoko::display_health::ParsePlayerLabelHealth(tabLabel, stableName);
+            if (tabParsed.valid) {
+                *displayHp = tabParsed.hp;
+                *displayHealthValid = true;
+                if (logDisplayHealthSample && !loggedDisplayHealthSample) {
+                    loggedDisplayHealthSample = true;
+                    s_dhPlayerLogMs = now;
+                    Log("DisplayHealth: sample player='" + stableName +
+                        "' source=tablist rawHp=" + std::to_string(rawHp) +
+                        " text='" + tabLabel +
+                        "' displayHp=" + std::to_string(*displayHp));
+                }
+                return;
+            }
+        }
+        if (displayHealthObjective.sidebarObjective &&
+            displayHealthObjective.sidebarKind != aoko::display_health::OBJECTIVE_NONE) {
+            DisplayHealthObjective121 sbCtx;
+            sbCtx.scoreboard = displayHealthObjective.scoreboard;
+            sbCtx.objective = displayHealthObjective.sidebarObjective;
+            sbCtx.kind = displayHealthObjective.sidebarKind;
+            float sidebarHp = 0.0f;
+            if (ReadDisplayHealthObjectiveScore121(env, sbCtx, lw.obj, &sidebarHp)) {
+                *displayHp = sidebarHp;
+                *displayHealthValid = true;
+                if (logDisplayHealthSample && !loggedDisplayHealthSample) {
+                    loggedDisplayHealthSample = true;
+                    s_dhPlayerLogMs = now;
+                    Log("DisplayHealth: sample player='" + stableName +
+                        "' source=sidebar rawHp=" + std::to_string(rawHp) +
+                        " displayHp=" + std::to_string(sidebarHp));
+                }
+                return;
+            }
+        }
+        if (logDisplayHealthSample && !loggedDisplayHealthSample) {
+            loggedDisplayHealthSample = true;
+            s_dhPlayerLogMs = now;
+            Log("DisplayHealth: sample player='" + stableName +
+                "' source=label rawHp=" + std::to_string(rawHp) +
+                " objKind=" + std::to_string((int)displayHealthObjective.kind) +
+                " label='" + playerLabel + "' custom='" + customName +
+                "' tab='" + tabLabel +
+                "' pass='" + passengerSample + "' holo='" + hologramSample +
+                "' holoCount=" + std::to_string(worldHolograms.size()) +
+                " valid=0 displayHp=" + std::to_string(*displayHp));
+        }
+    };
+    // Only advance sampleMs when the entity's tick position actually changes so
+    // fast 5 ms AimAssist/Triggerbot polls never cause a 200 Hz sawtooth reset.
+    struct PlayerTickStamp121 {
+        double prevX = 0.0, prevY = 0.0, prevZ = 0.0;
+        double curX = 0.0, curY = 0.0, curZ = 0.0;
+        DWORD sampleMs = 0;
+        DWORD lastSeenMs = 0;
+    };
+    static thread_local std::unordered_map<std::string, PlayerTickStamp121> s_playerTickStamps;
+    for (auto it = s_playerTickStamps.begin(); it != s_playerTickStamps.end(); ) {
+        if ((DWORD)(now - it->second.lastSeenMs) > 5000) it = s_playerTickStamps.erase(it);
+        else ++it;
+    }
+
+    auto visualScan = g_visuals.begin(env, g_mcInstance, selfObj, true,
+        g_crosshairTargetField_121, nullptr, g_entityHitResultClass_121,
+        cfg.closestPlayer && cfg.closestPlayerMode == 2);
     auto appendPlayer = [&](const std::string& name, const LightweightEntity& lw,
                             double hp, bool healthAvailable, double absorption,
                             int armor, bool armorAvailable, int hurtTime,
-                            bool hurtTimeAvailable, const std::string& held) {
+                            bool hurtTimeAvailable, const std::string& held,
+                            double displayHp, bool displayHealthValid) {
         PlayerData121 data{};
         data.name = lc::ReplaceNickHiderText(name, cfg.nickHiderEnabled, localAccountName, cfg.nickHiderAlias);
-        data.jsonEscapedName.reserve(data.name.size());
-        for (char c : data.name) {
-            if (c == '"' || c == '\\') data.jsonEscapedName += '\\';
-            data.jsonEscapedName += c;
-        }
+        data.jsonEscapedName.clear();
+        data.jsonEscapedName.reserve(data.name.size() + 8);
+        lc::transport::AppendJsonEscapedString(data.jsonEscapedName, data.name);
+        data.aimChecks = lc::aimassist::PassedFilters(env, selfObj, lw.obj, cfg, name, lw.dist, true);
         data.stableName = name;
+        if (visualScan.attacked || visualScan.crosshair)
+            visualScan.observe(env, lw.obj, lc::StableFightStatusId(name), lw.x, lw.y, lw.z, g_hurtTimeField_121);
         data.dist = lw.dist;
         data.ex = lw.x; data.ey = lw.y; data.ez = lw.z;
+        data.prevX = lw.prevX; data.prevY = lw.prevY; data.prevZ = lw.prevZ;
+        data.hasPrevPos = lw.hasPrevPos;
+        auto& stamp = s_playerTickStamps[name];
+        const bool tickMoved = stamp.lastSeenMs == 0 ||
+            lw.x != stamp.curX || lw.y != stamp.curY || lw.z != stamp.curZ ||
+            lw.prevX != stamp.prevX || lw.prevY != stamp.prevY || lw.prevZ != stamp.prevZ;
+        if (tickMoved) {
+            stamp.prevX = lw.prevX; stamp.prevY = lw.prevY; stamp.prevZ = lw.prevZ;
+            stamp.curX = lw.x; stamp.curY = lw.y; stamp.curZ = lw.z;
+            stamp.sampleMs = now;
+        }
+        stamp.lastSeenMs = now;
+        data.sampleMs = stamp.sampleMs;
+        data.worldTick = scanWorldTick;
+        data.hasWorldTick = scanHasWorldTick;
         data.hp = hp;
+        data.displayHp = displayHp;
         data.absorption = absorption;
         data.armor = armor;
         data.hurtTime = hurtTime;
         data.healthAvailable = healthAvailable;
+        data.displayHealthValid = displayHealthValid;
+        if (needDisplayHealth && healthAvailable) {
+            const uint64_t trustKey = static_cast<uint64_t>(lc::StableFightStatusId(name));
+            LockGuard lk(g_displayHealthStateMutex121);
+            g_rawHealthTrust121.observe(trustKey, static_cast<float>(hp),
+                                        displayHealthValid, static_cast<float>(displayHp),
+                                        static_cast<uint64_t>(now));
+            data.rawSpoofed = !g_rawHealthTrust121.rawTrusted(trustKey, static_cast<float>(hp));
+        }
         data.armorAvailable = armorAvailable;
         data.hurtTimeAvailable = hurtTimeAvailable;
         data.heldItem = held;
@@ -6941,6 +6018,10 @@ static void UpdatePlayerListOverlay(JNIEnv* env) {
                 projectBodyPoint,
                 &data.managedScreenX,
                 &data.managedScreenY);
+            if (cfg.aimAssist && cfg.aimAssistArea && lw.dist <= 12.0)
+                data.hasAimPoint = lc::aimassist::SelectClosestBodyPoint(lw.x, lw.y, lw.z,
+                    managedProjectionViewport.width, managedProjectionViewport.height,
+                    projectBodyPoint, &data.aimX, &data.aimY, cfg.aimAssistArea);
         }
         if (gameRendererForProjection) {
             data.hasScreenPoint = ProjectWorldPointToScreen121(
@@ -7024,16 +6105,30 @@ static void UpdatePlayerListOverlay(JNIEnv* env) {
                     if (processedCount >= maxPlayersToProcess) { env->DeleteLocalRef(lw.obj); continue; }
                     // Get name via stable helper (still one JNI call per entity for name only)
                     std::string name = GetStablePlayerName(env, lw.obj);
-                    env->DeleteLocalRef(lw.obj);
-                    if (name.empty() || LooksLikeFakePlayerLine(name)) continue;
+                    if (name.empty() || LooksLikeFakePlayerLine(name)) {
+                        env->DeleteLocalRef(lw.obj);
+                        continue;
+                    }
 
                     float hp = 20.0f;
                     auto it = snapMap.find(name);
                     if (it != snapMap.end()) hp = it->second->health;
-
-                    int armor = GetEntityArmor(env, nullptr); // skip armor in fast path
+                    double displayHp = hp;
+                    bool displayHealthValid = false;
+                    resolvePlayerDisplayHealth(lw, name, hp, &displayHp, &displayHealthValid);
+                    const bool cardCandidate = cfg.closestPlayer && (cfg.closestPlayerMode == 0
+                        ? localList.empty()
+                        : visualScan.needsDetails(env, lw.obj, lc::StableFightStatusId(name), cfg.closestPlayerMode));
+                    const bool needArmor = g_getArmor_121 &&
+                        ((cfg.aimAssist && cfg.aimAssistPriority == 3 && lw.dist <= 12.0) ||
+                         (cardCandidate && cfg.nametagArmor));
+                    int armor = needArmor ? GetEntityArmor(env, lw.obj) : 0;
                     std::string held;
-                    appendPlayer(name, lw, hp, true, 0.0, armor, false, 0, false, held);
+                    if (cardCandidate && cfg.nametagShowHeldItem)
+                        held = GetHeldItemInfo(env, lw.obj);
+                    appendPlayer(name, lw, hp, it != snapMap.end(), 0.0, armor, needArmor && armor >= 0,
+                                 0, false, held, displayHp, displayHealthValid);
+                    env->DeleteLocalRef(lw.obj);
                     processedCount++;
                 }
             }
@@ -7086,6 +6181,10 @@ static void UpdatePlayerListOverlay(JNIEnv* env) {
                     else env->ExceptionClear();
                 }
 
+                double displayHp = hp;
+                bool displayHealthValid = false;
+                resolvePlayerDisplayHealth(lw, name, hp, &displayHp, &displayHealthValid);
+
                 int armor = GetEntityArmor(env, lw.obj);
                 std::string held;
                 if (cfg.fireballWarning && lw.dist <= lc::kClosestPlayerMaxDist)
@@ -7093,10 +6192,21 @@ static void UpdatePlayerListOverlay(JNIEnv* env) {
                 else if (lc::NametagShouldFetchHeldItem(needHeldItem, lw.dist))
                     held = GetHeldItemInfo(env, lw.obj);
                 appendPlayer(name, lw, hp, healthAvailable, absorption, armor,
-                    g_getArmor_121 != nullptr, hurtTime, hurtTimeAvailable, held);
+                    g_getArmor_121 != nullptr && armor >= 0, hurtTime, hurtTimeAvailable, held,
+                    displayHp, displayHealthValid);
                 processedCount++;
             }
             env->DeleteLocalRef(lw.obj);
+        }
+    }
+
+    const uint64_t focus = g_visuals.finish(env, visualScan, cfg.closestPlayerMode);
+    if (cfg.closestPlayer && cfg.closestPlayerMode && focus) {
+        for (auto& data : localList) {
+            if (lc::StableFightStatusId(data.stableName) == focus) {
+                data.targetMode = cfg.closestPlayerMode;
+                break;
+            }
         }
     }
 
@@ -7114,7 +6224,8 @@ static void UpdatePlayerListOverlay(JNIEnv* env) {
             + " pointProjected=" + std::to_string(rendererProjected)
             + " nametagProjected=" + std::to_string(nametagsProjected)
             + " source=" + ((g_lunarProjField_121 && g_lunarViewField_121) ? "Lunar matrices"
-                : ((rendererProjected > 0 || nametagsProjected > 0) ? "Fabric renderer projection" : "angle fallback")));
+                : (managedProjectionCamera.matsOk ? "camera matrices"
+                : ((rendererProjected > 0 || nametagsProjected > 0) ? "Fabric renderer projection" : "angle fallback"))));
     }
 
     if (cfg.fightStatus) {
@@ -7136,6 +6247,9 @@ static void UpdatePlayerListOverlay(JNIEnv* env) {
     if (gameRendererForProjection) env->DeleteLocalRef(gameRendererForProjection);
 
     // Clean up local references exactly once.
+    if (displayHealthObjective.sidebarObjective) env->DeleteLocalRef(displayHealthObjective.sidebarObjective);
+    if (displayHealthObjective.objective) env->DeleteLocalRef(displayHealthObjective.objective);
+    if (displayHealthObjective.scoreboard) env->DeleteLocalRef(displayHealthObjective.scoreboard);
     if (hideTeamObj) env->DeleteLocalRef(hideTeamObj);
     if (hideScoreboardObj) env->DeleteLocalRef(hideScoreboardObj);
     if (listObj) env->DeleteLocalRef(listObj);
@@ -7173,18 +6287,10 @@ static void EnsureModernTntClass(JNIEnv* env) {
         }
     }
     if (g_tntClass_121 && !g_tntGetFuse_121) {
-        const char* mNames[] = { "method_6938", "getFuse", "m_32067_", nullptr };
-        for (int i = 0; mNames[i] && !g_tntGetFuse_121; ++i) {
-            g_tntGetFuse_121 = env->GetMethodID(g_tntClass_121, mNames[i], "()I");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_tntGetFuse_121 = nullptr; }
-        }
+        lc::EnsureMethodID(env, g_tntClass_121, &g_tntGetFuse_121, {"method_6938", "getFuse", "m_32067_"}, "()I");
     }
     if (g_tntClass_121 && !g_tntFuseField_121) {
-        const char* fNames[] = { "field_7218", "fuse", "f_32048_", nullptr };
-        for (int i = 0; fNames[i] && !g_tntFuseField_121; ++i) {
-            g_tntFuseField_121 = env->GetFieldID(g_tntClass_121, fNames[i], "I");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_tntFuseField_121 = nullptr; }
-        }
+        lc::EnsureFieldID(env, g_tntClass_121, &g_tntFuseField_121, {"field_7218", "fuse", "f_32048_"}, "I");
     }
 }
 
@@ -7203,11 +6309,8 @@ static void UpdateTntScan121(JNIEnv* env, const Config& cfg) {
     if (!g_clientWorldGetEntities_121) {
         jclass worldCls = env->GetObjectClass(world);
         if (worldCls) {
-            const char* names[] = { "method_18112", "getEntities", "entitiesForRendering", "m_104812_", nullptr };
-            for (int i = 0; names[i] && !g_clientWorldGetEntities_121; ++i) {
-                g_clientWorldGetEntities_121 = env->GetMethodID(worldCls, names[i], "()Ljava/lang/Iterable;");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_clientWorldGetEntities_121 = nullptr; }
-            }
+            lc::EnsureMethodID(env, worldCls, &g_clientWorldGetEntities_121,
+                {"method_18112", "getEntities", "entitiesForRendering", "m_104812_"}, "()Ljava/lang/Iterable;");
             env->DeleteLocalRef(worldCls);
         }
     }
@@ -7278,6 +6381,7 @@ static void UpdateTntScan121(JNIEnv* env, const Config& cfg) {
             rec.y = y + 0.9;
             rec.z = z;
             rec.fuseSeconds = (float)fuse / 20.0f;
+            rec.sampleMs = GetTickCount64();
             localList.push_back(rec);
         }
         env->DeleteLocalRef(ent);
@@ -7688,15 +6792,8 @@ static void EnsureBlockPosCache(JNIEnv* env, jobject beObj) {
         jclass beCls = env->GetObjectClass(beObj);
         if (beCls) {
             // Mojmap: getBlockPos, Yarn: getPos/method_11014
-            const char* mNames[] = { "getBlockPos", "getPos", "method_11014", "f_58858_", nullptr };
-            for (int i = 0; mNames[i] && !g_beGetPos_121; i++) {
-                g_beGetPos_121 = env->GetMethodID(beCls, mNames[i], "()Lnet/minecraft/core/BlockPos;");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_beGetPos_121 = nullptr; }
-                if (!g_beGetPos_121) {
-                    g_beGetPos_121 = env->GetMethodID(beCls, mNames[i], "()Lnet/minecraft/class_2338;");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_beGetPos_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, beCls, &g_beGetPos_121,
+                {"getBlockPos", "getPos", "method_11014", "f_58858_"}, {"()Lnet/minecraft/core/BlockPos;", "()Lnet/minecraft/class_2338;"});
             env->DeleteLocalRef(beCls);
         }
     }
@@ -7716,22 +6813,9 @@ static void EnsureBlockPosCache(JNIEnv* env, jobject beObj) {
             g_blockPosClass_121 = (jclass)env->NewGlobalRef(bp);
             env->DeleteLocalRef(bp);
             
-            const char* xNames[] = { "x", "field_11175", "field_13358", "f_123290_", nullptr };
-            const char* yNames[] = { "y", "field_11174", "field_13357", "f_123291_", nullptr };
-            const char* zNames[] = { "z", "field_11173", "field_11172", "field_13359", "f_123292_", nullptr };
-
-            for (int i = 0; xNames[i] && !g_blockPosX_121; i++) {
-                g_blockPosX_121 = env->GetFieldID(g_blockPosClass_121, xNames[i], "I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockPosX_121 = nullptr; }
-            }
-            for (int i = 0; yNames[i] && !g_blockPosY_121; i++) {
-                g_blockPosY_121 = env->GetFieldID(g_blockPosClass_121, yNames[i], "I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockPosY_121 = nullptr; }
-            }
-            for (int i = 0; zNames[i] && !g_blockPosZ_121; i++) {
-                g_blockPosZ_121 = env->GetFieldID(g_blockPosClass_121, zNames[i], "I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockPosZ_121 = nullptr; }
-            }
+            lc::EnsureFieldID(env, g_blockPosClass_121, &g_blockPosX_121, {"x", "field_11175", "field_13358", "f_123290_"}, "I");
+            lc::EnsureFieldID(env, g_blockPosClass_121, &g_blockPosY_121, {"y", "field_11174", "field_13357", "f_123291_"}, "I");
+            lc::EnsureFieldID(env, g_blockPosClass_121, &g_blockPosZ_121, {"z", "field_11173", "field_11172", "field_13359", "f_123292_"}, "I");
 
             if (!g_blockPosX_121 || !g_blockPosY_121 || !g_blockPosZ_121) {
                 const char* v3iNames[] = { "net.minecraft.core.Vec3i", "net.minecraft.class_2382", "net.minecraft.util.math.Vec3i", nullptr };
@@ -7745,18 +6829,9 @@ static void EnsureBlockPosCache(JNIEnv* env, jobject beObj) {
                     }
                 }
                 if (vec3iCls) {
-                    for (int i = 0; xNames[i] && !g_blockPosX_121; i++) {
-                        g_blockPosX_121 = env->GetFieldID(vec3iCls, xNames[i], "I");
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockPosX_121 = nullptr; }
-                    }
-                    for (int i = 0; yNames[i] && !g_blockPosY_121; i++) {
-                        g_blockPosY_121 = env->GetFieldID(vec3iCls, yNames[i], "I");
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockPosY_121 = nullptr; }
-                    }
-                    for (int i = 0; zNames[i] && !g_blockPosZ_121; i++) {
-                        g_blockPosZ_121 = env->GetFieldID(vec3iCls, zNames[i], "I");
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockPosZ_121 = nullptr; }
-                    }
+                    lc::EnsureFieldID(env, vec3iCls, &g_blockPosX_121, {"x", "field_11175", "field_13358", "f_123290_"}, "I");
+                    lc::EnsureFieldID(env, vec3iCls, &g_blockPosY_121, {"y", "field_11174", "field_13357", "f_123291_"}, "I");
+                    lc::EnsureFieldID(env, vec3iCls, &g_blockPosZ_121, {"z", "field_11173", "field_11172", "field_13359", "f_123292_"}, "I");
                     env->DeleteLocalRef(vec3iCls);
                 }
             }
@@ -7814,41 +6889,18 @@ static void EnsureBlockPosCache(JNIEnv* env, jobject beObj) {
     if (!g_beBlockPosField_121 && g_blockPosClass_121 && beObj) {
         jclass beCls2 = env->GetObjectClass(beObj);
         if (beCls2) {
-            const char* posNames[] = { "worldPosition", "pos", "field_11177", "f_58851_", nullptr };
-            const char* posSigs[] = { "Lnet/minecraft/core/BlockPos;", "Lnet/minecraft/class_2338;", nullptr };
-            for (int ni = 0; posNames[ni] && !g_beBlockPosField_121; ni++) {
-                for (int si = 0; posSigs[si] && !g_beBlockPosField_121; si++) {
-                    g_beBlockPosField_121 = env->GetFieldID(beCls2, posNames[ni], posSigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_beBlockPosField_121 = nullptr; }
-                }
-            }
+            lc::EnsureFieldIDAnySig(env, beCls2, &g_beBlockPosField_121,
+                {"worldPosition", "pos", "field_11177", "f_58851_"},
+                {"Lnet/minecraft/core/BlockPos;", "Lnet/minecraft/class_2338;"});
             env->DeleteLocalRef(beCls2);
         }
     }
 
     // BlockPos coordinate methods fallback
     if (g_blockPosClass_121) {
-        if (!g_blockPosGetX_121) {
-            const char* names[] = { "getX", "method_4900", nullptr };
-            for (int i = 0; names[i] && !g_blockPosGetX_121; i++) {
-                g_blockPosGetX_121 = env->GetMethodID(g_blockPosClass_121, names[i], "()I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockPosGetX_121 = nullptr; }
-            }
-        }
-        if (!g_blockPosGetY_121) {
-            const char* names[] = { "getY", "method_4898", nullptr };
-            for (int i = 0; names[i] && !g_blockPosGetY_121; i++) {
-                g_blockPosGetY_121 = env->GetMethodID(g_blockPosClass_121, names[i], "()I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockPosGetY_121 = nullptr; }
-            }
-        }
-        if (!g_blockPosGetZ_121) {
-            const char* names[] = { "getZ", "method_4896", nullptr };
-            for (int i = 0; names[i] && !g_blockPosGetZ_121; i++) {
-                g_blockPosGetZ_121 = env->GetMethodID(g_blockPosClass_121, names[i], "()I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_blockPosGetZ_121 = nullptr; }
-            }
-        }
+        lc::EnsureMethodID(env, g_blockPosClass_121, &g_blockPosGetX_121, {"getX", "method_4900"}, "()I");
+        lc::EnsureMethodID(env, g_blockPosClass_121, &g_blockPosGetY_121, {"getY", "method_4898"}, "()I");
+        lc::EnsureMethodID(env, g_blockPosClass_121, &g_blockPosGetZ_121, {"getZ", "method_4896"}, "()I");
     }
 
     static bool s_bpDiag = false;
@@ -8090,28 +7142,9 @@ static bool ResolveModernChestStealerSlotMappings(JNIEnv* env, jobject slotObj) 
         const char* names[] = { "y", "yDisplayPosition", "field_7872", "f_40222_", nullptr };
         g_chestStealerSlotYField_121 = TryGetFieldAny121(env, slotCls, names, intSigs);
     }
-    if (!g_chestStealerSlotHasStackMethod_121) {
-        const char* names[] = { "hasStack", "hasItem", "method_7681", "m_6657_", nullptr };
-        for (int i = 0; names[i] && !g_chestStealerSlotHasStackMethod_121; i++) {
-            g_chestStealerSlotHasStackMethod_121 = env->GetMethodID(slotCls, names[i], "()Z");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_chestStealerSlotHasStackMethod_121 = nullptr; }
-        }
-    }
-    if (!g_chestStealerSlotGetStackMethod_121) {
-        const char* names[] = { "getItem", "getStack", "method_7677", "m_7993_", nullptr };
-        const char* sigs[] = {
-            "()Lnet/minecraft/world/item/ItemStack;",
-            "()Lnet/minecraft/class_1799;",
-            "()Lnet/minecraft/item/ItemStack;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_chestStealerSlotGetStackMethod_121; ni++) {
-            for (int si = 0; sigs[si] && !g_chestStealerSlotGetStackMethod_121; si++) {
-                g_chestStealerSlotGetStackMethod_121 = env->GetMethodID(slotCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_chestStealerSlotGetStackMethod_121 = nullptr; }
-            }
-        }
-    }
+    lc::EnsureMethodID(env, slotCls, &g_chestStealerSlotHasStackMethod_121, {"hasStack", "hasItem", "method_7681", "m_6657_"}, "()Z");
+    lc::EnsureMethodIDAnySig(env, slotCls, &g_chestStealerSlotGetStackMethod_121,
+        {"getItem", "getStack", "method_7677", "m_7993_"}, {"()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;", "()Lnet/minecraft/item/ItemStack;"});
     env->DeleteLocalRef(slotCls);
     return g_chestStealerSlotIdField_121 && g_chestStealerSlotXField_121 &&
         g_chestStealerSlotYField_121 && g_chestStealerSlotHasStackMethod_121;
@@ -8123,23 +7156,11 @@ static bool ResolveModernItemStackCustomNameMappings(JNIEnv* env, jclass stackCl
 
     // 26.x removed ItemStack.hasCustomName(); getCustomName() returns a nullable
     // Component instead. Try that accessor first so 26.1+ keeps the custom-item check.
-    const char* getSigs[] = {
-        "()Lnet/minecraft/network/chat/Component;",
-        "()Lnet/minecraft/text/Text;",
-        "()Lnet/minecraft/class_2561;",
-        nullptr
-    };
-    for (int i = 0; getSigs[i] && !g_itemStackGetCustomName_121; i++) {
-        g_itemStackGetCustomName_121 = env->GetMethodID(stackCls, "getCustomName", getSigs[i]);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetCustomName_121 = nullptr; }
-    }
+    lc::EnsureMethodIDAnySig(env, stackCls, &g_itemStackGetCustomName_121,
+        {"getCustomName"}, {"()Lnet/minecraft/network/chat/Component;", "()Lnet/minecraft/text/Text;", "()Lnet/minecraft/class_2561;"});
 
     if (!g_itemStackGetCustomName_121) {
-        const char* names[] = { "hasCustomName", "method_7986", "m_41784_", nullptr };
-        for (int i = 0; names[i] && !g_itemStackHasCustomName_121; i++) {
-            g_itemStackHasCustomName_121 = env->GetMethodID(stackCls, names[i], "()Z");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackHasCustomName_121 = nullptr; }
-        }
+        lc::EnsureMethodID(env, stackCls, &g_itemStackHasCustomName_121, {"hasCustomName", "method_7986", "m_41784_"}, "()Z");
     }
 
     return g_itemStackGetCustomName_121 || g_itemStackHasCustomName_121;
@@ -8220,7 +7241,7 @@ static bool IsModernChestStealerPhysicalContainer() {
     for (const auto& c : chests) {
         if (c.dist <= 6.5) return true;
     }
-    return false;
+    return g_chestStealerBlockProbeFound.load(std::memory_order_acquire);
 }
 
 static bool ScreenChainContainsClass121(const std::string& screenName, const char* simpleName) {
@@ -8240,6 +7261,19 @@ static bool ScreenChainContainsClass121(const std::string& screenName, const cha
         start = end + 1;
     }
     return false;
+}
+
+// True while a real Minecraft screen covers the game: the pause menu, an inventory, a
+// container, the OneClient pause screen. The chat screen is our own cursor-unlock surface
+// rather than a menu, so it does not count. bridge.cpp's ShouldHideWorldRenderModules asks
+// the same question of the 1.8.9 GameState; the answer comes from the JNI screen chain
+// because 26.3 runs the SDL3 input backend, where neither GLFW's cursor mode nor the Win32
+// cursor flag tracks the game's own cursor grab.
+static bool ShouldHideWorldRenderModules121() {
+    std::string sn;
+    bool guiOpen = false;
+    { LockGuard lk(g_jniStateMtx); sn = g_jniScreenName; guiOpen = g_jniGuiOpen; }
+    return guiOpen && !ScreenChainContainsClass121(sn, "ChatScreen");
 }
 
 static bool IsModernTransitionScreenName(const std::string& screenName) {
@@ -8434,9 +7468,14 @@ static std::string BuildModernChestStealerStateJson(JNIEnv* env, jobject screenO
 // inventory is open; the loader performs the shift-clicks with the physical
 // mouse so vanilla code emits every window click.
 
-static void LogThrowPotModernRateLimited(const char* message);
+static void LogThrowPotModernRateLimited(const char* message) {
+    static DWORD s_lastThrowPotLogMs121 = 0;
+    const DWORD now = GetTickCount();
+    if (now - s_lastThrowPotLogMs121 < 5000) return;
+    s_lastThrowPotLogMs121 = now;
+    Log(std::string("Throwpot: ") + (message ? message : "unknown"));
+}
 
-static jfieldID g_refillSplashPotionField_121 = nullptr;
 static jfieldID g_refillPotionField_121 = nullptr;
 static jfieldID g_refillGoldenAppleField_121 = nullptr;
 static jfieldID g_refillEnchantedGoldenAppleField_121 = nullptr;
@@ -8466,58 +7505,10 @@ static jfieldID ResolveRefillItemsStaticField121(
 }
 
 static bool EnsureRefillItemMappings121(JNIEnv* env) {
-    if (!g_itemsClass_121) {
-        // Reuse the AutoTotem Items-class resolution when it has already run.
-        const char* itemsNames[] = {
-            "net.minecraft.class_1802",
-            "net.minecraft.world.item.Items",
-            "net.minecraft.item.Items",
-            nullptr
-        };
-        for (int i = 0; itemsNames[i] && !g_itemsClass_121; i++) {
-            jclass cls = LoadClassWithLoader(env, g_gameClassLoader, itemsNames[i]);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); cls = nullptr; }
-            if (cls) g_itemsClass_121 = (jclass)env->NewGlobalRef(cls);
-        }
-        if (!g_itemsClass_121) return false;
-    }
+    // Reuse the shared Items / ItemStack.getItem() caches also used by AutoTotem.
+    if (!lc::game::EnsureItemsClass121(env, g_gameClassLoader)) return false;
+    lc::game::EnsureItemStackGetItem121(env, g_gameClassLoader);
 
-    // ItemStack.getItem() may also be unresolved when AutoTotem never ran.
-    if (!g_itemStackGetItem_121) {
-        jclass stackCls = nullptr;
-        const char* stackNames[] = {
-            "net.minecraft.class_1799",
-            "net.minecraft.world.item.ItemStack",
-            "net.minecraft.item.ItemStack",
-            nullptr
-        };
-        for (int i = 0; stackNames[i] && !stackCls; i++) {
-            stackCls = LoadClassWithLoader(env, g_gameClassLoader, stackNames[i]);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); stackCls = nullptr; }
-        }
-        if (stackCls) {
-            const char* names[] = { "getItem", "method_7909", "m_41720_", nullptr };
-            const char* sigs[] = {
-                "()Lnet/minecraft/class_1792;",
-                "()Lnet/minecraft/world/item/Item;",
-                "()Lnet/minecraft/item/Item;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_itemStackGetItem_121; ni++) {
-                for (int si = 0; si < 3 && sigs[si] && !g_itemStackGetItem_121; si++) {
-                    g_itemStackGetItem_121 = env->GetMethodID(stackCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetItem_121 = nullptr; }
-                }
-            }
-            env->DeleteLocalRef(stackCls);
-        }
-    }
-
-    if (!g_refillSplashPotionField_121) {
-        const char* names[] = { "SPLASH_POTION", "f_42736_", "field_8436", nullptr };
-        const char* sigs[] = { "Lnet/minecraft/class_1792;", "Lnet/minecraft/world/item/Item;", "Lnet/minecraft/item/Item;", nullptr };
-        g_refillSplashPotionField_121 = ResolveRefillItemsStaticField121(env, names, sigs);
-    }
     if (!g_refillPotionField_121) {
         const char* names[] = { "POTION", "f_42589_", "field_8574", nullptr };
         const char* sigs[] = { "Lnet/minecraft/class_1792;", "Lnet/minecraft/world/item/Item;", "Lnet/minecraft/item/Item;", nullptr };
@@ -8548,19 +7539,8 @@ static bool EnsureRefillItemMappings121(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); itemCls = nullptr; }
         }
         if (itemCls) {
-            const char* names[] = { "getDescriptionId", "getTranslationKey", "method_7876", "m_5671_", nullptr };
-            const char* sigs[] = {
-                "(Lnet/minecraft/class_1799;)Ljava/lang/String;",
-                "(Lnet/minecraft/world/item/ItemStack;)Ljava/lang/String;",
-                "(Lnet/minecraft/item/ItemStack;)Ljava/lang/String;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_itemGetDescriptionIdWithStack_121; ni++) {
-                for (int si = 0; sigs[si] && !g_itemGetDescriptionIdWithStack_121; si++) {
-                    g_itemGetDescriptionIdWithStack_121 = env->GetMethodID(itemCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemGetDescriptionIdWithStack_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, itemCls, &g_itemGetDescriptionIdWithStack_121,
+                {"getDescriptionId", "getTranslationKey", "method_7876", "m_5671_"}, {"(Lnet/minecraft/class_1799;)Ljava/lang/String;", "(Lnet/minecraft/world/item/ItemStack;)Ljava/lang/String;", "(Lnet/minecraft/item/ItemStack;)Ljava/lang/String;"});
             env->DeleteLocalRef(itemCls);
         }
     }
@@ -8580,20 +7560,9 @@ static bool EnsureRefillItemMappings121(JNIEnv* env) {
         }
     }
     if (g_dataComponentsClass_121 && !g_dataComponentsPotionContentsField_121) {
-        const char* names[] = { "POTION_CONTENTS", "field_49386", "f_314188_", nullptr };
-        const char* sigs[] = {
-            "Lnet/minecraft/class_9331;",
-            "Lnet/minecraft/core/component/DataComponentType;",
-            "Lnet/minecraft/component/ComponentType;",
-            "Lnet/minecraft/component/type/PotionContentsComponent;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_dataComponentsPotionContentsField_121; ni++) {
-            for (int si = 0; sigs[si] && !g_dataComponentsPotionContentsField_121; si++) {
-                g_dataComponentsPotionContentsField_121 = env->GetStaticFieldID(g_dataComponentsClass_121, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_dataComponentsPotionContentsField_121 = nullptr; }
-            }
-        }
+        lc::EnsureStaticFieldIDAnySig(env, g_dataComponentsClass_121, &g_dataComponentsPotionContentsField_121,
+            {"POTION_CONTENTS", "field_49386", "f_314188_"},
+            {"Lnet/minecraft/class_9331;", "Lnet/minecraft/core/component/DataComponentType;", "Lnet/minecraft/component/ComponentType;", "Lnet/minecraft/component/type/PotionContentsComponent;"});
     }
     if (!g_itemStackGetComponent_121) {
         jclass stackCls = nullptr;
@@ -8608,19 +7577,8 @@ static bool EnsureRefillItemMappings121(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); stackCls = nullptr; }
         }
         if (stackCls) {
-            const char* names[] = { "get", "method_57353", "m_323215_", nullptr };
-            const char* sigs[] = {
-                "(Lnet/minecraft/class_9331;)Ljava/lang/Object;",
-                "(Lnet/minecraft/core/component/DataComponentType;)Ljava/lang/Object;",
-                "(Lnet/minecraft/component/ComponentType;)Ljava/lang/Object;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_itemStackGetComponent_121; ni++) {
-                for (int si = 0; si < 3 && sigs[si] && !g_itemStackGetComponent_121; si++) {
-                    g_itemStackGetComponent_121 = env->GetMethodID(stackCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetComponent_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, stackCls, &g_itemStackGetComponent_121,
+                {"get", "method_57353", "m_323215_"}, {"(Lnet/minecraft/class_9331;)Ljava/lang/Object;", "(Lnet/minecraft/core/component/DataComponentType;)Ljava/lang/Object;", "(Lnet/minecraft/component/ComponentType;)Ljava/lang/Object;"});
             env->DeleteLocalRef(stackCls);
         }
     }
@@ -8639,19 +7597,8 @@ static bool EnsureRefillItemMappings121(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); stackCls = nullptr; }
         }
         if (stackCls) {
-            const char* names[] = { "getHoverName", "getName", "method_7864", "m_41786_", nullptr };
-            const char* sigs[] = {
-                "()Lnet/minecraft/class_2561;",
-                "()Lnet/minecraft/network/chat/Component;",
-                "()Lnet/minecraft/text/Text;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_itemStackGetHoverName_121; ni++) {
-                for (int si = 0; sigs[si] && !g_itemStackGetHoverName_121; si++) {
-                    g_itemStackGetHoverName_121 = env->GetMethodID(stackCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetHoverName_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, stackCls, &g_itemStackGetHoverName_121,
+                {"getHoverName", "getName", "method_7864", "m_41786_"}, {"()Lnet/minecraft/class_2561;", "()Lnet/minecraft/network/chat/Component;", "()Lnet/minecraft/text/Text;"});
             env->DeleteLocalRef(stackCls);
         }
     }
@@ -8668,12 +7615,7 @@ static bool EnsureRefillItemMappings121(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); compCls = nullptr; }
         }
         if (compCls) {
-            const char* names[] = { "getString", "method_10851", "m_130675_", nullptr };
-            const char* sigs[] = { "()Ljava/lang/String;", nullptr };
-            for (int ni = 0; names[ni] && !g_componentGetString_121; ni++) {
-                g_componentGetString_121 = env->GetMethodID(compCls, names[ni], sigs[0]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_componentGetString_121 = nullptr; }
-            }
+            lc::EnsureMethodIDAnySig(env, compCls, &g_componentGetString_121, {"getString", "method_10851", "m_130675_"}, {"()Ljava/lang/String;"});
             env->DeleteLocalRef(compCls);
         }
     }
@@ -8692,12 +7634,8 @@ static bool EnsureRefillItemMappings121(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); stackCls = nullptr; }
         }
         if (stackCls) {
-            const char* names[] = { "getTranslationKey", "getDescriptionId", "method_7866", "m_41603_", nullptr };
-            const char* sigs[] = { "()Ljava/lang/String;", nullptr };
-            for (int ni = 0; names[ni] && !g_itemStackGetTranslationKey_121; ni++) {
-                g_itemStackGetTranslationKey_121 = env->GetMethodID(stackCls, names[ni], sigs[0]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetTranslationKey_121 = nullptr; }
-            }
+            lc::EnsureMethodIDAnySig(env, stackCls, &g_itemStackGetTranslationKey_121,
+                {"getTranslationKey", "getDescriptionId", "method_7866", "m_41603_"}, {"()Ljava/lang/String;"});
             env->DeleteLocalRef(stackCls);
         }
     }
@@ -8836,50 +7774,6 @@ static bool IsRefillHealingPotionKey121(JNIEnv* env, jobject stackObj, jobject i
         Log(std::string("Refill potion effect/translation check: name='") + detectedName + "' map='" + detectedCompMap + "' desc='" + detectedDesc + "'");
     }
     return false;
-}
-
-// Throwpot variant: only healing SPLASH potions qualify (drinkable potions
-// would be consumed rather than thrown; apples are not throwable either).
-static bool IsRefillHealingStackSplashOnly121(JNIEnv* env, jobject stackObj, jobject item) {
-    if (!env || !stackObj) return false;
-    if (!IsRefillHealingPotionKey121(env, stackObj, item)) return false;
-
-    if (g_itemsClass_121 && g_refillSplashPotionField_121 && item) {
-        jobject target = env->GetStaticObjectField(g_itemsClass_121, g_refillSplashPotionField_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); target = nullptr; }
-        if (target) {
-            bool same = env->IsSameObject(item, target) == JNI_TRUE;
-            env->DeleteLocalRef(target);
-            if (same) return true;
-        }
-    }
-
-    jclass objCls = env->GetObjectClass(stackObj);
-    if (objCls) {
-        jmethodID toStr = env->GetMethodID(objCls, "toString", "()Ljava/lang/String;");
-        if (env->ExceptionCheck()) { env->ExceptionClear(); toStr = nullptr; }
-        if (toStr) {
-            jstring strObj = (jstring)env->CallObjectMethod(stackObj, toStr);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); strObj = nullptr; }
-            if (strObj) {
-                const char* chars = env->GetStringUTFChars(strObj, nullptr);
-                bool match = false;
-                if (chars) {
-                    std::string s = chars;
-                    for (char& c : s) c = (char)std::tolower((unsigned char)c);
-                    match = s.find("splash") != std::string::npos || s.find("miotana") != std::string::npos;
-                    env->ReleaseStringUTFChars(strObj, chars);
-                }
-                env->DeleteLocalRef(strObj);
-                if (match) {
-                    env->DeleteLocalRef(objCls);
-                    return true;
-                }
-            }
-        }
-        env->DeleteLocalRef(objCls);
-    }
-    return true;
 }
 
 static bool IsRefillHealingStack121(JNIEnv* env, jobject stackObj) {
@@ -9109,21 +8003,95 @@ static std::string BuildModernRefillStateJson(JNIEnv* env, jobject screenObj, co
     return out.str();
 }
 
+struct ChestProbeOffset121 { int dx, dy, dz; int distSq; };
+
+static void UpdateChestStealerPhysicalProbe(JNIEnv* env) {
+    // Serialize cache/JNI initialization with the fast-poll remap resets.
+    LockGuard remapGuard(g_jniRemapMtx);
+    bool found = false;
+    if (env && g_mcInstance && g_playerField_121 && g_worldField_121) {
+        jobject self = env->GetObjectField(g_mcInstance, g_playerField_121);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); self = nullptr; }
+        if (self) {
+            EnsureEntityMethods(env, self);
+            if (g_getX_121 && g_getY_121 && g_getZ_121) {
+                const double px = CallDoubleNoArgs(env, self, g_getX_121);
+                const double py = CallDoubleNoArgs(env, self, g_getY_121);
+                const double pz = CallDoubleNoArgs(env, self, g_getZ_121);
+                if (std::isfinite(px) && std::isfinite(py) && std::isfinite(pz)) {
+                    static std::vector<ChestProbeOffset121> offsets;
+                    if (offsets.empty()) {
+                        for (int dx = -7; dx <= 7; ++dx)
+                            for (int dy = -7; dy <= 7; ++dy)
+                                for (int dz = -7; dz <= 7; ++dz) {
+                                    const int sq = dx * dx + dy * dy + dz * dz;
+                                    if (sq <= 49) offsets.push_back({dx, dy, dz, sq});
+                                }
+                        std::sort(offsets.begin(), offsets.end(),
+                            [](const ChestProbeOffset121& a, const ChestProbeOffset121& b) {
+                                return a.distSq < b.distSq;
+                            });
+                    }
+                    const int bx = (int)std::floor(px);
+                    const int by = (int)std::floor(py);
+                    const int bz = (int)std::floor(pz);
+                    const double cy = py + 1.0;
+                    const double maxDistSq = 6.5 * 6.5;
+                    for (const auto& off : offsets) {
+                        const double dx = (bx + off.dx + 0.5) - px;
+                        const double dy = (by + off.dy + 0.5) - cy;
+                        const double dz = (bz + off.dz + 0.5) - pz;
+                        if (dx * dx + dy * dy + dz * dz > maxDistSq) continue;
+                        jobject block = nullptr;
+                        std::string desc;
+                        if (!GetBlockAt121IsNonAir(env, bx + off.dx, by + off.dy, bz + off.dz, &block, &desc)) continue;
+                        bool chest = false;
+                        if (block) {
+                            std::string lower;
+                            lower.reserve(desc.size());
+                            for (char ch : desc) lower.push_back((char)std::tolower((unsigned char)ch));
+                            chest = IsChestLikeToken(lower);
+                            env->DeleteLocalRef(block);
+                        }
+                        if (chest) {
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            env->DeleteLocalRef(self);
+        }
+    }
+    g_chestStealerBlockProbeFound.store(found, std::memory_order_release);
+}
+
 static void UpdateChestList(JNIEnv* env) {
     DWORD now = GetTickCount();
     if (now - g_lastChestScanMs < 100) return;
     if (IsWorldTransitionActive()) return;
-    // Skip while a container screen is open: the game thread mutates the chunk BE map
-    // as the container opens/closes, causing a race that crashes via IsInstanceOf on
-    // a partially-constructed object.  The log shows BEs jumping to 595-727 exactly
-    // when ContainerScreen / AbstractContainerScreen appears in the screen chain.
+    // Skip the chunk block-entity map while a container screen is open: the game
+    // thread mutates it as the container opens/closes, causing a race that crashes
+    // via IsInstanceOf on a partially-constructed object.  The log shows BEs
+    // jumping to 595-727 exactly when ContainerScreen / AbstractContainerScreen
+    // appears in the screen chain.  Keep the physical-chest answer fresh with a
+    // bounded block-state probe instead of freezing the cached list.
     {
         std::string sn;
         { LockGuard lk(g_jniStateMtx); sn = g_jniScreenName; }
         if (sn.find("ContainerScreen") != std::string::npos ||
-            sn.find("AbstractContainerScreen") != std::string::npos) return;
+            sn.find("AbstractContainerScreen") != std::string::npos) {
+            const DWORD lastProbe = g_chestStealerBlockProbeAtMs.load(std::memory_order_acquire);
+            if (now - lastProbe >= kChestStealerBlockProbeIntervalMs) {
+                g_chestStealerBlockProbeAtMs.store(now, std::memory_order_release);
+                UpdateChestStealerPhysicalProbe(env);
+            }
+            return;
+        }
     }
     g_lastChestScanMs = now;
+    g_chestStealerBlockProbeFound.store(false, std::memory_order_release);
+    g_chestStealerBlockProbeAtMs.store(0, std::memory_order_release);
     std::vector<ChestData121> localList;
 
     // Diagnostic: log entry every 5 seconds
@@ -9500,34 +8468,16 @@ static void EnsureBlockEspSectionMappings(JNIEnv* env, jobject chunkObj, jobject
         }
     }
     if (g_chunkSectionClass_121 && !g_sectionGetBlockState_121) {
-        const char* names[] = { "getBlockState", "method_12254", nullptr };
-        const char* sigs[]  = {
-            "(III)Lnet/minecraft/class_2680;",
-            "(III)Lnet/minecraft/world/level/block/state/BlockState;",
-            "(III)Lnet/minecraft/block/BlockState;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_sectionGetBlockState_121; ni++)
-            for (int si = 0; sigs[si] && !g_sectionGetBlockState_121; si++) {
-                g_sectionGetBlockState_121 = env->GetMethodID(g_chunkSectionClass_121, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_sectionGetBlockState_121 = nullptr; }
-            }
+        lc::EnsureMethodIDAnySig(env, g_chunkSectionClass_121, &g_sectionGetBlockState_121,
+            {"getBlockState", "method_12254"}, {"(III)Lnet/minecraft/class_2680;", "(III)Lnet/minecraft/world/level/block/state/BlockState;", "(III)Lnet/minecraft/block/BlockState;"});
     }
     if (g_chunkSectionClass_121 && !g_sectionIsEmpty_121) {
-        const char* names[] = { "isEmpty", "hasOnlyAir", "method_18077", nullptr };
-        for (int i = 0; names[i] && !g_sectionIsEmpty_121; i++) {
-            g_sectionIsEmpty_121 = env->GetMethodID(g_chunkSectionClass_121, names[i], "()Z");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_sectionIsEmpty_121 = nullptr; }
-        }
+        lc::EnsureMethodID(env, g_chunkSectionClass_121, &g_sectionIsEmpty_121, {"isEmpty", "hasOnlyAir", "method_18077"}, "()Z");
     }
     if (worldObj && !g_worldGetBottomY_121) {
         jclass wcls = env->GetObjectClass(worldObj);
         if (wcls) {
-            const char* names[] = { "getBottomY", "getMinY", "getMinBuildHeight", "method_31607", nullptr };
-            for (int i = 0; names[i] && !g_worldGetBottomY_121; i++) {
-                g_worldGetBottomY_121 = env->GetMethodID(wcls, names[i], "()I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_worldGetBottomY_121 = nullptr; }
-            }
+            lc::EnsureMethodID(env, wcls, &g_worldGetBottomY_121, {"getBottomY", "getMinY", "getMinBuildHeight", "method_31607"}, "()I");
             env->DeleteLocalRef(wcls);
         }
     }
@@ -9555,9 +8505,7 @@ static const std::string* BlockEspIdForBlock121(JNIEnv* env, jobject block) {
     return &g_blockIdCache_121.back().id;
 }
 
-struct BedPlateCandidate121 { int x, y, z; };
-struct BedPlatesChunkCache121 { std::vector<BedPlateCandidate121> beds; };
-static std::map<long long, BedPlatesChunkCache121> g_bedPlatesChunkCache;
+static std::map<long long, lc::BedPlatesChunkCache> g_bedPlatesChunkCache;
 static Mutex g_bedPlatesCacheMutex;
 
 static jclass g_javaLangClass_121 = nullptr;
@@ -9589,10 +8537,7 @@ static bool IsBedBlock121(JNIEnv* env, jobject block, const std::string* id) {
             std::string cn = utf ? utf : "";
             if (utf) env->ReleaseStringUTFChars(jn, utf);
             env->DeleteLocalRef(jn);
-            if (cn.find("BedBlock") != std::string::npos
-                || (cn.size() >= 3 && cn.compare(cn.size() - 3, 3, "Bed") == 0)) {
-                isBed = true;
-            }
+            isBed = lc::IsBedBlockClassName(cn);
         }
     }
     env->DeleteLocalRef(bcls);
@@ -9616,74 +8561,20 @@ static void PublishBlockEspFromCache121(double sx, double sy, double sz, int max
 }
 
 static void PublishBedPlatesFromCache121(JNIEnv* env, double sx, double sy, double sz, DWORD now, int scanned) {
-    std::vector<BedPlateCandidate121> allBeds;
-    for (auto& kv : g_bedPlatesChunkCache)
-        for (auto& b : kv.second.beds) allBeds.push_back(b);
-
-    auto hasBedAt = [&](int x, int y, int z) -> bool {
-        for (auto& b : allBeds) if (b.x == x && b.y == y && b.z == z) return true;
-        return false;
-    };
-
-    struct CanonicalBed121 { int x, y, z; int facing; double dist; };
-    std::vector<CanonicalBed121> canonical;
-    for (auto& b : allBeds) {
-        bool hasNegX = hasBedAt(b.x - 1, b.y, b.z);
-        bool hasNegZ = hasBedAt(b.x, b.y, b.z - 1);
-        if (!lc::BedPlatesIsCanonicalHalf(hasNegX, hasNegZ)) continue;
-        int ox = 0, oz = 0;
-        if (hasBedAt(b.x + 1, b.y, b.z)) ox = 1;
-        else if (hasBedAt(b.x - 1, b.y, b.z)) ox = -1;
-        else if (hasBedAt(b.x, b.y, b.z + 1)) oz = 1;
-        else if (hasBedAt(b.x, b.y, b.z - 1)) oz = -1;
-        int facing = (ox == 0 && oz == 0) ? 0 : lc::BedFacingFromFootOffset(ox, oz);
-        double ddx = ((double)b.x + 0.5) - sx;
-        double ddy = (double)b.y - sy;
-        double ddz = ((double)b.z + 0.5) - sz;
-        CanonicalBed121 cb;
-        cb.x = b.x; cb.y = b.y; cb.z = b.z; cb.facing = facing;
-        cb.dist = std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
-        canonical.push_back(cb);
-    }
-    std::sort(canonical.begin(), canonical.end(),
-              [](const CanonicalBed121& a, const CanonicalBed121& b) { return a.dist < b.dist; });
-    const size_t kMaxBedPlates = 32;
-    if (canonical.size() > kMaxBedPlates) canonical.resize(kMaxBedPlates);
-
-    std::vector<BedPlateRenderData> result;
-    result.reserve(canonical.size());
-    std::vector<lc::BedPlateSample> samples;
-    for (auto& bed : canonical) {
-        lc::CollectBedPlateSamples(bed.x, bed.y, bed.z, bed.facing, samples);
-        lc::BedPlateCountState counts;
-        for (auto& s : samples) {
+    const std::string diagSuffix =
+        std::string(" translationKey=") + (g_blockGetTranslationKey_121 ? "1" : "0");
+    lc::PublishBedPlatesFromCache<BedPlateRenderData>(
+        g_bedPlatesChunkCache, sx, sy, sz, now, scanned, diagSuffix,
+        [&](int x, int y, int z, std::string& outId) {
             std::string descId;
-            if (GetBlockAt121IsNonAir(env, s.x, s.y, s.z, nullptr, &descId)) {
-                std::string id = lc::BlockEspNormalizeId(descId);
-                if (!id.empty()) counts.incrementBlock(s.layer, id);
-            }
-        }
-        counts.sortLayersByFrequency();
-        std::vector<std::string> visible;
-        counts.collectVisibleBlockIds(visible);
-        BedPlateRenderData d;
-        d.x = bed.x; d.y = bed.y; d.z = bed.z;
-        d.dist = bed.dist;
-        d.blocks = visible;
-        result.push_back(std::move(d));
-    }
-
-    static DWORD s_lastBedDiagMs = 0;
-    if (now - s_lastBedDiagMs > 2000) {
-        s_lastBedDiagMs = now;
-        Log("BedPlates: halves=" + std::to_string(allBeds.size())
-            + " plates=" + std::to_string(result.size())
-            + " cachedChunks=" + std::to_string(g_bedPlatesChunkCache.size())
-            + " scannedThisTick=" + std::to_string(scanned)
-            + " translationKey=" + (g_blockGetTranslationKey_121 ? "1" : "0"));
-    }
-
-    { LockGuard lk(g_bedPlateListMutex); g_bedPlateList.swap(result); }
+            if (!GetBlockAt121IsNonAir(env, x, y, z, nullptr, &descId)) return false;
+            outId = lc::BlockEspNormalizeId(descId);
+            return !outId.empty();
+        },
+        [](const std::string& msg) { Log(msg); },
+        [](std::vector<BedPlateRenderData>& result) {
+            { LockGuard lk(g_bedPlateListMutex); g_bedPlateList.swap(result); }
+        });
 }
 
 // One section walk fills Block ESP and/or BedPlates for each visited chunk.
@@ -9779,7 +8670,7 @@ static void UpdateSectionChunkScans(JNIEnv* env) {
         if (!needBlock && !needBeds) continue;
 
         BlockEspChunkCache121 blockCache;
-        BedPlatesChunkCache121 bedCache;
+        lc::BedPlatesChunkCache bedCache;
         jobject chunkObj = env->CallObjectMethod(worldObj, g_worldGetChunkMethod_121, cx, cz);
         if (env->ExceptionCheck()) { env->ExceptionClear(); chunkObj = nullptr; }
         if (!chunkObj) continue;
@@ -9826,7 +8717,7 @@ static void UpdateSectionChunkScans(JNIEnv* env) {
                                                 }
                                             }
                                             if (needBeds && IsBedBlock121(env, block, id)) {
-                                                BedPlateCandidate121 c;
+                                                lc::BedPlateCandidate c;
                                                 c.x = (cx << 4) + lx;
                                                 c.y = sectionMinY + ly;
                                                 c.z = (cz << 4) + lz;
@@ -9865,7 +8756,7 @@ static const LONG kWorldTransitionStablePolls = 3;
 // normal movement. Sprint/elytra is well under ~2 blocks per 50ms poll, so 24 is safe.
 static const double kTeleportJumpBlocks = 24.0;
 
-static bool IsWorldTransitionActive() {
+bool IsWorldTransitionActive() {
     LockGuard lk(g_worldTransitionMutex);
     return g_worldTransitionActive;
 }
@@ -9875,11 +8766,10 @@ static bool WorldTransitionRequiresWorld() {
     return g_worldTransitionRequiresWorld;
 }
 
-static void ScheduleWorldTransition(JNIEnv* env, const char* reason) {
-    // Suspend Premotion BEFORE teardown: ServerReconfig/config-phase still
-    // invokes NativePacketHook.onPacket while C03/player JNI may be deleted.
-    ka_premotion::SuspendForWorldChange(env);
-    ClearAutoRodQueue();
+static bool ScheduleWorldTransition(JNIEnv* env, const char* reason) {
+    lc::game::AutoMaceSuspendForWorldChange121();
+    g_autoRodModule.cancelRequests();
+    g_throwPotModule.cancel();
 
     DWORD now = GetTickCount();
     const bool requiresWorld = !(reason && std::strcmp(reason, "reload-mappings") == 0);
@@ -9891,26 +8781,62 @@ static void ScheduleWorldTransition(JNIEnv* env, const char* reason) {
         else if (requiresWorld) g_worldTransitionRequiresWorld = true;
     }
     InterlockedExchange(&g_worldTransitionReadyPolls, 0);
+    // The transition gate is already armed, so AutoTotem's transition cleanup
+    // branch closes its owned inventory screen while the player/world are still
+    // readable instead of the scan thread later dropping ownership under the
+    // transition gate. Run under g_jniRemapMtx like the normal AutoTotem tick.
+    if (env && lc::game::AutoTotemNeedsTick121()) {
+        Config totemCfg;
+        { LockGuard lk(g_configMutex); totemCfg = g_config; }
+        LockGuard remapGuard(g_jniRemapMtx);
+        lc::game::UpdateAutoTotem(env, totemCfg);
+    }
+    // Arm the transition gate before suspending: concurrent KillAura ticks
+    // must not call EnsureKillAuraPremotion121/Resume while this drain runs.
+    // Suspend Premotion BEFORE teardown: ServerReconfig/config-phase still
+    // invokes NativePacketHook.onPacket while C03/player JNI may be deleted.
+    // The drain is bounded; false means cleanup is deferred and premotion's
+    // bridge-owned JNI globals must stay alive until a retry succeeds.
+    const bool premotionClean = ka_premotion::SuspendForWorldChange(env);
 
-    { LockGuard lk(g_playerListMutex); g_playerList.clear(); }
+    { g_playerSnapSlot121.reset(); LockGuard lk(g_playerListMutex); g_playerList.clear(); }
     ResetFightStatusState121();
     { LockGuard lk(g_chestListMutex); g_chestList.clear(); }
+    g_chestStealerBlockProbeFound.store(false, std::memory_order_release);
+    g_chestStealerBlockProbeAtMs.store(0, std::memory_order_release);
     ClearChestChunkCache121();
     { LockGuard lk(g_blockEspListMutex); g_blockEspList.clear(); }
     { LockGuard lk(g_blockEspCacheMutex); g_blockEspChunkCache.clear(); }
     { LockGuard lk(g_bedPlateListMutex); g_bedPlateList.clear(); }
     { LockGuard lk(g_bedPlatesCacheMutex); g_bedPlatesChunkCache.clear(); }
     { LockGuard lk(g_bgCamMutex); g_bgCamState = BgCamState(); }
+    ResetDisplayHealthRuntimeState121();
+    g_renderWorldEpoch121.fetch_add(1, std::memory_order_acq_rel);
+    lc::render_frame::SetCaptureContext(0, false);
+    InterlockedExchange(&g_nametagSuppressionWorldResetPending_121, 1);
 
     static DWORD s_lastLogMs = 0;
     if (reason && *reason && (now - s_lastLogMs >= 1000)) {
         s_lastLogMs = now;
         Log(std::string("World transition: invalidated overlay/scans (") + reason + ")");
     }
+    return premotionClean;
 }
 
 static bool TryCompleteWorldTransition(JNIEnv* env, bool inWorldNow) {
     if (!env || !IsWorldTransitionActive()) return false;
+    // Do not let modules resume/rebind while Premotion still has a deferred
+    // suspend cleanup waiting for its in-flight callbacks to drain.
+    if (ka_premotion::IsSuspendCleanupPending()) {
+        InterlockedExchange(&g_worldTransitionReadyPolls, 0);
+        return false;
+    }
+    // A deferred manual mapping reload keeps the gate closed until its reset
+    // and discovery pass finish; otherwise modules could resume in between.
+    if (InterlockedCompareExchange(&g_forceGlobalJniRemap_121, 0, 0) != 0) {
+        InterlockedExchange(&g_worldTransitionReadyPolls, 0);
+        return false;
+    }
 
     const bool requiresWorld = WorldTransitionRequiresWorld();
     std::string screenName;
@@ -9967,6 +8893,10 @@ static bool TryCompleteWorldTransition(JNIEnv* env, bool inWorldNow) {
         }
     }
     if (completed) {
+        // Retry modern mappings immediately after every completed transition,
+        // including same-world player changes and teleports.
+        lc::game::ResetAutoMaceModernCaches(env);
+        g_silentAuraNextResolveMs_121 = 0;
         InterlockedExchange(&g_worldTransitionReadyPolls, 0);
         Log("World transition: world/player/camera state stable; resuming bridge modules.");
     }
@@ -9996,11 +8926,7 @@ static std::string CallTextToString(JNIEnv* env, jobject textObj) {
     if (!textCls) return "";
 
     if (!g_textGetString_121) {
-        const char* getStringNames[] = { "getString", "method_10851", "f_130669_", nullptr };
-        for (int i = 0; getStringNames[i] && !g_textGetString_121; i++) {
-            g_textGetString_121 = env->GetMethodID(textCls, getStringNames[i], "()Ljava/lang/String;");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_textGetString_121 = nullptr; }
-        }
+        lc::EnsureMethodID(env, textCls, &g_textGetString_121, {"getString", "method_10851", "f_130669_"}, "()Ljava/lang/String;");
 
         // Last resort: some clients rename this method differently.
 
@@ -10111,54 +9037,33 @@ static void EnsureClosestPlayerCaches(JNIEnv* env) {
     if (!mcCls) return;
 
     if (!g_worldField_121) {
-        const char* worldNames[] = { "level", "world", "field_1687", "f_91073_", nullptr };
-        const char* worldSigs[] = {
-            "Lnet/minecraft/class_638;",
-            "Lnet/minecraft/client/multiplayer/ClientLevel;",
-            "Lnet/minecraft/client/world/ClientWorld;",
-            "Lnet/minecraft/world/level/Level;",
-            nullptr
-        };
-        for (int ni = 0; worldNames[ni] && !g_worldField_121; ni++) {
-            for (int si = 0; worldSigs[si] && !g_worldField_121; si++) {
-                g_worldField_121 = env->GetFieldID(mcCls, worldNames[ni], worldSigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_worldField_121 = nullptr; }
-                else if (g_worldField_121) break;
-            }
-        }
+        lc::EnsureFieldIDAnySig(env, mcCls, &g_worldField_121,
+            {"level", "world", "field_1687", "f_91073_"},
+            {"Lnet/minecraft/class_638;", "Lnet/minecraft/client/multiplayer/ClientLevel;", "Lnet/minecraft/client/world/ClientWorld;", "Lnet/minecraft/world/level/Level;"});
     }
     if (!g_playerField_121) {
-        const char* playerNames[] = { "player", "localPlayer", "field_1724", "f_91074_", nullptr };
-        const char* playerSigs[] = {
-            "Lnet/minecraft/class_746;",
-            "Lnet/minecraft/client/player/LocalPlayer;",
-            "Lnet/minecraft/world/entity/player/Player;",
-            nullptr
-        };
-        for (int ni = 0; playerNames[ni] && !g_playerField_121; ni++) {
-            for (int si = 0; playerSigs[si] && !g_playerField_121; si++) {
-                g_playerField_121 = env->GetFieldID(mcCls, playerNames[ni], playerSigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_playerField_121 = nullptr; }
-                else if (g_playerField_121) break;
-            }
-        }
+        lc::EnsureFieldIDAnySig(env, mcCls, &g_playerField_121,
+            {"player", "localPlayer", "field_1724", "f_91074_"},
+            {"Lnet/minecraft/class_746;", "Lnet/minecraft/client/player/LocalPlayer;", "Lnet/minecraft/world/entity/player/Player;"});
     }
 
     env->DeleteLocalRef(mcCls);
 }
 
+
 // Resolve only the vanilla interaction entry point needed by Silent Aura. This is
 // deliberately separate from the AutoTotem resolver so enabling this module does not
 // force unrelated inventory mappings or reflection work.
-static void EnsureSilentAuraJni(JNIEnv* env) {
+void EnsureSilentAuraJni(JNIEnv* env) {
     if (!env || !g_mcInstance || g_silentAuraRuntimeBlocked_121) return;
     // SilentAura only needs rotations; KillAura also needs attack. Keep retrying
     // attack after rotations resolve (e.g. first pass ran with null gameMode).
     const bool rotationReady = g_silentAuraMethodsResolved_121;
     const bool combatReady = g_silentAuraAttackMethod_121 != nullptr &&
-        g_silentAuraSwingMethod_121 != nullptr && g_silentAuraMainHand_121 != nullptr &&
+        g_silentAuraSwing121.Ready() && CanSwingAttack121(g_silentAuraSwing121) &&
+        g_silentAuraMainHand_121 != nullptr &&
         g_killAuraSyncHeldItemMethod_121 != nullptr && g_killAuraUseItemMethod_121 != nullptr &&
-        g_killAuraReleaseItemMethod_121 != nullptr;
+        g_killAuraReleaseItemMethod_121 != nullptr && g_killAuraIsUsingItemMethod_121 != nullptr;
     if (rotationReady && combatReady) return;
     DWORD now = GetTickCount();
     if (now < g_silentAuraNextResolveMs_121) return;
@@ -10171,21 +9076,9 @@ static void EnsureSilentAuraJni(JNIEnv* env) {
     }
 
     if (!g_gameModeFieldCached_121) {
-        const char* fieldNames[] = { "gameMode", "field_1761", "f_91078_", nullptr };
-        const char* fieldSigs[] = {
-            "Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;",
-            "Lnet/minecraft/class_636;",
-            nullptr
-        };
-        for (int ni = 0; fieldNames[ni] && !g_gameModeFieldCached_121; ni++) {
-            for (int si = 0; fieldSigs[si] && !g_gameModeFieldCached_121; si++) {
-                g_gameModeFieldCached_121 = env->GetFieldID(mcCls, fieldNames[ni], fieldSigs[si]);
-                if (env->ExceptionCheck()) {
-                    env->ExceptionClear();
-                    g_gameModeFieldCached_121 = nullptr;
-                }
-            }
-        }
+        lc::EnsureFieldIDAnySig(env, mcCls, &g_gameModeFieldCached_121,
+            {"gameMode", "field_1761", "f_91078_"},
+            {"Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;", "Lnet/minecraft/class_636;"});
     }
     env->DeleteLocalRef(mcCls);
 
@@ -10219,64 +9112,20 @@ static void EnsureSilentAuraJni(JNIEnv* env) {
             }
         }
         if (modeCls) {
-            const char* methodNames[] = { "attack", "attackEntity", "method_2918", nullptr };
-            const char* methodSigs[] = {
-                "(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/entity/Entity;)V",
-                "(Lnet/minecraft/class_1657;Lnet/minecraft/class_1297;)V",
-                "(Lnet/minecraft/entity/player/PlayerEntity;Lnet/minecraft/entity/Entity;)V",
-                nullptr
-            };
-            for (int ni = 0; methodNames[ni] && !g_silentAuraAttackMethod_121; ni++) {
-                for (int si = 0; methodSigs[si] && !g_silentAuraAttackMethod_121; si++) {
-                    g_silentAuraAttackMethod_121 = env->GetMethodID(modeCls, methodNames[ni], methodSigs[si]);
-                    if (env->ExceptionCheck()) {
-                        env->ExceptionClear();
-                        g_silentAuraAttackMethod_121 = nullptr;
-                    }
-                }
-            }
-            if (!g_killAuraSyncHeldItemMethod_121) {
-                const char* syncNames[] = { "ensureHasSentCarriedItem", "syncSelectedSlot", "method_2911", nullptr };
-                for (int i = 0; syncNames[i] && !g_killAuraSyncHeldItemMethod_121; ++i) {
-                    g_killAuraSyncHeldItemMethod_121 = env->GetMethodID(modeCls, syncNames[i], "()V");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraSyncHeldItemMethod_121 = nullptr; }
-                }
-            }
-            if (!g_killAuraUseItemMethod_121) {
-                const char* names[] = { "useItem", "interactItem", "method_2919", nullptr };
-                const char* sigs[] = {
-                    "(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/InteractionHand;)Lnet/minecraft/world/InteractionResult;",
-                    "(Lnet/minecraft/class_1657;Lnet/minecraft/class_1268;)Lnet/minecraft/class_1269;",
-                    "(Lnet/minecraft/entity/player/PlayerEntity;Lnet/minecraft/util/Hand;)Lnet/minecraft/util/ActionResult;",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_killAuraUseItemMethod_121; ++ni) {
-                    for (int si = 0; sigs[si] && !g_killAuraUseItemMethod_121; ++si) {
-                        g_killAuraUseItemMethod_121 = env->GetMethodID(modeCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraUseItemMethod_121 = nullptr; }
-                    }
-                }
-            }
-            if (!g_killAuraReleaseItemMethod_121) {
-                const char* names[] = { "releaseUsingItem", "stopUsingItem", "method_2925", nullptr };
-                const char* sigs[] = {
-                    "(Lnet/minecraft/world/entity/player/Player;)V",
-                    "(Lnet/minecraft/class_1657;)V",
-                    "(Lnet/minecraft/entity/player/PlayerEntity;)V",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_killAuraReleaseItemMethod_121; ++ni) {
-                    for (int si = 0; sigs[si] && !g_killAuraReleaseItemMethod_121; ++si) {
-                        g_killAuraReleaseItemMethod_121 = env->GetMethodID(modeCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraReleaseItemMethod_121 = nullptr; }
-                    }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, modeCls, &g_silentAuraAttackMethod_121,
+                {"attack", "attackEntity", "method_2918"}, {"(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/entity/Entity;)V", "(Lnet/minecraft/class_1657;Lnet/minecraft/class_1297;)V", "(Lnet/minecraft/entity/player/PlayerEntity;Lnet/minecraft/entity/Entity;)V"});
+            lc::EnsureMethodID(env, modeCls, &g_killAuraSyncHeldItemMethod_121,
+                {"ensureHasSentCarriedItem", "syncSelectedSlot", "method_2911"}, "()V");
+            lc::EnsureMethodIDAnySig(env, modeCls, &g_killAuraUseItemMethod_121,
+                {"useItem", "interactItem", "method_2919"}, {"(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/InteractionHand;)Lnet/minecraft/world/InteractionResult;", "(Lnet/minecraft/class_1657;Lnet/minecraft/class_1268;)Lnet/minecraft/class_1269;", "(Lnet/minecraft/entity/player/PlayerEntity;Lnet/minecraft/util/Hand;)Lnet/minecraft/util/ActionResult;"});
+            lc::EnsureMethodIDAnySig(env, modeCls, &g_killAuraReleaseItemMethod_121,
+                {"method_2897", "stopUsingItem", "releaseUsingItem"}, {"(Lnet/minecraft/world/entity/player/Player;)V", "(Lnet/minecraft/class_1657;)V", "(Lnet/minecraft/entity/player/PlayerEntity;)V"});
             env->DeleteLocalRef(modeCls);
         }
     }
 
-    if (!g_silentAuraSwingMethod_121 || !g_silentAuraSetYawMethod_121 || !g_silentAuraSetPitchMethod_121) {
+    if (!g_silentAuraSwing121.Ready() || !CanSwingAttack121(g_silentAuraSwing121) ||
+        !g_killAuraIsUsingItemMethod_121 || !g_silentAuraSetYawMethod_121 || !g_silentAuraSetPitchMethod_121) {
         const char* livingNames[] = {
             "net.minecraft.world.entity.LivingEntity",
             "net.minecraft.class_1309",
@@ -10289,40 +9138,9 @@ static void EnsureSilentAuraJni(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); livingCls = nullptr; }
         }
         if (livingCls) {
-            if (!g_silentAuraSwingMethod_121) {
-                const char* swingNames[] = { "swing", "method_6104", nullptr };
-                const char* swingSigs[] = {
-                    "(Lnet/minecraft/world/InteractionHand;)V",
-                    "(Lnet/minecraft/class_1268;)V",
-                    nullptr
-                };
-                for (int ni = 0; swingNames[ni] && !g_silentAuraSwingMethod_121; ni++) {
-                    for (int si = 0; swingSigs[si] && !g_silentAuraSwingMethod_121; si++) {
-                        g_silentAuraSwingMethod_121 = env->GetMethodID(livingCls, swingNames[ni], swingSigs[si]);
-                        if (env->ExceptionCheck()) {
-                            env->ExceptionClear();
-                            g_silentAuraSwingMethod_121 = nullptr;
-                        }
-                    }
-                }
-            }
-            if (!g_killAuraIsUsingItemMethod_121) {
-                const char* names[] = { "isUsingItem", "method_6115", nullptr };
-                for (int i = 0; names[i] && !g_killAuraIsUsingItemMethod_121; ++i) {
-                    g_killAuraIsUsingItemMethod_121 = env->GetMethodID(livingCls, names[i], "()Z");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraIsUsingItemMethod_121 = nullptr; }
-                }
-            }
-            if (!g_silentAuraSetBodyYawMethod_121) {
-                const char* bodyYawNames[] = { "setYBodyRot", "method_21701", nullptr };
-                for (int i = 0; bodyYawNames[i] && !g_silentAuraSetBodyYawMethod_121; i++) {
-                    g_silentAuraSetBodyYawMethod_121 = env->GetMethodID(livingCls, bodyYawNames[i], "(F)V");
-                    if (env->ExceptionCheck()) {
-                        env->ExceptionClear();
-                        g_silentAuraSetBodyYawMethod_121 = nullptr;
-                    }
-                }
-            }
+            ResolveMainHandSwing121(env, livingCls, g_silentAuraSwing121);
+            lc::EnsureMethodID(env, livingCls, &g_killAuraIsUsingItemMethod_121, {"method_6115", "isUsingItem"}, "()Z");
+            lc::EnsureMethodID(env, livingCls, &g_silentAuraSetBodyYawMethod_121, {"method_5636", "setBodyYaw", "setYBodyRot"}, "(F)V");
             env->DeleteLocalRef(livingCls);
         }
 
@@ -10338,39 +9156,23 @@ static void EnsureSilentAuraJni(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); entityCls = nullptr; }
         }
         if (entityCls) {
-            if (!g_silentAuraSetYawMethod_121) {
-                const char* yawNames[] = { "setYRot", "method_36456", "setYaw", nullptr };
-                for (int i = 0; yawNames[i] && !g_silentAuraSetYawMethod_121; i++) {
-                    g_silentAuraSetYawMethod_121 = env->GetMethodID(entityCls, yawNames[i], "(F)V");
-                    if (env->ExceptionCheck()) {
-                        env->ExceptionClear();
-                        g_silentAuraSetYawMethod_121 = nullptr;
-                    }
-                }
-            }
-            if (!g_silentAuraSetPitchMethod_121) {
-                const char* pitchNames[] = { "setXRot", "method_36457", "setPitch", nullptr };
-                for (int i = 0; pitchNames[i] && !g_silentAuraSetPitchMethod_121; i++) {
-                    g_silentAuraSetPitchMethod_121 = env->GetMethodID(entityCls, pitchNames[i], "(F)V");
-                    if (env->ExceptionCheck()) {
-                        env->ExceptionClear();
-                        g_silentAuraSetPitchMethod_121 = nullptr;
-                    }
-                }
-            }
+            lc::EnsureMethodID(env, entityCls, &g_silentAuraSetYawMethod_121, {"setYRot", "method_36456", "setYaw"}, "(F)V");
+            lc::EnsureMethodID(env, entityCls, &g_silentAuraSetPitchMethod_121, {"setXRot", "method_36457", "setPitch"}, "(F)V");
             env->DeleteLocalRef(entityCls);
         }
     }
 
     if (!g_silentAuraMainHand_121) {
         const char* handClassNames[] = {
-            "net.minecraft.world.InteractionHand",
             "net.minecraft.class_1268",
+            "net.minecraft.world.InteractionHand",
+            "net.minecraft.util.Hand",
             nullptr
         };
         const char* mainHandSigs[] = {
-            "Lnet/minecraft/world/InteractionHand;",
             "Lnet/minecraft/class_1268;",
+            "Lnet/minecraft/world/InteractionHand;",
+            "Lnet/minecraft/util/Hand;",
             nullptr
         };
         jclass handCls = nullptr;
@@ -10380,11 +9182,14 @@ static void EnsureSilentAuraJni(JNIEnv* env) {
         }
         if (handCls) {
             jfieldID mainField = nullptr;
-            for (int si = 0; mainHandSigs[si] && !mainField; si++) {
-                mainField = env->GetStaticFieldID(handCls, "MAIN_HAND", mainHandSigs[si]);
-                if (env->ExceptionCheck()) {
-                    env->ExceptionClear();
-                    mainField = nullptr;
+            const char* mainHandNames[] = {"field_5808", "MAIN_HAND", nullptr};
+            for (int ni = 0; mainHandNames[ni] && !mainField; ++ni) {
+                for (int si = 0; mainHandSigs[si] && !mainField; ++si) {
+                    mainField = env->GetStaticFieldID(handCls, mainHandNames[ni], mainHandSigs[si]);
+                    if (env->ExceptionCheck()) {
+                        env->ExceptionClear();
+                        mainField = nullptr;
+                    }
                 }
             }
             if (mainField) {
@@ -10419,174 +9224,91 @@ static void EnsureSilentAuraJni(JNIEnv* env) {
 static void RefreshSilentAuraMouseSensitivity(JNIEnv* env) {
     if (!env || !g_mcInstance || !g_optionsField_121) return;
 
-    if (!g_silentAuraSensResolved_121) {
-        g_silentAuraSensResolved_121 = true;
-        jobject opts = env->GetObjectField(g_mcInstance, g_optionsField_121);
-        if (env->ExceptionCheck() || !opts) {
-            env->ExceptionClear();
-            return;
-        }
-        jclass optsCls = env->GetObjectClass(opts);
-        if (optsCls) {
-            // Yarn / Mojmap / obfuscated sensitivity field variants.
-            const char* sensNames[] = { "sensitivity", "mouseSensitivity", "field_1825", "f_92075_", nullptr };
-            const char* sensSigs[] = {
-                "Lnet/minecraft/client/OptionInstance;",
-                "Lnet/minecraft/client/option/SimpleOption;",
-                "Lnet/minecraft/class_7172;",
-                "D", "F",
-                nullptr
-            };
-            for (int ni = 0; sensNames[ni] && !g_silentAuraSensField_121; ni++) {
-                for (int si = 0; sensSigs[si] && !g_silentAuraSensField_121; si++) {
-                    g_silentAuraSensField_121 = env->GetFieldID(optsCls, sensNames[ni], sensSigs[si]);
-                    if (env->ExceptionCheck()) {
-                        env->ExceptionClear();
-                        g_silentAuraSensField_121 = nullptr;
-                    }
-                }
-            }
-            env->DeleteLocalRef(optsCls);
-        }
-        env->DeleteLocalRef(opts);
-    }
-
-    if (!g_silentAuraSensField_121) return;
-
+    if (g_silentAuraSensResolved_121 && !g_silentAuraSensField_121) return;
     jobject opts = env->GetObjectField(g_mcInstance, g_optionsField_121);
     if (env->ExceptionCheck() || !opts) {
         env->ExceptionClear();
         return;
     }
-
-    // Primitive double/float path.
-    {
-        jclass optsCls = env->GetObjectClass(opts);
-        if (optsCls) {
-            // Try reading as double first via reflection on field type is heavy; probe GetDoubleField.
-            jdouble d = env->GetDoubleField(opts, g_silentAuraSensField_121);
-            if (!env->ExceptionCheck() && std::isfinite((float)d) && d > 0.0 && d <= 1.0) {
-                g_silentAuraMouseSens_121 = (float)d;
-                env->DeleteLocalRef(optsCls);
-                env->DeleteLocalRef(opts);
-                return;
-            }
+    if (!g_silentAuraSensResolved_121) {
+        jclass cls = env->GetObjectClass(opts);
+        if (!cls) {
             env->ExceptionClear();
-            jfloat f = env->GetFloatField(opts, g_silentAuraSensField_121);
-            if (!env->ExceptionCheck() && std::isfinite(f) && f > 0.0f && f <= 1.0f) {
-                g_silentAuraMouseSens_121 = f;
-                env->DeleteLocalRef(optsCls);
-                env->DeleteLocalRef(opts);
-                return;
-            }
-            env->ExceptionClear();
-            env->DeleteLocalRef(optsCls);
+            env->DeleteLocalRef(opts);
+            return;
         }
+        // A JNI field ID must only be read with its resolved type. Reading
+        // an option reference as a double can look like zero sensitivity.
+        const std::initializer_list<const char*> names = {
+            "mouseSensitivity", "sensitivity", "field_1825", "f_92075_"};
+        g_sensitivityType_121 = 'L';
+        if (!lc::EnsureFieldIDAnySig(env, cls, &g_silentAuraSensField_121, names,
+                {"Lnet/minecraft/client/option/SimpleOption;", "Lnet/minecraft/class_7172;",
+                 "Lnet/minecraft/client/OptionInstance;"})) {
+            if (lc::EnsureFieldID(env, cls, &g_silentAuraSensField_121, names, "D"))
+                g_sensitivityType_121 = 'D';
+            else if (lc::EnsureFieldID(env, cls, &g_silentAuraSensField_121, names, "F"))
+                g_sensitivityType_121 = 'F';
+        }
+        g_silentAuraSensResolved_121 = true;
+        env->DeleteLocalRef(cls);
+    }
+    if (!g_silentAuraSensField_121) {
+        env->DeleteLocalRef(opts);
+        return;
+    }
+    if (g_sensitivityType_121 != 'L') {
+        const double value = g_sensitivityType_121 == 'D'
+            ? env->GetDoubleField(opts, g_silentAuraSensField_121)
+            : env->GetFloatField(opts, g_silentAuraSensField_121);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        else if (value >= 0.0 && value <= 1.0) g_silentAuraMouseSens_121 = (float)value;
+        env->DeleteLocalRef(opts);
+        return;
     }
 
-    // SimpleOption / OptionInstance path (reuses FOV getValue method when available).
     jobject sensOpt = env->GetObjectField(opts, g_silentAuraSensField_121);
     if (env->ExceptionCheck() || !sensOpt) {
         env->ExceptionClear();
         env->DeleteLocalRef(opts);
         return;
     }
-    if (g_simpleOptionGet_121) {
-        jobject valObj = env->CallObjectMethod(sensOpt, g_simpleOptionGet_121);
-        if (!env->ExceptionCheck() && valObj) {
-            jclass dblCls = env->FindClass("java/lang/Double");
-            jclass fltCls = env->FindClass("java/lang/Float");
-            if (dblCls && env->IsInstanceOf(valObj, dblCls)) {
-                jmethodID mv = env->GetMethodID(dblCls, "doubleValue", "()D");
-                if (mv) {
-                    jdouble d = env->CallDoubleMethod(valObj, mv);
-                    if (!env->ExceptionCheck() && std::isfinite((float)d) && d > 0.0 && d <= 1.0)
+    if (!g_sensitivityGet_121) {
+        jclass cls = env->GetObjectClass(sensOpt);
+        if (cls) {
+            lc::EnsureMethodID(env, cls, &g_sensitivityGet_121,
+                {"getValue", "method_41753", "get"}, "()Ljava/lang/Object;");
+            env->DeleteLocalRef(cls);
+        } else env->ExceptionClear();
+    }
+    if (g_sensitivityGet_121) {
+        jobject value = env->CallObjectMethod(sensOpt, g_sensitivityGet_121);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        else if (value) {
+            jclass number = env->FindClass("java/lang/Number");
+            if (number && env->IsInstanceOf(value, number)) {
+                jmethodID get = env->GetMethodID(number, "doubleValue", "()D");
+                if (get) {
+                    const double d = env->CallDoubleMethod(value, get);
+                    if (!env->ExceptionCheck() && d >= 0.0 && d <= 1.0)
                         g_silentAuraMouseSens_121 = (float)d;
-                    else
-                        env->ExceptionClear();
-                }
-            } else if (fltCls && env->IsInstanceOf(valObj, fltCls)) {
-                jmethodID mv = env->GetMethodID(fltCls, "floatValue", "()F");
-                if (mv) {
-                    jfloat f = env->CallFloatMethod(valObj, mv);
-                    if (!env->ExceptionCheck() && std::isfinite(f) && f > 0.0f && f <= 1.0f)
-                        g_silentAuraMouseSens_121 = f;
-                    else
-                        env->ExceptionClear();
                 }
             }
-            if (dblCls) env->DeleteLocalRef(dblCls);
-            if (fltCls) env->DeleteLocalRef(fltCls);
-            env->DeleteLocalRef(valObj);
-        } else {
-            env->ExceptionClear();
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            if (number) env->DeleteLocalRef(number);
+            env->DeleteLocalRef(value);
         }
     }
     env->DeleteLocalRef(sensOpt);
     env->DeleteLocalRef(opts);
 }
 
-static float SilentAuraWrapSetYaw(float yaw) {
-    // Minecraft stores yaw in [-180, 180]; keep writes in-range without 360 jumps.
-    return saaim::NormalizeAngle(yaw);
-}
-
-static void SetSilentAuraPlayerLook(JNIEnv* env, jobject player, float yaw, float pitch, float bodyYaw) {
-    if (!env || !player) return;
-    float writeYaw = SilentAuraWrapSetYaw(yaw);
-    float writePitch = std::max(-90.0f, std::min(90.0f, pitch));
-    float writeBody = SilentAuraWrapSetYaw(bodyYaw);
-    if (g_silentAuraSetYawMethod_121) {
-        env->CallVoidMethod(player, g_silentAuraSetYawMethod_121, writeYaw);
-        if (env->ExceptionCheck()) env->ExceptionClear();
-    }
-    if (g_silentAuraSetPitchMethod_121) {
-        env->CallVoidMethod(player, g_silentAuraSetPitchMethod_121, writePitch);
-        if (env->ExceptionCheck()) env->ExceptionClear();
-    }
-    if (g_silentAuraSetBodyYawMethod_121) {
-        env->CallVoidMethod(player, g_silentAuraSetBodyYawMethod_121, writeBody);
-        if (env->ExceptionCheck()) env->ExceptionClear();
-    }
-    g_silentAuraLastAppliedYaw_121 = writeYaw;
-    g_silentAuraLastAppliedPitch_121 = writePitch;
-    g_silentAuraBodyYaw_121 = writeBody;
-    g_silentAuraBodyYawValid_121 = true;
-    g_silentAuraLastYawValid_121 = true;
-}
-
 // ---- KillAura (OpenMyau-Plus silent Premotion; Legit / Lock visible aim) ----
 // Credit: https://github.com/IamNespola/OpenMyau-Plus — Silent stamps look only
 // while motion packets are built, then restores the client camera.
-static DWORD     g_killAuraLastScanMs_121 = 0;
-static DWORD     g_killAuraLastAttackMs_121 = 0;
-static DWORD     g_killAuraNextIntervalMs_121 = 0;
-static int       g_killAuraAttackDelayMs_121 = 0;
-static size_t    g_killAuraPatternIndex_121 = 0;
-static std::string g_killAuraCurrentTarget_121;
-static DWORD     g_killAuraLastSwitchMs_121 = 0;
-static float     g_killAuraCombatYaw_121 = 0.0f;
-static float     g_killAuraCombatPitch_121 = 0.0f;
-static bool      g_killAuraCombatValid_121 = false;
-static float     g_killAuraYawVel_121 = 0.0f;
-static float     g_killAuraPitchVel_121 = 0.0f;
-static float     g_killAuraBodyYaw_121 = 0.0f;
-static bool      g_killAuraBodyValid_121 = false;
-static bool      g_killAuraOvershootActive_121 = false;
-static float     g_killAuraOvershootYaw_121 = 0.0f;
-static float     g_killAuraOvershootPitch_121 = 0.0f;
-static float     g_killAuraGrokOrbitPhase_121 = 0.0f;
-static bool      g_killAuraGrokEngaged_121 = false;
-static float     g_killAuraAimFracX_121 = 0.5f;
-static float     g_killAuraAimFracY_121 = 0.55f;
-static float     g_killAuraAimFracZ_121 = 0.5f;
-static DWORD     g_killAuraNextAimPointMs_121 = 0;
-static double    g_killAuraPrevTX_121 = 0.0;
-static double    g_killAuraPrevTY_121 = 0.0;
-static double    g_killAuraPrevTZ_121 = 0.0;
-static bool      g_killAuraPrevValid_121 = false;
+static lc::game::KillAuraRuntime g_killAuraRuntime;
+static lc::game::KillAuraGate g_killAuraGate;
 static bool      g_loggedKillAuraAttackFail_121 = false;
-static bool      g_loggedKillAuraClickSilentIncompat = false;
 static bool      g_loggedKillAuraSilentNoPremotion = false;
 static bool      g_killAuraSendQueueArmed_121 = false;
 static jclass    g_killAuraMovePacketClass_121 = nullptr; // global PlayerMoveC2S
@@ -10644,7 +9366,196 @@ static const char* const kKeyMappingSigs121[] = {
     nullptr
 };
 
-// Shared-check facts for a modern player candidate (KillAura, Murder Mystery).
+// Target category classes for KillAura (players, bosses, hostile mobs,
+// animals, golems, silverfish). Classes are resolved across Yarn/Mojmap names.
+static jclass g_kaLivingClass_121 = nullptr;
+static jclass g_kaBossClasses_121[4] = {};
+static jclass g_kaMobClasses_121[3] = {};
+static jclass g_kaAnimalClasses_121[2] = {};
+static jclass g_kaGolemClasses_121[2] = {};
+static jclass g_kaSilverfishClasses_121[1] = {};
+static jmethodID g_kaGetEntityId_121 = nullptr;
+static jmethodID g_kaWorldEntities_121 = nullptr;
+static jmethodID g_kaIterHasNext_121 = nullptr;
+static jmethodID g_kaIterNext_121 = nullptr;
+static bool g_kaTargetClassesTried_121 = false;
+
+static void ResetKillAuraTargetCaches121(JNIEnv* env) {
+    if (env) {
+        if (g_kaLivingClass_121) env->DeleteGlobalRef(g_kaLivingClass_121);
+        for (int i = 0; i < 4; ++i)
+            if (g_kaBossClasses_121[i]) env->DeleteGlobalRef(g_kaBossClasses_121[i]);
+        for (int i = 0; i < 3; ++i)
+            if (g_kaMobClasses_121[i]) env->DeleteGlobalRef(g_kaMobClasses_121[i]);
+        for (int i = 0; i < 2; ++i)
+            if (g_kaAnimalClasses_121[i]) env->DeleteGlobalRef(g_kaAnimalClasses_121[i]);
+        for (int i = 0; i < 2; ++i)
+            if (g_kaGolemClasses_121[i]) env->DeleteGlobalRef(g_kaGolemClasses_121[i]);
+        if (g_kaSilverfishClasses_121[0]) env->DeleteGlobalRef(g_kaSilverfishClasses_121[0]);
+    }
+    g_kaLivingClass_121 = nullptr;
+    for (int i = 0; i < 4; ++i) g_kaBossClasses_121[i] = nullptr;
+    for (int i = 0; i < 3; ++i) g_kaMobClasses_121[i] = nullptr;
+    for (int i = 0; i < 2; ++i) { g_kaAnimalClasses_121[i] = nullptr; g_kaGolemClasses_121[i] = nullptr; }
+    g_kaSilverfishClasses_121[0] = nullptr;
+    g_kaGetEntityId_121 = nullptr;
+    g_kaWorldEntities_121 = nullptr;
+    g_kaIterHasNext_121 = nullptr;
+    g_kaIterNext_121 = nullptr;
+    g_kaTargetClassesTried_121 = false;
+}
+
+static jclass LoadKillAuraClassGroup121(JNIEnv* env, const char* const* names) {
+    if (!env || !names || !names[0] || !g_gameClassLoader) return nullptr;
+    for (int i = 0; names[i]; ++i) {
+        for (int pass = 0; pass < 2; ++pass) {
+            jclass local = nullptr;
+            if (pass == 0) {
+                local = LoadClassWithLoader(env, g_gameClassLoader, names[i]);
+            } else {
+                std::string path(names[i]);
+                std::replace(path.begin(), path.end(), '.', '/');
+                local = env->FindClass(path.c_str());
+            }
+            if (env->ExceptionCheck()) { env->ExceptionClear(); local = nullptr; }
+            if (local) {
+                jclass global = (jclass)env->NewGlobalRef(local);
+                env->DeleteLocalRef(local);
+                return global;
+            }
+        }
+    }
+    return nullptr;
+}
+
+static void EnsureKillAuraTargetClasses121(JNIEnv* env) {
+    if (g_kaTargetClassesTried_121 || !env || !g_gameClassLoader) return;
+    g_kaTargetClassesTried_121 = true;
+    static const char* living[] = {
+        "net.minecraft.world.entity.LivingEntity", "net.minecraft.entity.LivingEntity",
+        "net.minecraft.class_1309", nullptr
+    };
+    g_kaLivingClass_121 = LoadKillAuraClassGroup121(env, living);
+    static const char* bossDragon[] = {
+        "net.minecraft.world.entity.boss.enderdragon.EnderDragon",
+        "net.minecraft.entity.boss.dragon.EnderDragonEntity",
+        "net.minecraft.entity.boss.EntityDragon", "net.minecraft.class_1510", nullptr
+    };
+    static const char* bossWither[] = {
+        "net.minecraft.world.entity.boss.wither.WitherBoss",
+        "net.minecraft.entity.boss.WitherEntity", "net.minecraft.entity.boss.EntityWither",
+        "net.minecraft.class_1528", nullptr
+    };
+    static const char* bossWarden[] = {
+        "net.minecraft.world.entity.monster.warden.Warden",
+        "net.minecraft.entity.mob.WardenEntity", "net.minecraft.class_7260", nullptr
+    };
+    static const char* bossGuardian[] = {
+        "net.minecraft.world.entity.monster.ElderGuardian",
+        "net.minecraft.entity.mob.ElderGuardianEntity", "net.minecraft.class_1550", nullptr
+    };
+    g_kaBossClasses_121[0] = LoadKillAuraClassGroup121(env, bossDragon);
+    g_kaBossClasses_121[1] = LoadKillAuraClassGroup121(env, bossWither);
+    g_kaBossClasses_121[2] = LoadKillAuraClassGroup121(env, bossWarden);
+    g_kaBossClasses_121[3] = LoadKillAuraClassGroup121(env, bossGuardian);
+    static const char* mobEnemy[] = {
+        "net.minecraft.world.entity.monster.Enemy", "net.minecraft.entity.mob.HostileEntity",
+        "net.minecraft.class_1588", nullptr
+    };
+    static const char* mobMonster[] = {
+        "net.minecraft.world.entity.monster.Monster", "net.minecraft.entity.mob.Monster",
+        "net.minecraft.class_1569", nullptr
+    };
+    static const char* mobLegacy[] = {
+        "net.minecraft.entity.mob.HostileEntity", "net.minecraft.entity.mob.EntityMob", nullptr
+    };
+    g_kaMobClasses_121[0] = LoadKillAuraClassGroup121(env, mobEnemy);
+    g_kaMobClasses_121[1] = LoadKillAuraClassGroup121(env, mobMonster);
+    g_kaMobClasses_121[2] = LoadKillAuraClassGroup121(env, mobLegacy);
+    static const char* animal[] = {
+        "net.minecraft.world.entity.animal.Animal",
+        "net.minecraft.entity.passive.AnimalEntity",
+        "net.minecraft.entity.passive.EntityAnimal", "net.minecraft.class_1429", nullptr
+    };
+    static const char* tameable[] = {
+        "net.minecraft.world.entity.animal.TamableAnimal",
+        "net.minecraft.entity.passive.TameableEntity",
+        "net.minecraft.entity.passive.EntityTameable", "net.minecraft.class_1321", nullptr
+    };
+    g_kaAnimalClasses_121[0] = LoadKillAuraClassGroup121(env, animal);
+    g_kaAnimalClasses_121[1] = LoadKillAuraClassGroup121(env, tameable);
+    static const char* golem[] = {
+        "net.minecraft.world.entity.animal.golem.AbstractGolem",
+        "net.minecraft.entity.passive.GolemEntity", "net.minecraft.entity.mob.AbstractGolem",
+        "net.minecraft.entity.mob.EntityGolem", "net.minecraft.entity.monster.EntityGolem",
+        "net.minecraft.class_1427", nullptr
+    };
+    static const char* golemIron[] = {
+        "net.minecraft.world.entity.animal.golem.IronGolem",
+        "net.minecraft.entity.passive.IronGolemEntity", "net.minecraft.entity.mob.IronGolemEntity",
+        "net.minecraft.entity.monster.EntityIronGolem", "net.minecraft.class_1439", nullptr
+    };
+    g_kaGolemClasses_121[0] = LoadKillAuraClassGroup121(env, golem);
+    g_kaGolemClasses_121[1] = LoadKillAuraClassGroup121(env, golemIron);
+    static const char* silverfish[] = {
+        "net.minecraft.world.entity.monster.Silverfish",
+        "net.minecraft.entity.mob.SilverfishEntity",
+        "net.minecraft.entity.monster.EntitySilverfish", "net.minecraft.class_1614", nullptr
+    };
+    g_kaSilverfishClasses_121[0] = LoadKillAuraClassGroup121(env, silverfish);
+}
+
+static bool AnyKillAuraClass121(const jclass* classes, int count) {
+    for (int i = 0; i < count; ++i) if (classes[i]) return true;
+    return false;
+}
+
+static bool KillAuraInstanceOfAny121(JNIEnv* env, jobject obj, jclass* classes, int count) {
+    for (int i = 0; i < count; ++i) {
+        if (classes[i] && env->IsInstanceOf(obj, classes[i]) == JNI_TRUE) return true;
+    }
+    return false;
+}
+
+static int KillAuraCategory121(JNIEnv* env, jobject candidate, bool isPlayer) {
+    if (isPlayer) return lc::target::CATEGORY_PLAYER;
+    EnsureKillAuraTargetClasses121(env);
+    if (g_kaLivingClass_121 && env->IsInstanceOf(candidate, g_kaLivingClass_121) != JNI_TRUE)
+        return lc::target::CATEGORY_OTHER;
+    if (KillAuraInstanceOfAny121(env, candidate, g_kaBossClasses_121, 4)) return lc::target::CATEGORY_BOSS;
+    if (KillAuraInstanceOfAny121(env, candidate, g_kaSilverfishClasses_121, 1)) return lc::target::CATEGORY_SILVERFISH;
+    if (KillAuraInstanceOfAny121(env, candidate, g_kaGolemClasses_121, 2)) return lc::target::CATEGORY_GOLEM;
+    if (KillAuraInstanceOfAny121(env, candidate, g_kaAnimalClasses_121, 2)) return lc::target::CATEGORY_ANIMAL;
+    if (KillAuraInstanceOfAny121(env, candidate, g_kaMobClasses_121, 3)) return lc::target::CATEGORY_MOB;
+    return lc::target::CATEGORY_OTHER;
+}
+
+static int KillAuraEntityId121(JNIEnv* env, jobject entity) {
+    if (!env || !entity) return -1;
+    if (!g_kaGetEntityId_121) {
+        jclass cls = env->GetObjectClass(entity);
+        if (cls) {
+            lc::EnsureMethodIDAnySig(env, cls, &g_kaGetEntityId_121,
+                {"getId", "getEntityId", "method_5628", "func_145782_y"}, {"()I"});
+            env->DeleteLocalRef(cls);
+        }
+    }
+    if (!g_kaGetEntityId_121) return -1;
+    const jint id = env->CallIntMethod(entity, g_kaGetEntityId_121);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return -1; }
+    return static_cast<int>(id);
+}
+
+static std::string KillAuraTargetKey121(JNIEnv* env, jobject entity, bool isPlayer) {
+    if (isPlayer) return GetStablePlayerName(env, entity);
+    // Non-players are keyed by entity id only: GetStablePlayerName may fall back
+    // to GameProfile accessors that exist on Player but not on arbitrary mobs.
+    const int id = KillAuraEntityId121(env, entity);
+    if (id >= 0) return std::string("entity#") + std::to_string(id);
+    return std::string("entity");
+}
+
+// Shared-check facts for a modern candidate (KillAura, Murder Mystery).
 static lc::target::Facts BuildTargetFacts121(JNIEnv* env, jobject self, jobject candidate,
                                              bool queryTeam, bool queryBot) {
     lc::target::Facts f;
@@ -10652,19 +9563,25 @@ static lc::target::Facts BuildTargetFacts121(JNIEnv* env, jobject self, jobject 
     if (f.isSelf) return f;
     if (g_playerEntityClass_121)
         f.isPlayer = env->IsInstanceOf(candidate, g_playerEntityClass_121) == JNI_TRUE;
-    if (queryTeam && g_killAuraIsSameTeam_121 && self) {
+    f.category = KillAuraCategory121(env, candidate, f.isPlayer);
+    if (queryTeam && f.isPlayer && g_killAuraIsSameTeam_121 && self) {
         jboolean teammate = env->CallBooleanMethod(self, g_killAuraIsSameTeam_121, candidate);
         if (env->ExceptionCheck()) { env->ExceptionClear(); teammate = JNI_FALSE; }
         f.teammate = teammate == JNI_TRUE;
     }
-    if (g_getHealth_121) {
-        f.health = env->CallFloatMethod(candidate, g_getHealth_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); f.health = 0.0f; }
+    if (f.isPlayer || f.category != lc::target::CATEGORY_OTHER) {
+        if (g_getHealth_121) {
+            f.health = env->CallFloatMethod(candidate, g_getHealth_121);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); f.health = 0.0f; }
+        } else {
+            f.healthKnown = false;
+        }
     } else {
         f.healthKnown = false;
     }
-    f.stableName = GetStablePlayerName(env, candidate);
-    f.botLike = queryBot && !f.stableName.empty() && LooksLikeFakePlayerLine(f.stableName);
+    f.stableName = KillAuraTargetKey121(env, candidate, f.isPlayer);
+    f.botLike = queryBot && f.isPlayer && !f.stableName.empty() &&
+        LooksLikeFakePlayerLine(f.stableName);
     return f;
 }
 
@@ -10710,57 +9627,226 @@ static int ReadCrosshairEntityHurtTime121(JNIEnv* env, jobject hitObj) {
 }
 
 static DWORD     g_killAuraNextPremotionRefreshMs_121 = 0;
-static killaura::AutoBlockState g_killAuraAutoBlockState_121;
 static void SetKillAuraUnavailableReason(const std::string& reason);
-struct KillAuraRenderSnapshot121 {
-    bool hasTarget;
-    double x, y, z;
-    bool hasAimPoint;
-    bool blocking;
-    double aimX, aimY, aimZ;
-    float health;
-    KillAuraRenderSnapshot121() : hasTarget(false), x(0), y(0), z(0),
-        hasAimPoint(false), blocking(false), aimX(0), aimY(0), aimZ(0), health(0) {}
-};
-static KillAuraRenderSnapshot121 g_killAuraRenderSnapshot_121;
-static Mutex g_killAuraRenderMutex_121;
+KillAuraRenderSnapshot121 g_killAuraRenderSnapshot_121;
+Mutex g_killAuraRenderMutex_121;
+static jmethodID g_killAuraGetEyeY_121 = nullptr;
+static jmethodID g_killAuraIsSneaking_121 = nullptr;
+static jfieldID g_killAuraLastYawClient_121 = nullptr;
+static jfieldID g_killAuraLastPitchClient_121 = nullptr;
+static std::string g_killAuraLiveTargetKey_121;
+static int       g_killAuraLiveTargetId_121 = -1;
+static float     g_killAuraAttackRange_121 = 3.0f;
+static volatile LONG g_lastKillAuraRejectLogMs_121 = 0;
+static volatile LONG g_loggedKillAuraAttackOrder_121 = 0;
 
-static float KillAuraRand01() {
-    return (float)(rand() % 10001) / 10000.0f;
-}
-static float KillAuraRandSigned01() {
-    return KillAuraRand01() * 2.0f - 1.0f;
-}
-
-static void KillAuraSendClick() {
-    INPUT in[2] = {};
-    in[0].type = INPUT_MOUSE;
-    in[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-    in[1].type = INPUT_MOUSE;
-    in[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-    SendInput(2, in, sizeof(INPUT));
-}
-
-static void KillAuraResetState() {
-    g_killAuraCombatValid_121 = false;
-    g_killAuraYawVel_121 = 0.0f;
-    g_killAuraPitchVel_121 = 0.0f;
-    g_killAuraBodyValid_121 = false;
-    g_killAuraOvershootActive_121 = false;
-    g_killAuraOvershootYaw_121 = 0.0f;
-    g_killAuraOvershootPitch_121 = 0.0f;
-    g_killAuraGrokOrbitPhase_121 = 0.0f;
-    g_killAuraGrokEngaged_121 = false;
-    g_killAuraAimFracX_121 = 0.5f;
-    g_killAuraAimFracY_121 = 0.55f;
-    g_killAuraAimFracZ_121 = 0.5f;
-    g_killAuraNextAimPointMs_121 = 0;
-    g_killAuraPrevValid_121 = false;
-    g_killAuraAutoBlockState_121 = killaura::AutoBlockState();
+static void KillAuraClearLook121() {
     ka_premotion::SetSilentCombatAngles(false, 0.0f, 0.0f, 0.0f, false);
+    ka_premotion::SetVisibleCombatAngles(false, 0.0f, 0.0f, 0.0f, false);
+}
+
+static void KillAuraLogReject121(const std::string& reason) {
+    const LONG now = (LONG)GetTickCount();
+    const LONG last = InterlockedCompareExchange(&g_lastKillAuraRejectLogMs_121, 0, 0);
+    if (last != 0 && now - last < 1000) return;
+    if (InterlockedCompareExchange(&g_lastKillAuraRejectLogMs_121, now, last) != last)
+        return;
+    Log("KillAura: attack rejected (" + reason + ")");
+}
+
+static void KillAuraLogAttackOrder121(const char* order) {
+    if (InterlockedCompareExchange(&g_loggedKillAuraAttackOrder_121, 1, 0) != 0)
+        return;
+    Log(std::string("KillAura: attack order ") + order);
+}
+
+static void KillAuraSetLiveTarget121(const std::string& key, int id) {
+    LockGuard lk(g_killAuraRenderMutex_121);
+    g_killAuraLiveTargetKey_121 = key;
+    g_killAuraLiveTargetId_121 = id;
+}
+
+static void KillAuraReadLiveTarget121(std::string* key, int* id) {
+    LockGuard lk(g_killAuraRenderMutex_121);
+    if (key) *key = g_killAuraLiveTargetKey_121;
+    if (id) *id = g_killAuraLiveTargetId_121;
+}
+
+static void EnsureKillAuraPlayerMappings121(JNIEnv* env, jobject selfObj) {
+    if (!env || !selfObj) return;
+    if (g_killAuraGetEyeY_121 && g_killAuraIsSneaking_121) return;
+    jclass cls = env->GetObjectClass(selfObj);
+    if (!cls) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return;
+    }
+    lc::EnsureMethodID(env, cls, &g_killAuraGetEyeY_121,
+        {"getEyeY", "method_23320", "m_23320_"}, "()D");
+    lc::EnsureMethodID(env, cls, &g_killAuraIsSneaking_121,
+        {"isShiftKeyDown", "isSneaking", "isCrouching", "method_5715", "method_18276",
+         "m_6144_"}, "()Z");
+    env->DeleteLocalRef(cls);
+}
+
+static float KillAuraPlayerEyeHeight121(JNIEnv* env, jobject player) {
+    if (!env || !player) return 1.62f;
+    if (g_killAuraGetEyeY_121 && g_getY_121) {
+        const jdouble eyeY = env->CallDoubleMethod(player, g_killAuraGetEyeY_121);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        } else {
+            const jdouble feetY = env->CallDoubleMethod(player, g_getY_121);
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+            } else if (std::isfinite((double)eyeY) && std::isfinite((double)feetY)) {
+                const double height = (double)eyeY - (double)feetY;
+                if (std::isfinite(height) && height > 0.1 && height < 3.0)
+                    return (float)height;
+            }
+        }
+    }
+    if (g_killAuraIsSneaking_121) {
+        const jboolean sneaking = env->CallBooleanMethod(player, g_killAuraIsSneaking_121);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        else if (sneaking == JNI_TRUE) return 1.54f;
+    }
+    return 1.62f;
+}
+
+static bool KillAuraValidateAttack121(JNIEnv* env, jobject selfObj, jobject targetObj,
+                                      bool requireObservedLook) {
+    if (!env || !selfObj || !targetObj || !g_hwnd || GetForegroundWindow() != g_hwnd) return false;
+    bool checkScreen;
+    {
+        LockGuard lock(g_configMutex);
+        if (!g_config.killAura) return false;
+        checkScreen = g_config.killAuraInventoryCheck;
+    }
+    if (checkScreen) {
+        bool read = false;
+        jobject screen = GetCurrentScreenObject(env, g_mcInstance, &read);
+        if (screen) env->DeleteLocalRef(screen);
+        if (screen || !read) return false;
+    }
+    std::string expectedKey;
+    int expectedId = -1;
+    KillAuraReadLiveTarget121(&expectedKey, &expectedId);
+    if (expectedKey.empty()) {
+        KillAuraLogReject121("no active target");
+        return false;
+    }
+    if (env->IsSameObject(selfObj, targetObj) == JNI_TRUE) {
+        KillAuraLogReject121("self target");
+        return false;
+    }
+    const bool isPlayer = g_playerEntityClass_121 &&
+        env->IsInstanceOf(targetObj, g_playerEntityClass_121) == JNI_TRUE;
+    const std::string key = KillAuraTargetKey121(env, targetObj, isPlayer);
+    const int id = KillAuraEntityId121(env, targetObj);
+    if (!killaura::SameKillAuraTarget(expectedKey, expectedId, key, id)) {
+        KillAuraLogReject121("stale or switched target identity");
+        return false;
+    }
+    if (g_getHealth_121) {
+        const jfloat health = env->CallFloatMethod(targetObj, g_getHealth_121);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            KillAuraLogReject121("target health unreadable");
+            return false;
+        }
+        if (!std::isfinite((double)health) || health <= 0.0f) {
+            KillAuraLogReject121("target is dead");
+            return false;
+        }
+    }
+    if (!g_getX_121 || !g_getY_121 || !g_getZ_121) {
+        KillAuraLogReject121("missing entity position mappings");
+        return false;
+    }
+    const double tx = env->CallDoubleMethod(targetObj, g_getX_121);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); KillAuraLogReject121("target position unreadable"); return false; }
+    const double ty = env->CallDoubleMethod(targetObj, g_getY_121);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); KillAuraLogReject121("target position unreadable"); return false; }
+    const double tz = env->CallDoubleMethod(targetObj, g_getZ_121);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); KillAuraLogReject121("target position unreadable"); return false; }
+    const double sx = env->CallDoubleMethod(selfObj, g_getX_121);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); KillAuraLogReject121("self position unreadable"); return false; }
+    const double sy = env->CallDoubleMethod(selfObj, g_getY_121);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); KillAuraLogReject121("self position unreadable"); return false; }
+    const double sz = env->CallDoubleMethod(selfObj, g_getZ_121);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); KillAuraLogReject121("self position unreadable"); return false; }
+    if (!std::isfinite(tx) || !std::isfinite(ty) || !std::isfinite(tz) ||
+        !std::isfinite(sx) || !std::isfinite(sy) || !std::isfinite(sz)) {
+        KillAuraLogReject121("non-finite live position");
+        return false;
+    }
+    float lookYaw = 0.0f, lookPitch = 0.0f;
+    if (requireObservedLook) {
+        if (!ka_premotion::LastObservedLook(&lookYaw, &lookPitch)) {
+            KillAuraLogReject121("no observed outbound look");
+            return false;
+        }
+    } else {
+        if (!g_getYaw_121 || !g_getPitch_121) {
+            KillAuraLogReject121("missing player look mappings");
+            return false;
+        }
+        lookYaw = env->CallFloatMethod(selfObj, g_getYaw_121);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); KillAuraLogReject121("look unreadable"); return false; }
+        lookPitch = env->CallFloatMethod(selfObj, g_getPitch_121);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); KillAuraLogReject121("look unreadable"); return false; }
+    }
+    if (!std::isfinite(lookYaw) || !std::isfinite(lookPitch)) {
+        KillAuraLogReject121("non-finite observed look");
+        return false;
+    }
+    const float eyeHeight = KillAuraPlayerEyeHeight121(env, selfObj);
+    const killaura::Vec3 eyes = { sx, sy + (double)eyeHeight, sz };
+    double minX, minY, minZ, maxX, maxY, maxZ;
+    saaim::PlayerAabb(tx, ty, tz, &minX, &minY, &minZ, &maxX, &maxY, &maxZ);
+    const killaura::Box targetBox = { minX, minY, minZ, maxX, maxY, maxZ };
+    const killaura::Angles look = { lookYaw, lookPitch };
+    double attackRange = 3.0;
+    {
+        LockGuard lk(g_killAuraRenderMutex_121);
+        attackRange = (double)g_killAuraAttackRange_121;
+    }
+    if (!killaura::AttackRayHitsBox(eyes, look, targetBox, attackRange)) {
+        KillAuraLogReject121("live target outside eye-box reach or observed look ray miss");
+        return false;
+    }
+    return true;
+}
+
+static void KillAuraResetState(JNIEnv* env) {
+    g_killAuraRuntime.ResetCombatState(true);
+    g_exclusiveArbiter.Release(lc::ExclusiveResource::UseItem, lc::ExclusiveOwner::KillAuraBlock);
+    KillAuraClearLook121();
+    if (env) ka_premotion::ClearPendingAttack(env);
+    ka_premotion::ResetAttackReadiness();
+    KillAuraSetLiveTarget121(std::string(), -1);
+}
+
+// Attack and block calls can enter on the movement callback while the
+// scanner is choosing a cell. Never wait for the worker inside a callback.
+// Only a selected action claims the tick. A scan alone owns nothing.
+static bool ExplosiveActionActive121() {
+    return lc::game::CombatExplosiveLookActive121() ||
+        lc::game::AutoCrystalPlacePending121() ||
+        lc::game::AnchorAuraBusy121() ||
+        lc::game::CombatExplosiveWindowActive121();
+}
+
+bool TotemCombatBusy121() {
+    if (ExplosiveActionActive121() ||
+        lc::game::CombatMeleeWindowActive121()) return true;
+    LockGuard lk(g_killAuraRenderMutex_121);
+    return g_killAuraRenderSnapshot_121.blocking;
 }
 
 static bool KillAuraSetNativeBlocking(JNIEnv* env, jobject player, bool start) {
+    CombatCall121 call;
+    if (!call.acquired || ExplosiveActionActive121()) return false;
     if (!env || !player || !g_mcInstance || !g_gameModeFieldCached_121 ||
         !g_silentAuraMainHand_121 || !g_killAuraUseItemMethod_121 ||
         !g_killAuraReleaseItemMethod_121) {
@@ -10773,27 +9859,15 @@ static bool KillAuraSetNativeBlocking(JNIEnv* env, jobject player, bool start) {
         SetKillAuraUnavailableReason("Modern game-mode object is unavailable for item use.");
         return false;
     }
+    lc::game::NoteCombatMeleeAction121();
     if (start) {
         jobject result = env->CallObjectMethod(gameMode, g_killAuraUseItemMethod_121,
                                                player, g_silentAuraMainHand_121);
-        if (result && !env->ExceptionCheck()) {
-            jclass objectCls = env->FindClass("java/lang/Object");
-            jmethodID toString = objectCls ? env->GetMethodID(objectCls, "toString", "()Ljava/lang/String;") : nullptr;
-            jstring text = toString ? (jstring)env->CallObjectMethod(result, toString) : nullptr;
-            std::string value;
-            if (!env->ExceptionCheck() && text) {
-                const char* utf = env->GetStringUTFChars(text, nullptr);
-                if (utf) { value = utf; env->ReleaseStringUTFChars(text, utf); }
-            } else if (env->ExceptionCheck()) env->ExceptionClear();
-            if (text) env->DeleteLocalRef(text);
-            if (objectCls) env->DeleteLocalRef(objectCls);
-            for (size_t i = 0; i < value.size(); ++i) value[i] = (char)std::toupper((unsigned char)value[i]);
-            if (value.find("FAIL") != std::string::npos) {
-                env->DeleteLocalRef(result);
-                env->DeleteLocalRef(gameMode);
-                SetKillAuraUnavailableReason("Server/runtime rejected native sword use.");
-                return false;
-            }
+        if (!env->ExceptionCheck() && lc::game::CombatUseRejected121(env, result)) {
+            if (result) env->DeleteLocalRef(result);
+            env->DeleteLocalRef(gameMode);
+            SetKillAuraUnavailableReason("Runtime rejected native sword use.");
+            return false;
         }
         if (result) env->DeleteLocalRef(result);
     } else {
@@ -10831,24 +9905,9 @@ static bool KillAuraReadKey121(JNIEnv* env, bool useKey, bool* mapped) {
     jclass optionsCls = env->GetObjectClass(options);
     jfieldID& cached = useKey ? g_killAuraUseKeyField_121 : g_killAuraAttackKeyField_121;
     if (optionsCls && !cached) {
-        const char* names[] = {
-            useKey ? "keyUse" : "keyAttack",
-            useKey ? "useKey" : "attackKey",
-            useKey ? "field_1904" : "field_1886",
-            nullptr
-        };
-        const char* sigs[] = {
-            "Lnet/minecraft/client/KeyMapping;",
-            "Lnet/minecraft/client/option/KeyBinding;",
-            "Lnet/minecraft/class_304;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !cached; ++ni) {
-            for (int si = 0; sigs[si] && !cached; ++si) {
-                cached = env->GetFieldID(optionsCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); cached = nullptr; }
-            }
-        }
+        lc::EnsureFieldIDAnySig(env, optionsCls, &cached,
+            {useKey ? "keyUse" : "keyAttack", useKey ? "useKey" : "attackKey", useKey ? "field_1904" : "field_1886"},
+            {"Lnet/minecraft/client/KeyMapping;", "Lnet/minecraft/client/option/KeyBinding;", "Lnet/minecraft/class_304;"});
     }
     jobject key = cached ? env->GetObjectField(options, cached) : nullptr;
     if (env->ExceptionCheck()) { env->ExceptionClear(); key = nullptr; }
@@ -10857,11 +9916,7 @@ static bool KillAuraReadKey121(JNIEnv* env, bool useKey, bool* mapped) {
     if (!key) return false;
     jclass keyCls = env->GetObjectClass(key);
     if (keyCls && !g_killAuraKeyIsDown_121) {
-        const char* names[] = { "isDown", "isPressed", "method_1434", nullptr };
-        for (int i = 0; names[i] && !g_killAuraKeyIsDown_121; ++i) {
-            g_killAuraKeyIsDown_121 = env->GetMethodID(keyCls, names[i], "()Z");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraKeyIsDown_121 = nullptr; }
-        }
+        lc::EnsureMethodID(env, keyCls, &g_killAuraKeyIsDown_121, {"isDown", "isPressed", "method_1434"}, "()Z");
     }
     bool down = false;
     if (g_killAuraKeyIsDown_121) {
@@ -10876,28 +9931,12 @@ static bool KillAuraReadKey121(JNIEnv* env, bool useKey, bool* mapped) {
 
 static void ResolveKillAuraCandidateFilters121(JNIEnv* env, jobject selfObj) {
     if (!env || !selfObj || (g_killAuraCanSeeEntity_121 && g_killAuraIsSameTeam_121)) return;
-    const char* visibilityNames[] = { "hasLineOfSight", "canSee", "method_6057", nullptr };
-    const char* teamNames[] = { "isAlliedTo", "isTeammate", "method_5737", nullptr };
-    const char* entitySigs[] = {
-        "(Lnet/minecraft/world/entity/Entity;)Z",
-        "(Lnet/minecraft/entity/Entity;)Z",
-        "(Lnet/minecraft/class_1297;)Z",
-        nullptr
-    };
     jclass walk = env->GetObjectClass(selfObj);
     for (int depth = 0; walk && depth < 12; ++depth) {
-        for (int ni = 0; visibilityNames[ni] && !g_killAuraCanSeeEntity_121; ++ni) {
-            for (int si = 0; entitySigs[si] && !g_killAuraCanSeeEntity_121; ++si) {
-                g_killAuraCanSeeEntity_121 = env->GetMethodID(walk, visibilityNames[ni], entitySigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraCanSeeEntity_121 = nullptr; }
-            }
-        }
-        for (int ni = 0; teamNames[ni] && !g_killAuraIsSameTeam_121; ++ni) {
-            for (int si = 0; entitySigs[si] && !g_killAuraIsSameTeam_121; ++si) {
-                g_killAuraIsSameTeam_121 = env->GetMethodID(walk, teamNames[ni], entitySigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraIsSameTeam_121 = nullptr; }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, walk, &g_killAuraCanSeeEntity_121,
+            {"hasLineOfSight", "canSee", "method_6057"}, {"(Lnet/minecraft/world/entity/Entity;)Z", "(Lnet/minecraft/entity/Entity;)Z", "(Lnet/minecraft/class_1297;)Z"});
+        lc::EnsureMethodIDAnySig(env, walk, &g_killAuraIsSameTeam_121,
+            {"isAlliedTo", "isTeammate", "method_5737"}, {"(Lnet/minecraft/world/entity/Entity;)Z", "(Lnet/minecraft/entity/Entity;)Z", "(Lnet/minecraft/class_1297;)Z"});
         jclass parent = (jclass)env->GetSuperclass(walk);
         env->DeleteLocalRef(walk);
         walk = parent;
@@ -10925,16 +9964,8 @@ static KillAuraHeldItemStatus InspectKillAuraHeldItem(JNIEnv* env, jobject playe
         status.reason = "Missing player class for held-stack lookup.";
         return status;
     }
-    if (!s_getMainHand) {
-        const char* names[] = { "getMainHandItem", "getMainHandStack", "method_6047", nullptr };
-        const char* sigs[] = { "()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;", nullptr };
-        for (int ni = 0; names[ni] && !s_getMainHand; ni++) {
-            for (int si = 0; sigs[si] && !s_getMainHand; si++) {
-                s_getMainHand = env->GetMethodID(plCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); s_getMainHand = nullptr; }
-            }
-        }
-    }
+    lc::EnsureMethodIDAnySig(env, plCls, &s_getMainHand,
+        {"getMainHandItem", "getMainHandStack", "method_6047"}, {"()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;"});
     env->DeleteLocalRef(plCls);
     if (!s_getMainHand) {
         status.reason = "Missing Player.getMainHandItem/getMainHandStack mapping.";
@@ -11092,19 +10123,8 @@ static KillAuraHeldItemStatus InspectKillAuraHeldItem(JNIEnv* env, jobject playe
     if (s_blocksAttacksType) {
         jclass stackCls = env->GetObjectClass(stack);
         if (stackCls && !s_containsComponent) {
-            const char* names[] = { "has", "contains", "method_57826", nullptr };
-            const char* sigs[] = {
-                "(Lnet/minecraft/core/component/DataComponentType;)Z",
-                "(Lnet/minecraft/component/ComponentType;)Z",
-                "(Lnet/minecraft/class_9331;)Z",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !s_containsComponent; ++ni) {
-                for (int si = 0; sigs[si] && !s_containsComponent; ++si) {
-                    s_containsComponent = env->GetMethodID(stackCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); s_containsComponent = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, stackCls, &s_containsComponent,
+                {"has", "contains", "method_57826"}, {"(Lnet/minecraft/core/component/DataComponentType;)Z", "(Lnet/minecraft/component/ComponentType;)Z", "(Lnet/minecraft/class_9331;)Z"});
         }
         if (stackCls) env->DeleteLocalRef(stackCls);
         if (s_containsComponent) {
@@ -11126,22 +10146,8 @@ static KillAuraHeldItemStatus InspectKillAuraHeldItem(JNIEnv* env, jobject playe
     static jmethodID s_getUseAnimation = nullptr;
     jclass stUseCls = env->GetObjectClass(stack);
     if (stUseCls && !s_getUseAnimation) {
-        const char* names[] = { "getUseAnimation", "getUseAction", "method_7976", nullptr };
-        const char* sigs[] = {
-            "()Lnet/minecraft/world/item/UseAnim;",
-            "()Lnet/minecraft/world/item/ItemUseAnimation;",
-            "()Lnet/minecraft/world/item/consume/UseAnim;",
-            "()Lnet/minecraft/util/UseAction;",
-            "()Lnet/minecraft/item/consume/UseAction;",
-            "()Lnet/minecraft/class_1839;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !s_getUseAnimation; ++ni) {
-            for (int si = 0; sigs[si] && !s_getUseAnimation; ++si) {
-                s_getUseAnimation = env->GetMethodID(stUseCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); s_getUseAnimation = nullptr; }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, stUseCls, &s_getUseAnimation,
+            {"getUseAnimation", "getUseAction", "method_7976"}, {"()Lnet/minecraft/world/item/UseAnim;", "()Lnet/minecraft/world/item/ItemUseAnimation;", "()Lnet/minecraft/world/item/consume/UseAnim;", "()Lnet/minecraft/util/UseAction;", "()Lnet/minecraft/item/consume/UseAction;", "()Lnet/minecraft/class_1839;"});
     }
     if (stUseCls) env->DeleteLocalRef(stUseCls);
     if (!s_getUseAnimation) {
@@ -11176,14 +10182,24 @@ static KillAuraHeldItemStatus InspectKillAuraHeldItem(JNIEnv* env, jobject playe
     return status;
 }
 
-static bool KillAuraPerformAttack(JNIEnv* env, jobject selfObj, jobject targetObj) {
+static bool KillAuraPerformAttackImpl(JNIEnv* env, jobject selfObj, jobject targetObj,
+                                      bool* attackAttempted, bool allowDuringMelee,
+                                      bool validateKillAuraTarget) {
+    if (attackAttempted) *attackAttempted = false;
+    CombatCall121 call;
+    if (!call.acquired || ExplosiveActionActive121()) return false;
+    if (!allowDuringMelee && lc::game::AutoMaceAttackWindowActive121()) return false;
     if (!env || !selfObj || !targetObj || !g_mcInstance) return false;
-    if (!g_silentAuraSwingMethod_121 || !g_silentAuraMainHand_121 ||
+    if (!g_silentAuraSwing121.Ready() || !CanSwingAttack121(g_silentAuraSwing121) ||
+        !g_silentAuraMainHand_121 ||
         !g_killAuraSyncHeldItemMethod_121 || !g_silentAuraAttackMethod_121 ||
         !g_gameModeFieldCached_121) {
         SetKillAuraUnavailableReason("Required swing, held-item sync, or attack mapping is unavailable.");
         return false;
     }
+    if (validateKillAuraTarget &&
+        !KillAuraValidateAttack121(env, selfObj, targetObj, true))
+        return false;
 
     jobject gameMode = env->GetObjectField(g_mcInstance, g_gameModeFieldCached_121);
     if (env->ExceptionCheck() || !gameMode) {
@@ -11201,31 +10217,72 @@ static bool KillAuraPerformAttack(JNIEnv* env, jobject selfObj, jobject targetOb
         SetKillAuraUnavailableReason("Held-item synchronization failed.");
         return false;
     }
-    env->CallVoidMethod(gameMode, g_silentAuraAttackMethod_121, selfObj, targetObj);
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-        env->DeleteLocalRef(gameMode);
-        SetKillAuraUnavailableReason("Entity attack invocation failed.");
-        return false;
-    }
-    env->CallVoidMethod(selfObj, g_silentAuraSwingMethod_121, g_silentAuraMainHand_121);
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-        env->DeleteLocalRef(gameMode);
-        SetKillAuraUnavailableReason("Swing invocation failed.");
-        return false;
+    lc::game::NoteCombatMeleeAction121();
+    if (attackAttempted) *attackAttempted = true;
+    if (validateKillAuraTarget) {
+        const auto result = SessionHelperBridge::Attack(env, gameMode, selfObj, targetObj,
+            g_silentAuraAttackMethod_121, g_silentAuraSwing121.classic, g_silentAuraMainHand_121);
+        if (result == SessionHelperBridge::AttackResult::Refused) {
+            env->DeleteLocalRef(gameMode);
+            SetKillAuraUnavailableReason("Client attack invocation failed.");
+            return false;
+        }
+        // Once attack returned, a failed animation must never replay it.
+        if (result == SessionHelperBridge::AttackResult::SwingFailed ||
+            (!g_silentAuraSwing121.classic &&
+             !SwingMainHand121(env, selfObj, g_silentAuraMainHand_121, g_silentAuraSwing121))) {
+            SetKillAuraUnavailableReason("Attack delivered but swing failed.");
+        }
+    } else {
+        env->CallVoidMethod(gameMode, g_silentAuraAttackMethod_121, selfObj, targetObj);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            env->DeleteLocalRef(gameMode);
+            SetKillAuraUnavailableReason("Entity attack invocation failed.");
+            return false;
+        }
+        if (!SwingMainHand121(env, selfObj, g_silentAuraMainHand_121, g_silentAuraSwing121)) {
+            env->DeleteLocalRef(gameMode);
+            SetKillAuraUnavailableReason("Swing invocation failed.");
+            return false;
+        }
     }
     env->DeleteLocalRef(gameMode);
+    if (validateKillAuraTarget) {
+        KillAuraLogAttackOrder121(g_silentAuraSwing121.classic
+            ? "held-sync -> GameMode.attack -> swing"
+            : "held-sync -> GameMode.attack -> local swing -> ServerboundPunchPacket");
+    }
     return true;
 }
 
+bool KillAuraPerformAttack(JNIEnv* env, jobject selfObj, jobject targetObj,
+                                  bool* attackAttempted,
+                                  bool allowDuringMelee) {
+    return KillAuraPerformAttackImpl(env, selfObj, targetObj, attackAttempted,
+        allowDuringMelee, false);
+}
+
 static bool KillAuraPremotionAttackHandler121(JNIEnv* env, jobject selfPlayer, jobject target) {
-    return KillAuraPerformAttack(env, selfPlayer, target);
+    const bool fired = KillAuraPerformAttackImpl(env, selfPlayer, target, nullptr, false, true);
+    g_killAuraRuntime.CompleteAttack(fired, GetTickCount64());
+    return fired;
+}
+
+// Serialize Resume with ScheduleWorldTransition's gate arming. If this takes
+// the mutex first, the bind/resume completes before the transition suspends;
+// if the transition already armed its gate, Resume is deferred and the next
+// UpdateKillAura tick retries after the transition completes.
+static bool TryResumePremotion121() {
+    LockGuard lk(g_worldTransitionMutex);
+    if (g_worldTransitionActive) return false;
+    return ka_premotion::ResumeAfterWorldChange();
 }
 
 // Resolve PlayerMoveC2S look fields + arm send-queue Premotion (OpenMyau-aligned).
-static void EnsureKillAuraPremotion121(JNIEnv* env) {
+void EnsureKillAuraPremotion121(JNIEnv* env) {
     if (!env || !g_mcInstance || !g_playerField_121) return;
+    if (IsWorldTransitionActive()) return;
 
     ka_premotion::BindMcPlayerLookup(g_mcInstance, g_playerField_121);
     if (g_silentAuraSetYawMethod_121 && g_silentAuraSetPitchMethod_121 &&
@@ -11235,6 +10292,27 @@ static void EnsureKillAuraPremotion121(JNIEnv* env) {
             g_silentAuraSetYawMethod_121, g_silentAuraSetPitchMethod_121,
             g_silentAuraSetBodyYawMethod_121);
     }
+    if (g_getX_121 && g_getY_121 && g_getZ_121)
+        ka_premotion::BindPlayerPositionMethods(g_getX_121, g_getY_121, g_getZ_121);
+    if (!g_killAuraLastYawClient_121 || !g_killAuraLastPitchClient_121) {
+        jobject syncPlayer = env->GetObjectField(g_mcInstance, g_playerField_121);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); syncPlayer = nullptr; }
+        if (syncPlayer) {
+            jclass syncCls = env->GetObjectClass(syncPlayer);
+            if (syncCls) {
+                lc::EnsureFieldID(env, syncCls, &g_killAuraLastYawClient_121,
+                    {"field_3941", "lastYawClient", "yRotLast"}, "F");
+                lc::EnsureFieldID(env, syncCls, &g_killAuraLastPitchClient_121,
+                    {"field_3925", "lastPitchClient", "xRotLast"}, "F");
+                env->DeleteLocalRef(syncCls);
+            }
+            env->DeleteLocalRef(syncPlayer);
+        }
+    }
+    if (g_killAuraLastYawClient_121 && g_killAuraLastPitchClient_121) {
+        ka_premotion::BindPlayerLookSyncFields(
+            g_killAuraLastYawClient_121, g_killAuraLastPitchClient_121);
+    }
 
     if (g_killAuraSendQueueArmed_121 && g_killAuraMovePacketClass_121 &&
         g_killAuraMoveYaw_121 && g_killAuraMovePitch_121) {
@@ -11242,7 +10320,7 @@ static void EnsureKillAuraPremotion121(JNIEnv* env) {
             g_killAuraMovePacketClass_121,
             g_killAuraMoveYaw_121, g_killAuraMovePitch_121,
             g_killAuraMoveChangeLook_121);
-        ka_premotion::ResumeAfterWorldChange();
+        (void)TryResumePremotion121();
         return;
     }
 
@@ -11274,21 +10352,9 @@ static void EnsureKillAuraPremotion121(JNIEnv* env) {
 
     if (!g_killAuraMoveYaw_121 || !g_killAuraMovePitch_121) {
         jclass cls = g_killAuraMovePacketClass_121;
-        const char* yawNames[] = { "yaw", "field_12887", "yRot", "f_133808_", nullptr };
-        const char* pitchNames[] = { "pitch", "field_12885", "xRot", "f_133809_", nullptr };
-        const char* lookNames[] = { "changeLook", "looks", "field_12891", "hasRot", "f_133811_", nullptr };
-        for (int i = 0; yawNames[i] && !g_killAuraMoveYaw_121; i++) {
-            g_killAuraMoveYaw_121 = env->GetFieldID(cls, yawNames[i], "F");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraMoveYaw_121 = nullptr; }
-        }
-        for (int i = 0; pitchNames[i] && !g_killAuraMovePitch_121; i++) {
-            g_killAuraMovePitch_121 = env->GetFieldID(cls, pitchNames[i], "F");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraMovePitch_121 = nullptr; }
-        }
-        for (int i = 0; lookNames[i] && !g_killAuraMoveChangeLook_121; i++) {
-            g_killAuraMoveChangeLook_121 = env->GetFieldID(cls, lookNames[i], "Z");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_killAuraMoveChangeLook_121 = nullptr; }
-        }
+        lc::EnsureFieldID(env, cls, &g_killAuraMoveYaw_121, {"yaw", "field_12887", "yRot", "f_133808_"}, "F");
+        lc::EnsureFieldID(env, cls, &g_killAuraMovePitch_121, {"pitch", "field_12885", "xRot", "f_133809_"}, "F");
+        lc::EnsureFieldID(env, cls, &g_killAuraMoveChangeLook_121, {"changeLook", "looks", "field_12891", "hasRot", "f_133811_"}, "Z");
         // Reflection scan for float yaw/pitch if named lookup failed.
         if (!g_killAuraMoveYaw_121 || !g_killAuraMovePitch_121) {
             jclass cCls = env->FindClass("java/lang/Class");
@@ -11362,13 +10428,15 @@ static void EnsureKillAuraPremotion121(JNIEnv* env) {
         g_killAuraMovePacketClass_121,
         g_killAuraMoveYaw_121, g_killAuraMovePitch_121,
         g_killAuraMoveChangeLook_121);
-    ka_premotion::ResumeAfterWorldChange();
+    if (!TryResumePremotion121()) return;
 
     if (g_killAuraSendQueueArmed_121) return;
 
     static const char* nhNames[] = {
         "net.minecraft.client.network.ClientPlayNetworkHandler",
+        "net.minecraft.client.network.ClientCommonNetworkHandler",
         "net.minecraft.class_634",
+        "net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl",
         "net.minecraft.client.multiplayer.ClientPacketListener",
         "net.minecraft.network.ClientConnection",
         "net.minecraft.class_2535",
@@ -11386,9 +10454,20 @@ static void EnsureKillAuraPremotion121(JNIEnv* env) {
             if (env->ExceptionCheck()) { env->ExceptionClear(); nh = nullptr; }
         }
         if (!nh) continue;
-        if (ka_premotion::ArmSendQueueHook(env, nh))
+        if (ka_premotion::ArmSendQueueHook(env, nh, true))
             g_killAuraSendQueueArmed_121 = true;
         env->DeleteLocalRef(nh);
+    }
+    if (g_killAuraSendQueueArmed_121 && gcl) {
+        for (const char* name : {"net.minecraft.client.input.KeyboardInput", "net.minecraft.class_743",
+                                 "net.minecraft.client.player.KeyboardInput"}) {
+            jclass keyboard = LoadClassWithLoader(env, gcl, name);
+            if (!keyboard) continue;
+            if (!ka_premotion::ArmMoveFix(env, keyboard, g_bridgeContext.ownership()))
+                Log("KillAura: keyboard hook unavailable; Silent MoveFix leaves movement unchanged");
+            env->DeleteLocalRef(keyboard);
+            break;
+        }
     }
 }
 
@@ -11397,114 +10476,133 @@ static void EnsureKillAuraPremotion121(JNIEnv* env) {
 // strictly between two C03s — instead of on the worker thread, so use-item and
 // attack packets never share a server tick. The gate also releases blocking
 // when target/blocking conditions are lost.
-static volatile LONG g_killAuraGateArmed_121 = 0;      // killAura on && auto-block != NONE
-static volatile LONG g_killAuraGateMode_121 = 0;       // killaura::AutoBlockMode snapshot
-static volatile LONG g_killAuraGateHasTarget_121 = 0;  // chosen target within block range
-static volatile LONG g_killAuraGateCanBlock_121 = 0;   // held item supports native blocking
-static double g_killAuraGateRangeSq_121 = 0.0;
-static DWORD g_killAuraLastGateMs_121 = 0;
-
-static void KillAuraPublishGateInputs(const Config& cfg, bool hasTargetInRange, bool canBlock) {
-    InterlockedExchange(&g_killAuraGateMode_121, (LONG)cfg.killAuraAutoBlock);
-    g_killAuraGateRangeSq_121 = (double)cfg.killAuraAutoBlockRange * cfg.killAuraAutoBlockRange;
-    InterlockedExchange(&g_killAuraGateHasTarget_121, hasTargetInRange ? 1 : 0);
-    InterlockedExchange(&g_killAuraGateCanBlock_121, canBlock ? 1 : 0);
-    InterlockedExchange(&g_killAuraGateArmed_121,
-        cfg.killAuraAutoBlock != killaura::BLOCK_NONE ? 1 : 0);
+static bool KillAuraReadDiggingOrPlacing121(JNIEnv* env) {
+    if (!env || !g_mcInstance) return false;
+    bool digging = false;
+    if (!g_killAuraGameModeDestroyingField_121 && g_gameModeFieldCached_121) {
+        jobject gm = env->GetObjectField(g_mcInstance, g_gameModeFieldCached_121);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); gm = nullptr; }
+        if (gm) {
+            jclass gmCls = env->GetObjectClass(gm);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); gmCls = nullptr; }
+            if (gmCls) {
+                lc::EnsureFieldID(env, gmCls, &g_killAuraGameModeDestroyingField_121,
+                    {"breakingBlock", "field_3717", "f_105196_", "isDestroying"}, "Z");
+                env->DeleteLocalRef(gmCls);
+            }
+            env->DeleteLocalRef(gm);
+        }
+    }
+    if (g_killAuraGameModeDestroyingField_121 && g_gameModeFieldCached_121) {
+        jobject gm = env->GetObjectField(g_mcInstance, g_gameModeFieldCached_121);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); gm = nullptr; }
+        if (gm) {
+            digging = env->GetBooleanField(gm, g_killAuraGameModeDestroyingField_121) == JNI_TRUE;
+            if (env->ExceptionCheck()) { env->ExceptionClear(); digging = false; }
+            env->DeleteLocalRef(gm);
+        }
+    }
+    if (!digging) {
+        LockGuard lk(g_jniStateMtx);
+        digging = g_jniBreakingBlock;
+    }
+    return digging;
 }
 
+struct ModernKillAuraGateHost : lc::game::KillAuraGateHost {
+    JNIEnv* env;
+    jobject selfObj;
+    ModernKillAuraGateHost(JNIEnv* e, jobject s) : env(e), selfObj(s) {}
+    bool attackPending() override { return ka_premotion::AttackPending(); }
+    int playerTick() override {
+        int tick = -1;
+        return ReadAutoRodPlayerTick121(env, selfObj, &tick) ? tick : -1;
+    }
+
+    bool ready() override {
+        return g_mcInstance && g_gameModeFieldCached_121 && g_silentAuraMainHand_121 &&
+            (!g_killAuraGate.Armed() || (g_killAuraUseItemMethod_121 && g_killAuraReleaseItemMethod_121));
+    }
+    bool readUsingItem(bool& out) override {
+        if (!g_killAuraIsUsingItemMethod_121) return false;
+        out = env->CallBooleanMethod(selfObj, g_killAuraIsUsingItemMethod_121) == JNI_TRUE;
+        if (env->ExceptionCheck()) { env->ExceptionClear(); return false; }
+        return true;
+    }
+    void noteBlockReleased() override { ka_premotion::NoteBlockReleased(); }
+    bool diggingOrPlacing() override { return KillAuraReadDiggingOrPlacing121(env); }
+    bool slotsSynced() override { return g_killAuraSyncHeldItemMethod_121 != nullptr; }
+    bool stopBlock() override { return KillAuraSetNativeBlocking(env, selfObj, false); }
+    bool startBlock() override { return KillAuraSetNativeBlocking(env, selfObj, true); }
+    bool sendSlot(int) override { return false; }
+    void setBlocking(bool blocking) override {
+        LockGuard lk(g_killAuraRenderMutex_121);
+        g_killAuraRenderSnapshot_121.blocking = blocking;
+    }
+    void observeUseItem() override {
+        ObserveExclusiveResource(lc::ExclusiveResource::UseItem, lc::ExclusiveOwner::KillAuraBlock);
+    }
+    void releaseUseItem() override {
+        g_exclusiveArbiter.Release(lc::ExclusiveResource::UseItem, lc::ExclusiveOwner::KillAuraBlock);
+    }
+    void setUnavailable(const std::string& reason) override {
+        SetKillAuraUnavailableReason(reason);
+    }
+};
+
 static bool KillAuraPremotionTickGate(JNIEnv* env, jobject selfObj) {
-    if (!env || !selfObj) return true;
-    if (InterlockedCompareExchange(&g_killAuraGateArmed_121, 0, 0) == 0) return true;
-    if (!g_mcInstance || !g_gameModeFieldCached_121 || !g_silentAuraMainHand_121 ||
-        !g_killAuraUseItemMethod_121 || !g_killAuraReleaseItemMethod_121) return true;
-
-    // One step per movement tick even if both Premotion backends ever fire.
-    const DWORD now = GetTickCount();
-    if (g_killAuraLastGateMs_121 != 0 && now - g_killAuraLastGateMs_121 < 35) return true;
-    g_killAuraLastGateMs_121 = now;
-
-    const int mode = (int)InterlockedCompareExchange(&g_killAuraGateMode_121, 0, 0);
-    const double rangeSq = g_killAuraGateRangeSq_121;
-    const bool hasTarget = InterlockedCompareExchange(&g_killAuraGateHasTarget_121, 0, 0) != 0;
-    const bool canBlock = InterlockedCompareExchange(&g_killAuraGateCanBlock_121, 0, 0) != 0;
-
-    bool usingItem = false;
-    if (g_killAuraIsUsingItemMethod_121) {
-        usingItem = env->CallBooleanMethod(selfObj, g_killAuraIsUsingItemMethod_121) == JNI_TRUE;
-        if (env->ExceptionCheck()) { env->ExceptionClear(); usingItem = false; }
-    }
-
-    killaura::AutoBlockInput input;
-    input.mode = (killaura::AutoBlockMode)mode;
-    input.hasTarget = hasTarget;
-    input.canBlock = canBlock;
-    input.playerBlocking = usingItem;
-    input.usingItem = usingItem;
-    input.diggingOrPlacing = false;
-    input.slotsSynced = g_killAuraSyncHeldItemMethod_121 != nullptr;
-    input.hasSecondSword = false;
-    input.attackDelayMs = g_killAuraAttackDelayMs_121;
-
-    // Lost target / non-blockable item: release aura-owned blocking exactly
-    // once so later attacks never land while the server sees the sword in use.
-    const bool wasStateBlocking = g_killAuraAutoBlockState_121.isBlocking ||
-        g_killAuraAutoBlockState_121.fakeBlocking;
-    if (!hasTarget || !canBlock) {
-        bool acted = false;
-        if (wasStateBlocking && usingItem &&
-            mode != killaura::BLOCK_NONE && mode != killaura::BLOCK_FAKE) {
-            acted = KillAuraSetNativeBlocking(env, selfObj, false);
-        }
-        g_killAuraAutoBlockState_121 = killaura::AutoBlockState();
-        { LockGuard lk(g_killAuraRenderMutex_121); g_killAuraRenderSnapshot_121.blocking = false; }
-        return !acted;
-    }
-
-    killaura::AutoBlockResult result =
-        killaura::StepAutoBlock(g_killAuraAutoBlockState_121, input);
-    { LockGuard lk(g_killAuraRenderMutex_121); g_killAuraRenderSnapshot_121.blocking = g_killAuraAutoBlockState_121.isBlocking; }
-
-    const uint32_t unsupported = killaura::ACTION_SWAP_EMPTY | killaura::ACTION_SWAP_SWORD |
-        killaura::ACTION_INTERACT | killaura::ACTION_BLINK_ON;
-    if ((result.actions & unsupported) != 0) {
-        SetKillAuraUnavailableReason("Selected auto-block mode requires a validated modern slot, interaction, or Blink packet adapter.");
+    // Leave the walking hook open for auxiliary rotation. The attack call
+    // itself rechecks ownership, including a target taken before the claim.
+    if (g_blockInModule.active() || g_clutchModule.active() || freecam_jvmti::BlocksInteraction()) {
+        ka_premotion::ClearPendingAttack(env);
         return false;
     }
-
-    bool acted = false;
-    if ((result.actions & killaura::ACTION_STOP_BLOCK) != 0)
-        acted = KillAuraSetNativeBlocking(env, selfObj, false) || acted;
-    if ((result.actions & killaura::ACTION_START_BLOCK) != 0)
-        acted = KillAuraSetNativeBlocking(env, selfObj, true) || acted;
-
-    // Rise discipline: a tick that carried use packets never carries an attack
-    // — except BLOCK_HYPIXEL, whose Rise "Watchdog 1.8" reference deliberately
-    // sends use-item and the attack in the same tick.
-    if (acted && mode != killaura::BLOCK_HYPIXEL) return false;
-    return result.allowAttack;
+    if (ExplosiveActionActive121()) return true;
+    // AutoMace owns this tick's attack; keep the pending hit queued and do not
+    // emit a use-item or slot packet on top of it.
+    if (lc::game::AutoMaceAttackWindowActive121()) return false;
+    if (!env || !selfObj) return true;
+    ModernKillAuraGateHost host(env, selfObj);
+    return lc::game::RunKillAuraGateStep(g_killAuraRuntime, g_killAuraGate, host, true);
 }
 
 static void UpdateKillAura(JNIEnv* env, const Config& cfg) {
     if (!cfg.killAura) {
-        g_killAuraLastScanMs_121 = 0;
-        g_killAuraLastAttackMs_121 = 0;
-        g_killAuraCurrentTarget_121.clear();
-        g_killAuraLastSwitchMs_121 = 0;
-        g_killAuraPatternIndex_121 = 0;
-        g_killAuraNextIntervalMs_121 = 0;
-        g_killAuraAttackDelayMs_121 = 0;
+        g_killAuraRuntime.ResetForDisable(true);
         { LockGuard lk(g_killAuraRenderMutex_121); g_killAuraRenderSnapshot_121 = KillAuraRenderSnapshot121(); }
         SetKillAuraUnavailableReason("");
-        KillAuraResetState();
-        InterlockedExchange(&g_killAuraGateArmed_121, 0);
-        InterlockedExchange(&g_killAuraGateHasTarget_121, 0);
+        KillAuraResetState(env);
+        g_killAuraGate.Disarm();
+        g_killAuraGate.ClearTarget();
+        ka_premotion::SetRotationDependent(false);
+        ka_premotion::SetSilentTickStamp(false);
         ka_premotion::ClearPendingAttack(env);
         return;
     }
     if (!env || !g_mcInstance) return;
+    ka_premotion::SetRotationDependent(cfg.killAuraRotMode != killaura::ROT_NONE);
+    ka_premotion::SetMoveFix(cfg.killAuraMoveFix);
+    if (g_blockInModule.active() || g_clutchModule.active()) {
+        KillAuraClearLook121();
+        ka_premotion::ClearPendingAttack(env);
+        g_killAuraGate.Publish(cfg, false, false);
+        return;
+    }
     if (IsWorldTransitionActive()) {
         ka_premotion::SuspendForWorldChange(env);
+        return;
+    }
+
+    if (ExplosiveActionActive121()) {
+        static ULONGLONG lastYieldMs = 0;
+        const ULONGLONG nowMs = GetTickCount64();
+        if (!lastYieldMs || nowMs - lastYieldMs >= 5000) {
+            Log("KillAura: yielding attack, block and look to AutoCrystal or AnchorAura");
+            lastYieldMs = nowMs;
+        }
+        KillAuraClearLook121();
+        ka_premotion::ClearPendingAttack(env);
+        g_killAuraGate.Publish(cfg, false, false);
         return;
     }
 
@@ -11512,31 +10610,26 @@ static void UpdateKillAura(JNIEnv* env, const Config& cfg) {
     // blocking immediately. Without this the aura keeps fighting while you are
     // tabbed into the Aoko GUI.
     if (g_hwnd && GetForegroundWindow() != g_hwnd) {
-        ka_premotion::SetSilentCombatAngles(false, 0.0f, 0.0f, 0.0f, false);
+        KillAuraClearLook121();
         ka_premotion::ClearPendingAttack(env);
-        KillAuraPublishGateInputs(cfg, false, false);
+        g_killAuraGate.Publish(cfg, false, false);
         return;
     }
 
     DWORD now = GetTickCount();
-    if (now - g_killAuraLastScanMs_121 < 50) return;
-    g_killAuraLastScanMs_121 = now;
-    if (g_killAuraAttackDelayMs_121 > 0) g_killAuraAttackDelayMs_121 -= 50;
+    if (!g_killAuraRuntime.BeginScanTick(now)) return;
+    if (!SessionHelperBridge::EnsureCombat(env, g_mcInstance)) {
+        SetKillAuraUnavailableReason("Combat helper unavailable, retrying.");
+        KillAuraClearLook121();
+        ka_premotion::ClearPendingAttack(env);
+        g_killAuraGate.Disarm();
+        return;
+    }
 
     static std::string s_lastKillAuraConfigSummary121;
-    std::ostringstream kaSummary;
-    kaSummary << "rot=" << cfg.killAuraRotMode
-              << " pre=" << (int)ka_premotion::GetBackend()
-              << " block=" << cfg.killAuraAutoBlock
-              << " players=" << cfg.killAuraPlayers
-              << " mobs=" << cfg.killAuraMobs
-              << " animals=" << cfg.killAuraAnimals
-              << " bosses=" << cfg.killAuraBosses
-              << " require=" << cfg.killAuraRequirePress
-              << " useRequire=" << cfg.killAuraAutoBlockRequirePress
-              << " allowMining=" << cfg.killAuraAllowMining;
-    if (kaSummary.str() != s_lastKillAuraConfigSummary121) {
-        s_lastKillAuraConfigSummary121 = kaSummary.str();
+    std::string kaSummary = lc::game::KillAuraConfigSummary(cfg, (int)ka_premotion::GetBackend());
+    if (kaSummary != s_lastKillAuraConfigSummary121) {
+        s_lastKillAuraConfigSummary121 = kaSummary;
         Log("KillAura config: " + s_lastKillAuraConfigSummary121);
     }
 
@@ -11557,7 +10650,7 @@ static void UpdateKillAura(JNIEnv* env, const Config& cfg) {
         attackCooldown = g_jniAttackCooldown;
     }
     if (guiOpen && cfg.killAuraInventoryCheck) {
-        ka_premotion::SetSilentCombatAngles(false, 0.0f, 0.0f, 0.0f, false);
+        KillAuraClearLook121();
         ka_premotion::ClearPendingAttack(env);
         return;
     }
@@ -11568,10 +10661,13 @@ static void UpdateKillAura(JNIEnv* env, const Config& cfg) {
     EnsureKillAuraPremotion121(env);
     const bool needPacketAttack = true;
     if (!g_silentAuraSetYawMethod_121 || !g_silentAuraSetPitchMethod_121 ||
-        (needPacketAttack && (!g_silentAuraAttackMethod_121 || !g_silentAuraSwingMethod_121 ||
+        (needPacketAttack && (!g_killAuraIsUsingItemMethod_121 || !g_silentAuraAttackMethod_121 || !g_silentAuraSwing121.Ready() ||
+            !CanSwingAttack121(g_silentAuraSwing121) ||
             !g_silentAuraMainHand_121 || !g_killAuraSyncHeldItemMethod_121)) ||
         !g_worldField_121 || !g_playerField_121) {
-        SetKillAuraUnavailableReason("Required modern KillAura mapping is unavailable (rotation, swing, held-item sync, attack, world, or player).");
+        SetKillAuraUnavailableReason("Required modern KillAura mapping is unavailable (rotation, swing, item use, held-item sync, attack, world, or player).");
+        KillAuraClearLook121();
+        ka_premotion::ClearPendingAttack(env);
         if (!g_loggedKillAuraAttackFail_121 && g_silentAuraMethodsResolved_121 &&
             needPacketAttack && !g_silentAuraAttackMethod_121) {
             g_loggedKillAuraAttackFail_121 = true;
@@ -11585,6 +10681,8 @@ static void UpdateKillAura(JNIEnv* env, const Config& cfg) {
     jobject selfObj = env->GetObjectField(g_mcInstance, g_playerField_121);
     if (env->ExceptionCheck()) { env->ExceptionClear(); selfObj = nullptr; }
     if (!worldObj || !selfObj) {
+        KillAuraClearLook121();
+        ka_premotion::ClearPendingAttack(env);
         if (worldObj) env->DeleteLocalRef(worldObj);
         if (selfObj) env->DeleteLocalRef(selfObj);
         return;
@@ -11595,45 +10693,41 @@ static void UpdateKillAura(JNIEnv* env, const Config& cfg) {
         SetKillAuraUnavailableReason(heldItem.reason.empty()
             ? "Held sword does not support native blocking."
             : heldItem.reason);
-        ka_premotion::SetSilentCombatAngles(false, 0.0f, 0.0f, 0.0f, false);
+        KillAuraClearLook121();
         ka_premotion::ClearPendingAttack(env);
         env->DeleteLocalRef(worldObj);
         env->DeleteLocalRef(selfObj);
         return;
-    }
-    if (!cfg.killAuraPlayers) {
-        SetKillAuraUnavailableReason("Player targeting is disabled; selected non-player categories are not mapped on this modern runtime.");
-        env->DeleteLocalRef(worldObj); env->DeleteLocalRef(selfObj); return;
     }
     if (!cfg.killAuraAllowMining && breakingBlock) {
-        ka_premotion::SetSilentCombatAngles(false, 0.0f, 0.0f, 0.0f, false);
+        KillAuraClearLook121();
         ka_premotion::ClearPendingAttack(env);
         env->DeleteLocalRef(worldObj);
         env->DeleteLocalRef(selfObj);
         return;
     }
-    std::string premotionReason121;
-    if ((cfg.killAuraRotMode == killaura::ROT_SILENT ||
-         cfg.killAuraRotMode == killaura::ROT_LIQUID_BOUNCE ||
-         cfg.killAuraRotMode == killaura::ROT_HYPIXEL ||
-         cfg.killAuraRotMode == killaura::ROT_GROK) &&
-        !ka_premotion::IsOperational()) {
-        premotionReason121 = ka_premotion::GetBackend() == ka_premotion::HOOK_PACKET_RETRANSFORM
-            ? "PRE packet hook is armed but no movement callback heartbeat was observed."
-            : "Selected server-side rotation requires PRE motion hooks unavailable on this JVM; None, Legit, and LockView remain available.";
-    }
+    const std::string premotionReason121 = lc::game::KillAuraPremotionUnavailableReason(
+        ka_premotion::GetBackend() == ka_premotion::HOOK_PACKET_RETRANSFORM,
+        ka_premotion::IsOperational());
     if (!premotionReason121.empty()) {
         SetKillAuraUnavailableReason(premotionReason121);
+        g_killAuraGate.Disarm();
+        KillAuraClearLook121();
+        ka_premotion::ClearPendingAttack(env);
         env->DeleteLocalRef(worldObj); env->DeleteLocalRef(selfObj); return;
     }
 
     ResolveKillAuraCandidateFilters121(env, selfObj);
     if (!cfg.killAuraThroughWalls && !g_killAuraCanSeeEntity_121) {
         SetKillAuraUnavailableReason("Missing LivingEntity line-of-sight mapping required by Through Walls=false.");
+        KillAuraClearLook121();
+        ka_premotion::ClearPendingAttack(env);
         env->DeleteLocalRef(worldObj); env->DeleteLocalRef(selfObj); return;
     }
     if (cfg.killAuraTeams && !g_killAuraIsSameTeam_121) {
         SetKillAuraUnavailableReason("Missing Entity team-alliance mapping required by Teams filter.");
+        KillAuraClearLook121();
+        ka_premotion::ClearPendingAttack(env);
         env->DeleteLocalRef(worldObj); env->DeleteLocalRef(selfObj); return;
     }
 
@@ -11642,27 +10736,34 @@ static void UpdateKillAura(JNIEnv* env, const Config& cfg) {
     const bool useHeld = KillAuraReadKey121(env, true, &useKeyMapped);
     if (cfg.killAuraRequirePress && !attackKeyMapped) {
         SetKillAuraUnavailableReason("Missing modern attack KeyMapping.isDown mapping.");
+        KillAuraClearLook121();
+        ka_premotion::ClearPendingAttack(env);
         env->DeleteLocalRef(worldObj); env->DeleteLocalRef(selfObj); return;
     }
     if (cfg.killAuraAutoBlockRequirePress && !useKeyMapped) {
         SetKillAuraUnavailableReason("Missing modern use-item KeyMapping.isDown mapping.");
+        KillAuraClearLook121();
+        ka_premotion::ClearPendingAttack(env);
         env->DeleteLocalRef(worldObj); env->DeleteLocalRef(selfObj); return;
     }
     if ((cfg.killAuraRequirePress && !attackHeld) ||
         (cfg.killAuraAutoBlockRequirePress && !useHeld)) {
+        KillAuraClearLook121();
         ka_premotion::ClearPendingAttack(env);
         env->DeleteLocalRef(worldObj); env->DeleteLocalRef(selfObj); return;
     }
 
     if (cfg.killAuraWeaponsOnly && cfg.killAuraAllowTools && !heldItem.sword) {
         SetKillAuraUnavailableReason("Allow-tools item-class mappings are not validated on this modern mapping family.");
+        KillAuraClearLook121();
+        ka_premotion::ClearPendingAttack(env);
         env->DeleteLocalRef(worldObj);
         env->DeleteLocalRef(selfObj);
         return;
     }
     SetKillAuraUnavailableReason("");
     if (cfg.killAuraWeaponsOnly && !heldItem.sword) {
-        ka_premotion::SetSilentCombatAngles(false, 0.0f, 0.0f, 0.0f, false);
+        KillAuraClearLook121();
         ka_premotion::ClearPendingAttack(env);
         env->DeleteLocalRef(worldObj);
         env->DeleteLocalRef(selfObj);
@@ -11671,35 +10772,131 @@ static void UpdateKillAura(JNIEnv* env, const Config& cfg) {
 
     EnsureEntityMethods(env, selfObj);
     if (!g_getX_121 || !g_getY_121 || !g_getZ_121 || !g_getHealth_121 || !g_getYaw_121 || !g_getPitch_121) {
+        KillAuraClearLook121();
+        ka_premotion::ClearPendingAttack(env);
         env->DeleteLocalRef(worldObj);
         env->DeleteLocalRef(selfObj);
         return;
     }
-    DiscoverWorldPlayersListField(env, worldObj);
-    if (!g_worldPlayersListField_121) {
+    EnsureKillAuraPlayerMappings121(env, selfObj);
+    if (g_getX_121 && g_getY_121 && g_getZ_121)
+        ka_premotion::BindPlayerPositionMethods(g_getX_121, g_getY_121, g_getZ_121);
+    EnsureKillAuraTargetClasses121(env);
+    const bool hasAnyTargetCategory = cfg.killAuraPlayers || cfg.killAuraBosses ||
+        cfg.killAuraMobs || cfg.killAuraAnimals || cfg.killAuraGolems || cfg.killAuraSilverfish;
+    if (!hasAnyTargetCategory) {
+        SetKillAuraUnavailableReason("No target categories enabled.");
+        KillAuraClearLook121();
+        ka_premotion::ClearPendingAttack(env);
+        env->DeleteLocalRef(worldObj);
+        env->DeleteLocalRef(selfObj);
+        return;
+    }
+    const bool wantAllEntities = cfg.killAuraBosses || cfg.killAuraMobs ||
+        cfg.killAuraAnimals || cfg.killAuraGolems || cfg.killAuraSilverfish;
+    if (wantAllEntities && !g_playerEntityClass_121) {
+        SetKillAuraUnavailableReason("Missing player entity class mapping required to classify non-player targets.");
+        KillAuraClearLook121();
+        ka_premotion::ClearPendingAttack(env);
+        env->DeleteLocalRef(worldObj);
+        env->DeleteLocalRef(selfObj);
+        return;
+    }
+    if ((cfg.killAuraBosses && !AnyKillAuraClass121(g_kaBossClasses_121, 4)) ||
+        (cfg.killAuraMobs && !AnyKillAuraClass121(g_kaMobClasses_121, 3)) ||
+        (cfg.killAuraAnimals && !AnyKillAuraClass121(g_kaAnimalClasses_121, 2)) ||
+        (cfg.killAuraGolems && !AnyKillAuraClass121(g_kaGolemClasses_121, 2)) ||
+        (cfg.killAuraSilverfish && !g_kaSilverfishClasses_121[0])) {
+        SetKillAuraUnavailableReason("Selected non-player target category has no resolved entity-class mapping on this runtime.");
+        KillAuraClearLook121();
+        ka_premotion::ClearPendingAttack(env);
         env->DeleteLocalRef(worldObj);
         env->DeleteLocalRef(selfObj);
         return;
     }
 
-    jobject listObj = env->GetObjectField(worldObj, g_worldPlayersListField_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); listObj = nullptr; }
-    if (!listObj) {
-        env->DeleteLocalRef(worldObj);
-        env->DeleteLocalRef(selfObj);
-        return;
-    }
-
-    jclass listCls = env->GetObjectClass(listObj);
-    jmethodID listSize = listCls ? env->GetMethodID(listCls, "size", "()I") : nullptr;
-    jmethodID listGet = listCls ? env->GetMethodID(listCls, "get", "(I)Ljava/lang/Object;") : nullptr;
-    if (env->ExceptionCheck()) { env->ExceptionClear(); listSize = listGet = nullptr; }
-    if (!listSize || !listGet) {
+    jobject listObj = nullptr;
+    jobject worldIterable = nullptr;
+    jobject worldIterator = nullptr;
+    jmethodID listGet = nullptr;
+    int count = 0;
+    if (!wantAllEntities) {
+        DiscoverWorldPlayersListField(env, worldObj);
+        if (!g_worldPlayersListField_121) {
+            KillAuraClearLook121();
+            ka_premotion::ClearPendingAttack(env);
+            env->DeleteLocalRef(worldObj);
+            env->DeleteLocalRef(selfObj);
+            return;
+        }
+        listObj = env->GetObjectField(worldObj, g_worldPlayersListField_121);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); listObj = nullptr; }
+        if (!listObj) {
+            KillAuraClearLook121();
+            ka_premotion::ClearPendingAttack(env);
+            env->DeleteLocalRef(worldObj);
+            env->DeleteLocalRef(selfObj);
+            return;
+        }
+        jclass listCls = env->GetObjectClass(listObj);
+        jmethodID listSize = listCls ? env->GetMethodID(listCls, "size", "()I") : nullptr;
+        listGet = listCls ? env->GetMethodID(listCls, "get", "(I)Ljava/lang/Object;") : nullptr;
+        if (env->ExceptionCheck()) { env->ExceptionClear(); listSize = listGet = nullptr; }
         if (listCls) env->DeleteLocalRef(listCls);
-        env->DeleteLocalRef(listObj);
-        env->DeleteLocalRef(worldObj);
-        env->DeleteLocalRef(selfObj);
-        return;
+        if (!listSize || !listGet) {
+            KillAuraClearLook121();
+            ka_premotion::ClearPendingAttack(env);
+            env->DeleteLocalRef(listObj);
+            env->DeleteLocalRef(worldObj);
+            env->DeleteLocalRef(selfObj);
+            return;
+        }
+        count = env->CallIntMethod(listObj, listSize);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); count = 0; }
+    } else {
+        if (!g_kaWorldEntities_121) {
+            jclass worldCls = env->GetObjectClass(worldObj);
+            if (worldCls) {
+                lc::EnsureMethodIDAnySig(env, worldCls, &g_kaWorldEntities_121,
+                    {"method_18112", "entitiesForRendering", "getEntities"},
+                    {"()Ljava/lang/Iterable;", "()Ljava/util/List;"});
+                env->DeleteLocalRef(worldCls);
+            }
+        }
+        if (g_kaWorldEntities_121 && (!g_kaIterHasNext_121 || !g_kaIterNext_121)) {
+            jclass iterCls = env->FindClass("java/util/Iterator");
+            if (iterCls) {
+                lc::EnsureMethodID(env, iterCls, &g_kaIterHasNext_121, {"hasNext"}, "()Z");
+                lc::EnsureMethodID(env, iterCls, &g_kaIterNext_121, {"next"}, "()Ljava/lang/Object;");
+                env->DeleteLocalRef(iterCls);
+            }
+        }
+        if (!g_kaWorldEntities_121 || !g_kaIterHasNext_121 || !g_kaIterNext_121) {
+            SetKillAuraUnavailableReason("Missing world entity list mapping required by selected non-player target category.");
+            KillAuraClearLook121();
+            ka_premotion::ClearPendingAttack(env);
+            env->DeleteLocalRef(worldObj);
+            env->DeleteLocalRef(selfObj);
+            return;
+        }
+        worldIterable = env->CallObjectMethod(worldObj, g_kaWorldEntities_121);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); worldIterable = nullptr; }
+        jclass iterableCls = env->FindClass("java/lang/Iterable");
+        jmethodID iterableIterator = iterableCls
+            ? env->GetMethodID(iterableCls, "iterator", "()Ljava/util/Iterator;") : nullptr;
+        if (env->ExceptionCheck()) { env->ExceptionClear(); iterableIterator = nullptr; }
+        if (iterableCls) env->DeleteLocalRef(iterableCls);
+        if (worldIterable && iterableIterator)
+            worldIterator = env->CallObjectMethod(worldIterable, iterableIterator);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); worldIterator = nullptr; }
+        if (!worldIterator) {
+            if (worldIterable) env->DeleteLocalRef(worldIterable);
+            KillAuraClearLook121();
+            ka_premotion::ClearPendingAttack(env);
+            env->DeleteLocalRef(worldObj);
+            env->DeleteLocalRef(selfObj);
+            return;
+        }
     }
 
     double selfX = CallDoubleNoArgs(env, selfObj, g_getX_121);
@@ -11712,87 +10909,47 @@ static void UpdateKillAura(JNIEnv* env, const Config& cfg) {
         clientYaw = 0.0f;
         clientPitch = 0.0f;
     }
-
-    int count = env->CallIntMethod(listObj, listSize);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); count = 0; }
+    const float playerEyeHeight = KillAuraPlayerEyeHeight121(env, selfObj);
 
     double attackRange = (double)cfg.killAuraAttackRange;
-    double aimRange = (double)(std::max)(cfg.killAuraAutoBlockRange, (std::max)(cfg.killAuraSwingRange, cfg.killAuraAttackRange));
-    double aimRangeSq = aimRange * aimRange;
-    float fovHalf = (float)lc::ClampInt(cfg.killAuraFov, 30, 360) * 0.5f;
+    {
+        LockGuard lk(g_killAuraRenderMutex_121);
+        g_killAuraAttackRange_121 = (float)attackRange;
+    }
+    const lc::game::KillAuraScanContext scan = lc::game::BuildKillAuraScanContext(
+        cfg, selfX, selfY, selfZ, clientYaw);
+    lc::game::KillAuraTargetAccumulator targets;
+    targets.Begin(g_killAuraRuntime.currentTarget);
+    jobject bestEnt = nullptr;
+    jobject curEnt = nullptr;
 
-    double bestScore = 1e18;
-    std::string bestName;
-    double bestX = 0, bestY = 0, bestZ = 0, bestDistSq = 0;
-    float bestHealth = 0.0f;
-    bool haveBest = false;
-    int bestRangeTier = 3;
-
-    bool haveCur = false;
-    int curRangeTier = 3;
-    double curX = 0, curY = 0, curZ = 0, curDistSq = 0;
-    float curHealth = 0.0f;
-
-    for (int i = 0; i < count; i++) {
-        jobject candidate = env->CallObjectMethod(listObj, listGet, (jint)i);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); break; }
-        if (!candidate) continue;
-        if (env->IsSameObject(candidate, selfObj) == JNI_TRUE) {
-            env->DeleteLocalRef(candidate);
-            continue;
-        }
+    auto considerCandidate = [&](jobject candidate) {
+        if (!candidate) return;
+        if (env->IsSameObject(candidate, selfObj) == JNI_TRUE) return;
         if (!cfg.killAuraThroughWalls) {
             jboolean visible = env->CallBooleanMethod(selfObj, g_killAuraCanSeeEntity_121, candidate);
             if (env->ExceptionCheck()) { env->ExceptionClear(); visible = JNI_FALSE; }
-            if (visible != JNI_TRUE) { env->DeleteLocalRef(candidate); continue; }
+            if (visible != JNI_TRUE) return;
         }
 
         double x = CallDoubleNoArgs(env, candidate, g_getX_121);
         double y = CallDoubleNoArgs(env, candidate, g_getY_121);
         double z = CallDoubleNoArgs(env, candidate, g_getZ_121);
-        double dx = x - selfX, dy = y - selfY, dz = z - selfZ;
-        double distSq = dx * dx + dy * dy + dz * dz;
-        if (!std::isfinite(distSq) || distSq > aimRangeSq) {
-            env->DeleteLocalRef(candidate);
-            continue;
-        }
+        double distSq = 0.0, distance = 0.0;
+        float fovScore = 0.0f;
+        if (!lc::game::KillAuraCandidatePosition(scan, x, y, z, distSq, distance, fovScore))
+            return;
 
-        double horiz = std::sqrt(dx * dx + dz * dz);
-        if (horiz > 1e-6) {
-            float yawTo = (float)(std::atan2(-dx, dz) * 57.29577951308232);
-            if (std::abs(saaim::ShortestYawDelta(clientYaw, yawTo)) > fovHalf) {
-                env->DeleteLocalRef(candidate);
-                continue;
-            }
-        }
-
-        // Shared target rules (self, non-player, dead, teammate, nameless, bot) live in combat_target.h.
         lc::target::Facts facts = BuildTargetFacts121(
             env, selfObj, candidate, cfg.killAuraTeams, cfg.killAuraBotCheck);
-        lc::target::Policy policy;
-        policy.skipTeammates = cfg.killAuraTeams;
-        policy.skipBots = cfg.killAuraBotCheck;
-        if (!lc::target::IsValid(facts, policy)) {
-            env->DeleteLocalRef(candidate);
-            continue;
-        }
+        if (!lc::target::IsValid(facts, scan.policy)) return;
         const float health = facts.health;
-        const std::string& stableName = facts.stableName;
 
-        double fovScore = 0.0;
-        if (horiz > 1e-6) {
-            float yawTo = (float)(std::atan2(-dx, dz) * 57.29577951308232);
-            fovScore = std::abs(killaura::Shortest(clientYaw, yawTo));
-        }
         int hurtTime = 0;
         static jfieldID s_hurtTime = nullptr;
         if (!s_hurtTime) {
             jclass candidateCls = env->GetObjectClass(candidate);
-            const char* names[] = { "hurtTime", "field_6235", "f_20916_", nullptr };
-            for (int hi = 0; candidateCls && names[hi] && !s_hurtTime; ++hi) {
-                s_hurtTime = env->GetFieldID(candidateCls, names[hi], "I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); s_hurtTime = nullptr; }
-            }
+            lc::EnsureFieldID(env, candidateCls, &s_hurtTime, {"hurtTime", "field_6235", "f_20916_"}, "I");
             if (candidateCls) env->DeleteLocalRef(candidateCls);
         }
         if (s_hurtTime) {
@@ -11802,322 +10959,168 @@ static void UpdateKillAura(JNIEnv* env, const Config& cfg) {
         int armor = 0;
         if (!g_getArmor_121) {
             jclass candidateCls = env->GetObjectClass(candidate);
-            const char* names[] = { "getArmorValue", "getArmor", "method_6096", nullptr };
-            for (int ai = 0; candidateCls && names[ai] && !g_getArmor_121; ++ai) {
-                g_getArmor_121 = env->GetMethodID(candidateCls, names[ai], "()I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getArmor_121 = nullptr; }
-            }
+            lc::EnsureMethodID(env, candidateCls, &g_getArmor_121, {"getArmorValue", "getArmor", "method_6096"}, "()I");
             if (candidateCls) env->DeleteLocalRef(candidateCls);
         }
         if (g_getArmor_121) {
             armor = env->CallIntMethod(candidate, g_getArmor_121);
             if (env->ExceptionCheck()) { env->ExceptionClear(); armor = 0; }
         }
-        float healthScore = armor == 0 ? INFINITY : health * (20.0f / (float)armor);
-        double distance = std::sqrt(distSq);
-        int rangeTier = distance <= cfg.killAuraAttackRange ? 0
-            : distance <= cfg.killAuraSwingRange ? 1 : 2;
-        double sortScore = distSq;
-        if (cfg.killAuraSort == killaura::SORT_HEALTH) sortScore = std::isfinite(healthScore)
-            ? (double)healthScore * 10000.0 + distSq : 1.0e15 + distSq;
-        else if (cfg.killAuraSort == killaura::SORT_HURT_TIME) sortScore = (double)hurtTime * 10000.0 + distSq;
-        else if (cfg.killAuraSort == killaura::SORT_FOV) sortScore = fovScore * 10000.0 + distSq;
-        double score = (double)rangeTier * 1.0e12 + sortScore;
-        if (score < bestScore) {
-            bestScore = score;
-            bestName = stableName;
-            bestX = x; bestY = y; bestZ = z; bestDistSq = distSq;
-            bestHealth = health;
-            bestRangeTier = rangeTier;
-            haveBest = true;
+        const lc::game::KillAuraCandidate scored = lc::game::MakeKillAuraCandidate(
+            cfg, scan, facts.stableName, x, y, z, distSq, distance,
+            health, armor, hurtTime, fovScore);
+        const int flags = targets.Consider(scored);
+        if ((flags & 1) != 0) {
+            if (bestEnt) env->DeleteLocalRef(bestEnt);
+            bestEnt = env->NewLocalRef(candidate);
         }
-        if (!g_killAuraCurrentTarget_121.empty() && stableName == g_killAuraCurrentTarget_121) {
-            haveCur = true;
-            curX = x; curY = y; curZ = z; curDistSq = distSq;
-            curHealth = health;
-            curRangeTier = rangeTier;
+        if ((flags & 2) != 0) {
+            if (curEnt) env->DeleteLocalRef(curEnt);
+            curEnt = env->NewLocalRef(candidate);
         }
-        env->DeleteLocalRef(candidate);
-    }
+    };
 
-    bool haveChosen = false;
-    double chX = 0, chY = 0, chZ = 0, chDistSq = 0;
-    float chHealth = 0.0f;
-    std::string chosenName;
-    if (haveCur) {
-        DWORD switchDelay = (DWORD)std::max(0, cfg.killAuraSwitchDelayMs);
-        bool switchAllowed = cfg.killAuraMode == killaura::TARGET_SWITCH &&
-            haveBest && bestName != g_killAuraCurrentTarget_121 &&
-            (g_killAuraLastSwitchMs_121 == 0 || now - g_killAuraLastSwitchMs_121 >= switchDelay);
-        if (switchAllowed) {
-            g_killAuraCurrentTarget_121 = bestName;
-            g_killAuraLastSwitchMs_121 = now;
-            chX = bestX; chY = bestY; chZ = bestZ; chDistSq = bestDistSq;
-            chHealth = bestHealth;
-            chosenName = bestName;
-            KillAuraResetState();
-        } else {
-            chX = curX; chY = curY; chZ = curZ; chDistSq = curDistSq;
-            chHealth = curHealth;
-            chosenName = g_killAuraCurrentTarget_121;
+    if (wantAllEntities) {
+        for (int inspected = 0; inspected < 400; ++inspected) {
+            const jboolean more = env->CallBooleanMethod(worldIterator, g_kaIterHasNext_121);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); break; }
+            if (!more) break;
+            jobject candidate = env->CallObjectMethod(worldIterator, g_kaIterNext_121);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); break; }
+            if (!candidate) continue;
+            considerCandidate(candidate);
+            env->DeleteLocalRef(candidate);
         }
-        haveChosen = true;
-    } else if (haveBest) {
-        if (bestName != g_killAuraCurrentTarget_121) {
-            g_killAuraCurrentTarget_121 = bestName;
-            g_killAuraLastSwitchMs_121 = now;
-            KillAuraResetState();
-        }
-        chX = bestX; chY = bestY; chZ = bestZ; chDistSq = bestDistSq;
-        chHealth = bestHealth;
-        chosenName = bestName;
-        haveChosen = true;
+        if (worldIterator) env->DeleteLocalRef(worldIterator);
+        if (worldIterable) env->DeleteLocalRef(worldIterable);
     } else {
-        g_killAuraCurrentTarget_121.clear();
-        KillAuraResetState();
-    }
-
-    jobject chosenEnt = nullptr;
-    if (haveChosen && !chosenName.empty()) {
-        for (int i = 0; i < count && !chosenEnt; i++) {
+        for (int i = 0; i < count; i++) {
             jobject candidate = env->CallObjectMethod(listObj, listGet, (jint)i);
             if (env->ExceptionCheck()) { env->ExceptionClear(); break; }
             if (!candidate) continue;
-            std::string n = GetStablePlayerName(env, candidate);
-            if (n == chosenName)
-                chosenEnt = candidate;
-            else
-                env->DeleteLocalRef(candidate);
+            considerCandidate(candidate);
+            env->DeleteLocalRef(candidate);
         }
+        env->DeleteLocalRef(listObj);
+        listObj = nullptr;
     }
-    static std::string s_loggedKillAuraTarget121;
-    if (chosenEnt && chosenName != s_loggedKillAuraTarget121) {
-        s_loggedKillAuraTarget121 = chosenName;
-        Log("KillAura: target acquired: " + chosenName);
-    } else if (!chosenEnt) {
-        s_loggedKillAuraTarget121.clear();
+
+    const lc::game::KillAuraChoice choice = lc::game::SelectKillAuraTarget(
+        g_killAuraRuntime, cfg, targets, now);
+    if (choice.resetState) KillAuraResetState(env);
+    const bool haveChosen = choice.haveChosen;
+    const std::string& chosenName = choice.chosenName;
+    jobject chosenEnt = nullptr;
+    if (haveChosen && !chosenName.empty()) {
+        jobject source = choice.chosenIsBest ? bestEnt : curEnt;
+        if (source) chosenEnt = env->NewLocalRef(source);
     }
-    if (haveCur && haveBest && curRangeTier > bestRangeTier) haveCur = false;
+    if (bestEnt) env->DeleteLocalRef(bestEnt);
+    if (curEnt) env->DeleteLocalRef(curEnt);
+    {
+        std::string liveKey;
+        int liveId = -1;
+        if (haveChosen && chosenEnt) {
+            const bool targetIsPlayer = g_playerEntityClass_121 &&
+                env->IsInstanceOf(chosenEnt, g_playerEntityClass_121) == JNI_TRUE;
+            liveKey = KillAuraTargetKey121(env, chosenEnt, targetIsPlayer);
+            liveId = KillAuraEntityId121(env, chosenEnt);
+        }
+        std::string previousKey;
+        int previousId = -1;
+        KillAuraReadLiveTarget121(&previousKey, &previousId);
+        const bool targetChanged = !haveChosen ||
+            liveKey != previousKey || liveId != previousId;
+        if (targetChanged) {
+            if (!previousKey.empty() || haveChosen)
+                ka_premotion::ClearPendingAttack(env);
+            ka_premotion::ResetAttackReadiness();
+        }
+        KillAuraSetLiveTarget121(liveKey, liveId);
+        if (!haveChosen) ka_premotion::ResetAttackReadiness();
+    }
+    lc::game::LogKillAuraTargetAcquired(chosenName, chosenEnt != nullptr,
+        [](const std::string& m) { Log(m); });
     {
         LockGuard lk(g_killAuraRenderMutex_121);
         g_killAuraRenderSnapshot_121.hasTarget = haveChosen && chosenEnt;
-        g_killAuraRenderSnapshot_121.x = chX;
-        g_killAuraRenderSnapshot_121.y = chY;
-        g_killAuraRenderSnapshot_121.z = chZ;
-        g_killAuraRenderSnapshot_121.health = chHealth;
+        g_killAuraRenderSnapshot_121.x = choice.x;
+        g_killAuraRenderSnapshot_121.y = choice.y;
+        g_killAuraRenderSnapshot_121.z = choice.z;
+        g_killAuraRenderSnapshot_121.health = choice.health;
         g_killAuraRenderSnapshot_121.hasAimPoint = false;
-        g_killAuraRenderSnapshot_121.blocking = g_killAuraAutoBlockState_121.isBlocking;
+        LockGuard actionLock(g_killAuraRuntime.actionMutex);
+        g_killAuraRenderSnapshot_121.blocking = g_killAuraRuntime.autoBlockState.isBlocking;
+        g_killAuraRenderSnapshot_121.phase = lc::game::ComputeKillAuraPhase(
+            haveChosen, g_killAuraRuntime.autoBlockState.isBlocking,
+            g_killAuraRuntime.Remaining(GetTickCount64()));
+    }
+    {
+        int phaseNow = 0;
+        { LockGuard lk(g_killAuraRenderMutex_121); phaseNow = g_killAuraRenderSnapshot_121.phase; }
+        lc::game::LogKillAuraPhaseChange(phaseNow,
+            [](const std::string& m) { Log(m); });
     }
     // Auto-block packets no longer emit from this worker thread. Inputs are
     // published to the Premotion tick gate (KillAuraPremotionTickGate), which
     // performs them once per movement tick so use-item and attack land in
     // separate server ticks.
-    KillAuraPublishGateInputs(cfg,
+    g_killAuraGate.Publish(cfg,
         haveChosen && chosenEnt &&
-        chDistSq <= (double)cfg.killAuraAutoBlockRange * cfg.killAuraAutoBlockRange,
+        choice.distSq <= (double)cfg.killAuraAutoBlockRange * cfg.killAuraAutoBlockRange,
         heldItem.nativeBlocking);
-    if (!ka_premotion::IsOperational() && cfg.killAuraAutoBlock != killaura::BLOCK_NONE) {
-        // The gate runs inside the Premotion callback; without a backend there
-        // are no block packets at all, so nothing can mix with direct attacks.
-        InterlockedExchange(&g_killAuraGateArmed_121, 0);
-    }
 
     if (haveChosen && chosenEnt) {
-        const double eyeHeight = 1.62;
-        double eyeX = selfX, eyeY = selfY + eyeHeight, eyeZ = selfZ;
-        float randomization = cfg.killAuraRandomize ? cfg.killAuraRandomizeRange * 100.0f : 0.0f;
-        float wander = saaim::AimWanderStrength(randomization);
-
-        if (now >= g_killAuraNextAimPointMs_121) {
-            saaim::AimPointFracs fracs;
-            if (saaim::SelectAimPointFracs(
-                    eyeX, eyeY, eyeZ, chX, chY, chZ, attackRange, wander,
-                    KillAuraRand01, &fracs)) {
-                g_killAuraAimFracX_121 = fracs.x;
-                g_killAuraAimFracY_121 = fracs.y;
-                g_killAuraAimFracZ_121 = fracs.z;
-            }
-            g_killAuraNextAimPointMs_121 = now + 180 + (DWORD)(rand() % 220);
-        }
-
-        // Mild lead only — aggressive prediction aims past the hitbox and causes
-        // unregistered hits / reach-like lagbacks on Watchdog.
-        double aimFeetX = chX, aimFeetY = chY, aimFeetZ = chZ;
-        killaura::Vec3 lastEntity = { g_killAuraPrevValid_121 ? g_killAuraPrevTX_121 : chX,
-                                     g_killAuraPrevValid_121 ? g_killAuraPrevTY_121 : chY,
-                                     g_killAuraPrevValid_121 ? g_killAuraPrevTZ_121 : chZ };
-        if (g_killAuraPrevValid_121) {
-            aimFeetX += (chX - g_killAuraPrevTX_121) * 0.55;
-            aimFeetY += (chY - g_killAuraPrevTY_121) * 0.25;
-            aimFeetZ += (chZ - g_killAuraPrevTZ_121) * 0.55;
-        }
-        g_killAuraPrevTX_121 = chX;
-        g_killAuraPrevTY_121 = chY;
-        g_killAuraPrevTZ_121 = chZ;
-        g_killAuraPrevValid_121 = true;
-
-        double minX, minY, minZ, maxX, maxY, maxZ;
-        saaim::PlayerAabb(aimFeetX, aimFeetY, aimFeetZ, &minX, &minY, &minZ, &maxX, &maxY, &maxZ);
-        saaim::Vec3 aimPoint = saaim::PointFromFracs(
-            minX, minY, minZ, maxX, maxY, maxZ,
-            g_killAuraAimFracX_121, g_killAuraAimFracY_121, g_killAuraAimFracZ_121);
+        const lc::game::KillAuraCombatStep combat = lc::game::ComputeKillAuraCombatStepEx(
+            g_killAuraRuntime, cfg, true, now, selfX, selfY, selfZ, playerEyeHeight,
+            clientYaw, clientPitch, choice.x, choice.y, choice.z,
+            choice.distSq, attackRange, g_silentAuraMouseSens_121);
         {
             LockGuard lk(g_killAuraRenderMutex_121);
             g_killAuraRenderSnapshot_121.hasAimPoint = true;
-            g_killAuraRenderSnapshot_121.aimX = aimPoint.x;
-            g_killAuraRenderSnapshot_121.aimY = aimPoint.y;
-            g_killAuraRenderSnapshot_121.aimZ = aimPoint.z;
+            g_killAuraRenderSnapshot_121.aimX = combat.aimPoint.x;
+            g_killAuraRenderSnapshot_121.aimY = combat.aimPoint.y;
+            g_killAuraRenderSnapshot_121.aimZ = combat.aimPoint.z;
         }
-        saaim::Angles targetAng = saaim::AnglesToPoint(eyeX, eyeY, eyeZ, aimPoint.x, aimPoint.y, aimPoint.z);
 
-        if (std::isfinite(targetAng.yaw) && std::isfinite(targetAng.pitch)) {
-            int rotMode = cfg.killAuraRotMode;
-            killaura::Angles clientLook = { clientYaw, clientPitch };
-            killaura::Angles targetLook = { targetAng.yaw, targetAng.pitch };
-            float fromYaw = g_killAuraCombatValid_121 ? g_killAuraCombatYaw_121 : clientYaw;
-            float fromPitch = g_killAuraCombatValid_121 ? g_killAuraCombatPitch_121 : clientPitch;
-            if (rotMode == killaura::ROT_GROK) {
-                const float skewYaw = cfg.killAuraGrokMaxSkew;
-                const float skewPitch = skewYaw * (8.0f / 12.0f);
-                killaura::Angles combat = { fromYaw, fromPitch };
-                if (!g_killAuraGrokEngaged_121 || !g_killAuraCombatValid_121 ||
-                    !killaura::AnglesWithinCone(combat, clientLook, skewYaw, skewPitch)) {
-                    fromYaw = clientYaw;
-                    fromPitch = clientPitch;
-                }
-            }
-            killaura::Angles current = { fromYaw, fromPitch };
-            killaura::Angles desired = { targetAng.yaw, targetAng.pitch };
-            killaura::Vec3 eyes = { eyeX, eyeY, eyeZ };
-            killaura::Box targetBox = { minX, minY, minZ, maxX, maxY, maxZ };
-            bool grokEngage = true;
-            if (rotMode == killaura::ROT_NONE) {
-                desired = current;
-            } else if (rotMode == killaura::ROT_GROK) {
-                killaura::GrokState grokState;
-                grokState.yawVel = g_killAuraYawVel_121;
-                grokState.pitchVel = g_killAuraPitchVel_121;
-                grokState.orbitPhase = g_killAuraGrokOrbitPhase_121;
-                grokState.engaged = g_killAuraGrokEngaged_121;
-                killaura::GrokParams grokParams = {};
-                grokParams.maxSkewYaw = cfg.killAuraGrokMaxSkew;
-                grokParams.maxSkewPitch = cfg.killAuraGrokMaxSkew * (8.0f / 12.0f);
-                grokParams.deadZone = cfg.killAuraDeadZone;
-                grokParams.minTurnSpeed = cfg.killAuraMinTurnSpeed;
-                grokParams.maxTurnSpeed = cfg.killAuraMaxTurnSpeed;
-                grokParams.acceleration = cfg.killAuraAcceleration;
-                grokParams.deceleration = cfg.killAuraDeceleration;
-                grokParams.noiseStrength = cfg.killAuraNoiseStrength;
-                grokParams.clientFovHalf = (float)cfg.killAuraFov * 0.5f;
-                killaura::GrokResult grok = killaura::GrokStep(
-                    current, targetLook, clientLook, grokState, grokParams,
-                    KillAuraRand01(), KillAuraRandSigned01());
-                desired = grok.desired;
-                g_killAuraYawVel_121 = grok.yawVel;
-                g_killAuraPitchVel_121 = grok.pitchVel;
-                g_killAuraGrokOrbitPhase_121 = grok.orbitPhase;
-                g_killAuraGrokEngaged_121 = grok.engage;
-                grokEngage = grok.engage;
-            } else if (rotMode == killaura::ROT_HYPIXEL) {
-                killaura::Vec3 entity = { chX, chY, chZ };
-                desired = killaura::RavenRaw(eyes, 0.0f, current.yaw, current.pitch,
-                    entity, lastEntity, 1.62f, cfg.killAuraRavenPredictTicks);
-                desired.yaw += KillAuraRandSigned01() * cfg.killAuraRavenYawRandom;
-                desired = killaura::RavenSmooth(desired, current,
-                    cfg.killAuraRavenSmoothing, 0.0f, 0.0f);
-                g_killAuraGrokEngaged_121 = false;
-            } else if (rotMode == killaura::ROT_LIQUID_BOUNCE) {
-                desired = killaura::LimitAngleChange(current, desired,
-                    cfg.killAuraLbHorizontalSpeed, cfg.killAuraLbVerticalSpeed,
-                    cfg.killAuraLbSmooth);
-                g_killAuraGrokEngaged_121 = false;
-            } else {
-                float smooth = (float)cfg.killAuraSmoothing / 100.0f;
-                desired = killaura::StandardRotation(eyes, targetBox, current,
-                    (float)cfg.killAuraAngleStep + KillAuraRandSigned01() * 5.0f, smooth,
-                    KillAuraRandSigned01() * 0.1f, KillAuraRandSigned01() * 0.1f);
-                desired.yaw += KillAuraRandSigned01() * 2.5f;
-                desired.pitch += KillAuraRandSigned01() * 1.5f;
-                g_killAuraGrokEngaged_121 = false;
-            }
-            desired = killaura::GcdPatch(desired, current, g_silentAuraMouseSens_121);
-
-            g_killAuraCombatYaw_121 = desired.yaw;
-            g_killAuraCombatPitch_121 = desired.pitch;
-            g_killAuraCombatValid_121 = true;
-            if (rotMode != killaura::ROT_GROK) {
-                g_killAuraYawVel_121 = 0.0f;
-                g_killAuraPitchVel_121 = 0.0f;
-            }
-            g_killAuraBodyYaw_121 = desired.yaw;
-            g_killAuraBodyValid_121 = true;
-            g_killAuraOvershootActive_121 = false;
-
-            // Only server-side rotation modes require the PRE hook. None attacks
-            // without rotation; Legit and LockView intentionally rotate the view.
+        if (combat.anglesFinite) {
+            // None has no rotation; Legit and LockView publish visible look for
+            // the client tick hook (never written from this 50 ms worker).
             // Grok is silent but only stamps when the client-cone engage gate passes.
-            const bool silentMode = rotMode == killaura::ROT_SILENT ||
-                rotMode == killaura::ROT_LIQUID_BOUNCE ||
-                rotMode == killaura::ROT_HYPIXEL ||
-                rotMode == killaura::ROT_GROK;
-            const bool stampSilent = silentMode && (rotMode != killaura::ROT_GROK || grokEngage);
-            if (stampSilent) {
-                ka_premotion::SetSilentCombatAngles(
-                    true, desired.yaw, desired.pitch, desired.yaw, true);
-                // OpenMyau silent: body/head cosmetics only — never write view yaw/pitch.
-                if (g_silentAuraSetBodyYawMethod_121) {
-                    env->CallVoidMethod(selfObj, g_silentAuraSetBodyYawMethod_121,
-                                        killaura::Wrap(desired.yaw));
-                    if (env->ExceptionCheck()) env->ExceptionClear();
-                }
-            } else if (silentMode) {
-                ka_premotion::SetSilentCombatAngles(false, 0.0f, 0.0f, 0.0f, false);
+            if (combat.stampSilent) {
+                ka_premotion::SetVisibleCombatAngles(false, 0.0f, 0.0f, 0.0f, false);
+                ka_premotion::SetSilentCombatAngles(true, combat.desired.yaw,
+                    combat.desired.pitch, combat.desired.yaw, true);
+            } else if (combat.silentMode ||
+                       cfg.killAuraRotMode == killaura::ROT_NONE) {
+                KillAuraClearLook121();
             } else {
                 ka_premotion::SetSilentCombatAngles(false, 0.0f, 0.0f, 0.0f, false);
-                SetSilentAuraPlayerLook(env, selfObj, desired.yaw, desired.pitch, desired.yaw);
+                ka_premotion::SetVisibleCombatAngles(true,
+                    combat.desired.yaw, combat.desired.pitch, combat.desired.yaw, true);
             }
 
             // Tighter on-target gate for silent/legit so we don't swing off-crosshair.
-            bool onTarget = killaura::RayIntersectsBox(eyes, desired, targetBox, attackRange);
-            if (rotMode == killaura::ROT_NONE) onTarget = true;
-            if (rotMode == killaura::ROT_GROK && !grokEngage) onTarget = false;
-            bool inAttackRange = killaura::DistanceToBox(eyes, targetBox) <= attackRange;
-
-            if (onTarget && inAttackRange) {
-                {
-                        if (g_killAuraAttackDelayMs_121 <= 0) {
-                            bool attacked = false;
-                            if (ka_premotion::IsOperational()) {
-                                // Queue GameMode.attack for Premotion (pre-move packet).
-                                attacked = ka_premotion::QueueAttack(env, chosenEnt);
-                            } else if (!silentMode) {
-                                attacked = KillAuraPerformAttack(env, selfObj, chosenEnt);
-                            } else if (!g_loggedKillAuraSilentNoPremotion) {
-                                g_loggedKillAuraSilentNoPremotion = true;
-                                Log("KillAura: Premotion not armed yet; Silent packet attacks waiting for send-queue / sendMovementPackets hook");
-                            }
-                            if (attacked) {
-                                g_killAuraLastAttackMs_121 = now;
-                                g_killAuraAttackDelayMs_121 = (int)killaura::AttackDelayMs(
-                                    g_killAuraAutoBlockState_121.isBlocking,
-                                    cfg.killAuraAutoBlockCps, cfg.killAuraRecordCps,
-                                    g_killAuraPatternIndex_121, cfg.killAuraMinCps,
-                                    cfg.killAuraMaxCps, KillAuraRand01());
-                                if (cfg.killAuraRecordCps) ++g_killAuraPatternIndex_121;
-                                g_killAuraNextIntervalMs_121 = (DWORD)g_killAuraAttackDelayMs_121;
-                            }
-                        }
+            if (combat.onTarget && combat.inAttackRange) {
+                const lc::game::KillAuraAttackDispatch dispatch =
+                    lc::game::DispatchKillAuraAttack(g_killAuraRuntime, cfg,
+                        ka_premotion::IsOperational(), GetTickCount64(),
+                        [&]() { return ka_premotion::QueueAttack(env, chosenEnt); });
+                if (dispatch == lc::game::KillAuraAttackDispatch::WaitingForPremotion &&
+                    !g_loggedKillAuraSilentNoPremotion) {
+                    g_loggedKillAuraSilentNoPremotion = true;
+                    Log("KillAura: Premotion not armed yet; attacks waiting for send-queue / sendMovementPackets hook");
                 }
             }
         }
     } else {
-        ka_premotion::SetSilentCombatAngles(false, 0.0f, 0.0f, 0.0f, false);
+        KillAuraClearLook121();
         ka_premotion::ClearPendingAttack(env);
+        KillAuraSetLiveTarget121(std::string(), -1);
     }
 
     if (chosenEnt) env->DeleteLocalRef(chosenEnt);
-    if (listCls) env->DeleteLocalRef(listCls);
-    env->DeleteLocalRef(listObj);
+    if (listObj) env->DeleteLocalRef(listObj);
     env->DeleteLocalRef(worldObj);
     env->DeleteLocalRef(selfObj);
 }
@@ -12329,7 +11332,7 @@ static void DiscoverWorldPlayersListField(JNIEnv* env, jobject worldObj) {
     env->DeleteLocalRef(worldCls);
 }
 
-static void EnsureEntityMethods(JNIEnv* env, jobject entObj) {
+void EnsureEntityMethods(JNIEnv* env, jobject entObj) {
     if (!env || !entObj || !g_entityMappingProbeGate121.Begin(CurrentMappingGeneration121())) return;
     jclass entCls = env->GetObjectClass(entObj);
     if (entCls) {
@@ -12357,107 +11360,35 @@ static void EnsureEntityMethods(JNIEnv* env, jobject entObj) {
                 if (env->ExceptionCheck()) { env->ExceptionClear(); g_getZ_121 = nullptr; }
             }
         }
-        if (!g_getYaw_121) {
-            const char* names[] = { "getYRot", "getYaw", "method_36454", "method_5669", nullptr };
-            for (int i = 0; names[i] && !g_getYaw_121; i++) {
-                g_getYaw_121 = env->GetMethodID(entCls, names[i], "()F");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getYaw_121 = nullptr; }
-            }
-        }
-        if (!g_getPitch_121) {
-            const char* names[] = { "getXRot", "getPitch", "method_36455", "method_5667", nullptr };
-            for (int i = 0; names[i] && !g_getPitch_121; i++) {
-                g_getPitch_121 = env->GetMethodID(entCls, names[i], "()F");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getPitch_121 = nullptr; }
-            }
-        }
-        if (!g_getHealth_121) {
-            const char* names[] = { "method_6032", "getHealth", nullptr };
-            for (int i = 0; names[i] && !g_getHealth_121; i++) {
-                g_getHealth_121 = env->GetMethodID(entCls, names[i], "()F");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getHealth_121 = nullptr; }
-            }
-        }
-        if (!g_isOnGround_121) {
-            const char* names[] = { "onGround", "isOnGround", "method_24828", nullptr };
-            for (int i = 0; names[i] && !g_isOnGround_121; i++) {
-                g_isOnGround_121 = env->GetMethodID(entCls, names[i], "()Z");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_isOnGround_121 = nullptr; }
-            }
-        }
-        if (!g_getAbsorptionAmount_121) {
-            const char* names[] = { "method_6067", "getAbsorptionAmount", nullptr };
-            for (int i = 0; names[i] && !g_getAbsorptionAmount_121; i++) {
-                g_getAbsorptionAmount_121 = env->GetMethodID(entCls, names[i], "()F");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getAbsorptionAmount_121 = nullptr; }
-            }
-        }
-        if (!g_hurtTimeField_121) {
-            const char* names[] = { "field_6235", "hurtTime", "f_20916_", nullptr };
-            for (int i = 0; names[i] && !g_hurtTimeField_121; i++) {
-                g_hurtTimeField_121 = env->GetFieldID(entCls, names[i], "I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_hurtTimeField_121 = nullptr; }
-            }
-        }
-        if (!g_getName_121) {
-            const char* names[] = { "getName", "getDisplayName", "method_5477", nullptr };
-            const char* sigs[] = { "()Lnet/minecraft/network/chat/Component;", "()Lnet/minecraft/class_2561;", nullptr };
-            for (int ni = 0; names[ni] && !g_getName_121; ni++) {
-                for (int si = 0; sigs[si] && !g_getName_121; si++) {
-                    g_getName_121 = env->GetMethodID(entCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_getName_121 = nullptr; }
-                }
-            }
-        }
-        if (!g_setCustomNameVisible_121) {
-            const char* names[] = { "setCustomNameVisible", "method_5880", nullptr };
-            for (int i = 0; names[i] && !g_setCustomNameVisible_121; i++) {
-                g_setCustomNameVisible_121 = env->GetMethodID(entCls, names[i], "(Z)V");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_setCustomNameVisible_121 = nullptr; }
-            }
-        }
-        if (!g_isCustomNameVisible_121) {
-            const char* names[] = { "isCustomNameVisible", "method_5807", nullptr };
-            for (int i = 0; names[i] && !g_isCustomNameVisible_121; i++) {
-                g_isCustomNameVisible_121 = env->GetMethodID(entCls, names[i], "()Z");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_isCustomNameVisible_121 = nullptr; }
-            }
-        }
-        if (!g_shouldRenderName_121) {
-            const char* names[] = { "shouldRenderName", "method_5733", nullptr };
-            for (int i = 0; names[i] && !g_shouldRenderName_121; i++) {
-                g_shouldRenderName_121 = env->GetMethodID(entCls, names[i], "()Z");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_shouldRenderName_121 = nullptr; }
-            }
-        }
-        if (!g_getArmor_121) {
-            const char* names[] = { "getArmorValue", "getArmor", "method_6096", nullptr };
-            for (int i = 0; names[i] && !g_getArmor_121; i++) {
-                g_getArmor_121 = env->GetMethodID(entCls, names[i], "()I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_getArmor_121 = nullptr; }
-            }
-        }
+        lc::EnsureMethodID(env, entCls, &g_getYaw_121, {"getYRot", "getYaw", "method_36454", "method_5669"}, "()F");
+        lc::EnsureMethodID(env, entCls, &g_getPitch_121, {"getXRot", "getPitch", "method_36455", "method_5667"}, "()F");
+        lc::EnsureMethodID(env, entCls, &g_getHealth_121, {"method_6032", "getHealth"}, "()F");
+        lc::EnsureMethodID(env, entCls, &g_isOnGround_121, {"onGround", "isOnGround", "method_24828"}, "()Z");
+        lc::EnsureMethodID(env, entCls, &g_getAbsorptionAmount_121, {"method_6067", "getAbsorptionAmount"}, "()F");
+        lc::EnsureFieldID(env, entCls, &g_hurtTimeField_121, {"field_6235", "hurtTime", "f_20916_"}, "I");
+        lc::EnsureFieldID(env, entCls, &g_tickCountField_121, {"field_6012", "f_19797_", "tickCount", "age"}, "I");
+        lc::EnsureMethodIDAnySig(env, entCls, &g_getName_121,
+            {"getName", "getDisplayName", "method_5477"}, {"()Lnet/minecraft/network/chat/Component;", "()Lnet/minecraft/class_2561;"});
+        lc::EnsureMethodID(env, entCls, &g_setCustomNameVisible_121, {"setCustomNameVisible", "method_5880"}, "(Z)V");
+        lc::EnsureMethodID(env, entCls, &g_isCustomNameVisible_121, {"isCustomNameVisible", "method_5807"}, "()Z");
+        lc::EnsureMethodID(env, entCls, &g_shouldRenderName_121, {"shouldRenderName", "method_5733"}, "()Z");
+        // Scoreboard team keys are the score holder's name, not a display name.
+        // 26.x Mojmap: getScoreboardName; 1.21.x Yarn: getNameForScoreboard; intermediary: method_5820.
+        lc::EnsureMethodID(env, entCls, &g_getScoreboardName_121,
+            {"getScoreboardName", "getNameForScoreboard", "method_5820"}, "()Ljava/lang/String;");
+        lc::EnsureMethodID(env, entCls, &g_getArmor_121, {"getArmorValue", "getArmor", "method_6096"}, "()I");
         if (!g_entityPosField_121) {
             // Mojmap: pos, Yarn: field_5979
-            const char* posNames[] = { "pos", "position", "field_5979", "f_19854_", nullptr };
-            const char* posSigs[] = { "Lnet/minecraft/world/phys/Vec3;", "Lnet/minecraft/class_243;", "Lnet/minecraft/util/math/Vec3d;", nullptr };
-            for (int ni = 0; posNames[ni] && !g_entityPosField_121; ni++) {
-                for (int si = 0; posSigs[si] && !g_entityPosField_121; si++) {
-                    g_entityPosField_121 = env->GetFieldID(entCls, posNames[ni], posSigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_entityPosField_121 = nullptr; }
-                }
-            }
+            lc::EnsureFieldIDAnySig(env, entCls, &g_entityPosField_121,
+                {"pos", "position", "field_5979", "f_19854_"},
+                {"Lnet/minecraft/world/phys/Vec3;", "Lnet/minecraft/class_243;", "Lnet/minecraft/util/math/Vec3d;"});
         }
-        if (!g_getMainHandStack_121) {
-            const char* names[] = { "getMainHandItem", "getMainHandStack", "method_6047", nullptr };
-            const char* sigs[] = { "()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;", nullptr };
-            for (int ni = 0; names[ni] && !g_getMainHandStack_121; ni++) {
-                for (int si = 0; sigs[si] && !g_getMainHandStack_121; si++) {
-                    g_getMainHandStack_121 = env->GetMethodID(entCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_getMainHandStack_121 = nullptr; }
-                }
-            }
-        }
+        // Previous-tick position for smooth render interpolation (Yarn-first, then Mojmap).
+        lc::EnsureFieldID(env, entCls, &g_prevX_121, {"prevX", "lastX", "field_6014", "xo"}, "D");
+        lc::EnsureFieldID(env, entCls, &g_prevY_121, {"prevY", "lastY", "field_6036", "yo"}, "D");
+        lc::EnsureFieldID(env, entCls, &g_prevZ_121, {"prevZ", "lastZ", "field_5969", "zo"}, "D");
+        lc::EnsureMethodIDAnySig(env, entCls, &g_getMainHandStack_121,
+            {"getMainHandItem", "getMainHandStack", "method_6047"}, {"()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;"});
         
         if (!g_itemStackClass_121) {
             const char* names[] = { "net.minecraft.world.item.ItemStack", "net.minecraft.class_1799", nullptr };
@@ -12474,27 +11405,12 @@ static void EnsureEntityMethods(JNIEnv* env, jobject entObj) {
                 g_itemStackClass_121 = (jclass)env->NewGlobalRef(c); 
                 env->DeleteLocalRef(c); 
                 
-                const char* nNames[] = { "getHoverName", "getName", "method_7964", nullptr };
-                for (int i = 0; nNames[i] && !g_itemStackGetName_121; i++) {
-                    g_itemStackGetName_121 = env->GetMethodID(g_itemStackClass_121, nNames[i], "()Lnet/minecraft/network/chat/Component;");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetName_121 = nullptr; }
-                    if (!g_itemStackGetName_121) {
-                        g_itemStackGetName_121 = env->GetMethodID(g_itemStackClass_121, nNames[i], "()Lnet/minecraft/class_2561;");
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetName_121 = nullptr; }
-                    }
-                }
+                lc::EnsureMethodIDAnySig(env, g_itemStackClass_121, &g_itemStackGetName_121,
+                    {"getHoverName", "getName", "method_7964"}, {"()Lnet/minecraft/network/chat/Component;", "()Lnet/minecraft/class_2561;"});
                 
-                const char* dNames[] = { "getDamageValue", "getDamage", "method_7919", nullptr };
-                for (int i = 0; dNames[i] && !g_itemStackGetDamage_121; i++) {
-                    g_itemStackGetDamage_121 = env->GetMethodID(g_itemStackClass_121, dNames[i], "()I");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetDamage_121 = nullptr; }
-                }
+                lc::EnsureMethodID(env, g_itemStackClass_121, &g_itemStackGetDamage_121, {"getDamageValue", "getDamage", "method_7919"}, "()I");
 
-                const char* mdNames[] = { "getMaxDamage", "method_7936", nullptr };
-                for (int i = 0; mdNames[i] && !g_itemStackGetMaxDamage_121; i++) {
-                    g_itemStackGetMaxDamage_121 = env->GetMethodID(g_itemStackClass_121, mdNames[i], "()I");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemStackGetMaxDamage_121 = nullptr; }
-                }
+                lc::EnsureMethodID(env, g_itemStackClass_121, &g_itemStackGetMaxDamage_121, {"getMaxDamage", "method_7936"}, "()I");
             }
         }
 
@@ -12502,6 +11418,15 @@ static void EnsureEntityMethods(JNIEnv* env, jobject entObj) {
         EnsureGameProfileCaches(env, entObj);
         env->DeleteLocalRef(entCls);
     }
+}
+
+static std::string GetScoreboardHolderName(JNIEnv* env, jobject entityObj) {
+    if (!env || !entityObj || !g_getScoreboardName_121) return "";
+    jstring js = (jstring)env->CallObjectMethod(entityObj, g_getScoreboardName_121);
+    if (env->ExceptionCheck() || !js) { env->ExceptionClear(); return ""; }
+    std::string name = lc::Utf8FromJString(env, js);
+    env->DeleteLocalRef(js);
+    return name;
 }
 
 static bool AreNametagSuppressionCoreMappingsReady121() {
@@ -12515,7 +11440,11 @@ static bool AreNametagSuppressionCoreMappingsReady121() {
 
 static bool AreNametagSuppressionRestoreMappingsReady121() {
     return g_scoreboardGetTeam_121
-        && g_scoreboardRemoveTeam_121;
+        && g_scoreboardRemoveTeam_121
+        && g_scoreboardGetHolderTeam_121
+        && g_scoreboardRemoveHolderFromTeam_121
+        && g_abstractTeamGetName_121
+        && g_teamGetNameTagVisibilityRule_121;
 }
 
 static void LogNametagSuppressionMissingMappings121(JNIEnv* env, jobject worldObj) {
@@ -12535,7 +11464,9 @@ static void LogNametagSuppressionMissingMappings121(JNIEnv* env, jobject worldOb
     std::vector<std::string> missingRestore;
     if (!g_scoreboardGetHolderTeam_121) missingRestore.push_back("Scoreboard.getScoreHolderTeam(String)");
     if (!g_abstractTeamGetName_121) missingRestore.push_back("AbstractTeam.getName()");
+    if (!g_teamGetNameTagVisibilityRule_121) missingRestore.push_back("Team.getNameTagVisibilityRule()");
     if (!g_scoreboardClearTeam_121) missingRestore.push_back("Scoreboard.clearTeam(String)");
+    if (!g_scoreboardRemoveHolderFromTeam_121) missingRestore.push_back("Scoreboard.removePlayerFromTeam(String, Team)");
     if (!g_scoreboardRemoveTeam_121) missingRestore.push_back("Scoreboard.removeTeam(Team)");
 
     auto Join = [](const std::vector<std::string>& parts) -> std::string {
@@ -12566,6 +11497,17 @@ static void LogNametagSuppressionMissingMappings121(JNIEnv* env, jobject worldOb
 }
 
 static void ResetNametagSuppressionCaches121(JNIEnv* env, const char* reason) {
+    // Restore the scoreboard we mutated before dropping the bookkeeping. This
+    // matters when the world wrapper changes while the underlying scoreboard
+    // survives, or when the player leaves during a world transition.
+    if (env && g_nametagSuppressionScoreboard_121) {
+        RestoreVanillaNametagSuppression121(env, g_nametagSuppressionScoreboard_121);
+    }
+    if (g_nametagSuppressionScoreboard_121 && env) {
+        env->DeleteGlobalRef(g_nametagSuppressionScoreboard_121);
+    }
+    g_nametagSuppressionScoreboard_121 = nullptr;
+
     if (g_lastNametagSuppressionWorld_121 && env) {
         env->DeleteGlobalRef(g_lastNametagSuppressionWorld_121);
         g_lastNametagSuppressionWorld_121 = nullptr;
@@ -12600,6 +11542,7 @@ static void ResetNametagSuppressionCaches121(JNIEnv* env, const char* reason) {
     g_scoreboardAddHolderToTeam_121 = nullptr;
     g_scoreboardGetHolderTeam_121 = nullptr;
     g_scoreboardClearTeam_121 = nullptr;
+    g_scoreboardRemoveHolderFromTeam_121 = nullptr;
     g_abstractTeamGetName_121 = nullptr;
     g_teamSetNameTagVisibilityRule_121 = nullptr;
     g_teamGetNameTagVisibilityRule_121 = nullptr;
@@ -12610,12 +11553,14 @@ static void ResetNametagSuppressionCaches121(JNIEnv* env, const char* reason) {
     }
     g_modifiedTeamVisibility_121.clear();
     g_lcHideTagsMembers_121.clear();
-    g_hiddenNametagOriginalTeamByPlayer_121.clear();
     g_nametagSuppressionActive_121 = false;
     g_loggedNametagSuppressionUnavailable_121 = false;
     g_loggedNametagRestoreUnavailable_121 = false;
     g_nextNametagSuppressionResolveRetryMs_121 = 0;
     g_nametagSuppressionResolveRetryCount_121 = 0;
+    ResetDisplayHealthRuntimeState121();
+    g_renderWorldEpoch121.fetch_add(1, std::memory_order_acq_rel);
+    lc::render_frame::SetCaptureContext(0, false);
 
     if (reason && *reason) {
         Log(std::string("NametagHideVanilla: reset suppression caches (") + reason + ").");
@@ -12624,6 +11569,11 @@ static void ResetNametagSuppressionCaches121(JNIEnv* env, const char* reason) {
 
 static bool TrackSuppressionWorldContext121(JNIEnv* env, jobject worldObj) {
     if (!env || !worldObj) return false;
+    if (InterlockedExchange(&g_nametagSuppressionWorldResetPending_121, 0) != 0 &&
+        g_lastNametagSuppressionWorld_121) {
+        env->DeleteGlobalRef(g_lastNametagSuppressionWorld_121);
+        g_lastNametagSuppressionWorld_121 = nullptr;
+    }
     if (!g_lastNametagSuppressionWorld_121) {
         g_lastNametagSuppressionWorld_121 = env->NewGlobalRef(worldObj);
         return false;
@@ -12637,20 +11587,13 @@ static bool TrackSuppressionWorldContext121(JNIEnv* env, jobject worldObj) {
     if (changed) {
         ResetNametagSuppressionCaches121(env, "world-context-changed");
         ScheduleWorldTransition(env, "world-context-changed");
+        InterlockedExchange(&g_nametagSuppressionWorldResetPending_121, 0);
         if (g_lastNametagSuppressionWorld_121) {
             env->DeleteGlobalRef(g_lastNametagSuppressionWorld_121);
         }
         g_lastNametagSuppressionWorld_121 = env->NewGlobalRef(worldObj);
     }
     return changed;
-}
-
-static std::string Utf8FromJString(JNIEnv* env, jstring js) {
-    if (!env || !js) return "";
-    const char* c = env->GetStringUTFChars(js, nullptr);
-    std::string out = c ? c : "";
-    if (c) env->ReleaseStringUTFChars(js, c);
-    return out;
 }
 
 static bool EnsureNametagSuppressionTeamMappings121(JNIEnv* env, jobject worldObj) {
@@ -12734,19 +11677,8 @@ static bool EnsureNametagSuppressionTeamMappings121(JNIEnv* env, jobject worldOb
     if (!g_worldGetScoreboard_121) {
         jclass worldCls = env->GetObjectClass(worldObj);
         if (worldCls && !env->ExceptionCheck()) {
-            const char* names[] = { "getScoreboard", "method_8428", "M", nullptr };
-            const char* sigs[] = {
-                "()Lnet/minecraft/world/scores/Scoreboard;",
-                "()Lnet/minecraft/scoreboard/Scoreboard;",
-                "()Lnet/minecraft/class_269;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_worldGetScoreboard_121; ni++) {
-                for (int si = 0; sigs[si] && !g_worldGetScoreboard_121; si++) {
-                    g_worldGetScoreboard_121 = env->GetMethodID(worldCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_worldGetScoreboard_121 = nullptr; }
-                }
-            }
+            lc::EnsureMethodIDAnySig(env, worldCls, &g_worldGetScoreboard_121,
+                {"getScoreboard", "method_8428", "M"}, {"()Lnet/minecraft/world/scores/Scoreboard;", "()Lnet/minecraft/scoreboard/Scoreboard;", "()Lnet/minecraft/class_269;"});
             env->DeleteLocalRef(worldCls);
         } else {
             env->ExceptionClear();
@@ -12754,136 +11686,39 @@ static bool EnsureNametagSuppressionTeamMappings121(JNIEnv* env, jobject worldOb
     }
 
     if (g_scoreboardClass_121) {
-        if (!g_scoreboardGetTeam_121) {
-            const char* names[] = { "getPlayerTeam", "getTeam", "method_1153", "b", nullptr };
-            const char* sigs[] = {
-                "(Ljava/lang/String;)Lnet/minecraft/world/scores/PlayerTeam;",
-                "(Ljava/lang/String;)Lnet/minecraft/world/scores/Team;",
-                "(Ljava/lang/String;)Lnet/minecraft/scoreboard/Team;",
-                "(Ljava/lang/String;)Lnet/minecraft/class_268;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_scoreboardGetTeam_121; ni++) {
-                for (int si = 0; sigs[si] && !g_scoreboardGetTeam_121; si++) {
-                    g_scoreboardGetTeam_121 = env->GetMethodID(g_scoreboardClass_121, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_scoreboardGetTeam_121 = nullptr; }
-                }
-            }
-        }
-        if (!g_scoreboardAddTeam_121) {
-            const char* names[] = { "addPlayerTeam", "addTeam", "method_1171", "c", nullptr };
-            const char* sigs[] = {
-                "(Ljava/lang/String;)Lnet/minecraft/world/scores/PlayerTeam;",
-                "(Ljava/lang/String;)Lnet/minecraft/world/scores/Team;",
-                "(Ljava/lang/String;)Lnet/minecraft/scoreboard/Team;",
-                "(Ljava/lang/String;)Lnet/minecraft/class_268;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_scoreboardAddTeam_121; ni++) {
-                for (int si = 0; sigs[si] && !g_scoreboardAddTeam_121; si++) {
-                    g_scoreboardAddTeam_121 = env->GetMethodID(g_scoreboardClass_121, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_scoreboardAddTeam_121 = nullptr; }
-                }
-            }
-        }
-        if (!g_scoreboardRemoveTeam_121) {
-            const char* names[] = { "removePlayerTeam", "removeTeam", "method_1191", "d", nullptr };
-            const char* sigs[] = {
-                "(Lnet/minecraft/world/scores/PlayerTeam;)V",
-                "(Lnet/minecraft/world/scores/Team;)V",
-                "(Lnet/minecraft/scoreboard/Team;)V",
-                "(Lnet/minecraft/class_268;)V",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_scoreboardRemoveTeam_121; ni++) {
-                for (int si = 0; sigs[si] && !g_scoreboardRemoveTeam_121; si++) {
-                    g_scoreboardRemoveTeam_121 = env->GetMethodID(g_scoreboardClass_121, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_scoreboardRemoveTeam_121 = nullptr; }
-                }
-            }
-        }
-        if (!g_scoreboardAddHolderToTeam_121) {
-            const char* names[] = { "addPlayerToTeam", "addScoreHolderToTeam", "method_1172", "a", nullptr };
-            const char* sigs[] = {
-                "(Ljava/lang/String;Lnet/minecraft/world/scores/PlayerTeam;)Z",
-                "(Ljava/lang/String;Lnet/minecraft/world/scores/Team;)Z",
-                "(Ljava/lang/String;Lnet/minecraft/scoreboard/Team;)Z",
-                "(Ljava/lang/String;Lnet/minecraft/class_268;)Z",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_scoreboardAddHolderToTeam_121; ni++) {
-                for (int si = 0; sigs[si] && !g_scoreboardAddHolderToTeam_121; si++) {
-                    g_scoreboardAddHolderToTeam_121 = env->GetMethodID(g_scoreboardClass_121, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_scoreboardAddHolderToTeam_121 = nullptr; }
-                }
-            }
-        }
-        if (!g_scoreboardGetHolderTeam_121) {
-            const char* names[] = { "getPlayersTeam", "getScoreHolderTeam", "method_1164", "e", nullptr };
-            const char* sigs[] = {
-                "(Ljava/lang/String;)Lnet/minecraft/world/scores/PlayerTeam;",
-                "(Ljava/lang/String;)Lnet/minecraft/world/scores/Team;",
-                "(Ljava/lang/String;)Lnet/minecraft/scoreboard/Team;",
-                "(Ljava/lang/String;)Lnet/minecraft/class_268;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_scoreboardGetHolderTeam_121; ni++) {
-                for (int si = 0; sigs[si] && !g_scoreboardGetHolderTeam_121; si++) {
-                    g_scoreboardGetHolderTeam_121 = env->GetMethodID(g_scoreboardClass_121, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_scoreboardGetHolderTeam_121 = nullptr; }
-                }
-            }
-        }
-        if (!g_scoreboardClearTeam_121) {
-            const char* names[] = { "removePlayerFromTeam", "clearTeam", "method_1195", "d", nullptr };
-            const char* sigs[] = { "(Ljava/lang/String;)Z", nullptr };
-            for (int ni = 0; names[ni] && !g_scoreboardClearTeam_121; ni++) {
-                for (int si = 0; sigs[si] && !g_scoreboardClearTeam_121; si++) {
-                    g_scoreboardClearTeam_121 = env->GetMethodID(g_scoreboardClass_121, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_scoreboardClearTeam_121 = nullptr; }
-                }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, g_scoreboardClass_121, &g_scoreboardGetTeam_121,
+            {"getPlayerTeam", "getTeam", "method_1153", "b"}, {"(Ljava/lang/String;)Lnet/minecraft/world/scores/PlayerTeam;", "(Ljava/lang/String;)Lnet/minecraft/world/scores/Team;", "(Ljava/lang/String;)Lnet/minecraft/scoreboard/Team;", "(Ljava/lang/String;)Lnet/minecraft/class_268;"});
+        lc::EnsureMethodIDAnySig(env, g_scoreboardClass_121, &g_scoreboardAddTeam_121,
+            {"addPlayerTeam", "addTeam", "method_1171", "c"}, {"(Ljava/lang/String;)Lnet/minecraft/world/scores/PlayerTeam;", "(Ljava/lang/String;)Lnet/minecraft/world/scores/Team;", "(Ljava/lang/String;)Lnet/minecraft/scoreboard/Team;", "(Ljava/lang/String;)Lnet/minecraft/class_268;"});
+        lc::EnsureMethodIDAnySig(env, g_scoreboardClass_121, &g_scoreboardRemoveTeam_121,
+            {"removePlayerTeam", "removeTeam", "method_1191", "d"}, {"(Lnet/minecraft/world/scores/PlayerTeam;)V", "(Lnet/minecraft/world/scores/Team;)V", "(Lnet/minecraft/scoreboard/Team;)V", "(Lnet/minecraft/class_268;)V"});
+        lc::EnsureMethodIDAnySig(env, g_scoreboardClass_121, &g_scoreboardAddHolderToTeam_121,
+            {"addPlayerToTeam", "addScoreHolderToTeam", "method_1172", "a"}, {"(Ljava/lang/String;Lnet/minecraft/world/scores/PlayerTeam;)Z", "(Ljava/lang/String;Lnet/minecraft/world/scores/Team;)Z", "(Ljava/lang/String;Lnet/minecraft/scoreboard/Team;)Z", "(Ljava/lang/String;Lnet/minecraft/class_268;)Z"});
+        lc::EnsureMethodIDAnySig(env, g_scoreboardClass_121, &g_scoreboardGetHolderTeam_121,
+            {"getPlayersTeam", "getScoreHolderTeam", "method_1164", "e"}, {"(Ljava/lang/String;)Lnet/minecraft/world/scores/PlayerTeam;", "(Ljava/lang/String;)Lnet/minecraft/world/scores/Team;", "(Ljava/lang/String;)Lnet/minecraft/scoreboard/Team;", "(Ljava/lang/String;)Lnet/minecraft/class_268;"});
+        lc::EnsureMethodIDAnySig(env, g_scoreboardClass_121, &g_scoreboardClearTeam_121,
+            {"removePlayerFromTeam", "clearTeam", "method_1195", "d"}, {"(Ljava/lang/String;)Z"});
+        lc::EnsureMethodIDAnySig(env, g_scoreboardClass_121, &g_scoreboardRemoveHolderFromTeam_121,
+            {"removePlayerFromTeam", "removeScoreHolderFromTeam", "method_1157", "b"},
+            {"(Ljava/lang/String;Lnet/minecraft/world/scores/PlayerTeam;)V",
+             "(Ljava/lang/String;Lnet/minecraft/world/scores/Team;)V",
+             "(Ljava/lang/String;Lnet/minecraft/scoreboard/PlayerTeam;)V",
+             "(Ljava/lang/String;Lnet/minecraft/scoreboard/Team;)V",
+             "(Ljava/lang/String;Lnet/minecraft/class_268;)V"});
     }
 
     if (g_abstractTeamClass_121 && !g_abstractTeamGetName_121) {
-        const char* names[] = { "getName", "method_1197", "b", nullptr };
-        for (int i = 0; names[i] && !g_abstractTeamGetName_121; i++) {
-            g_abstractTeamGetName_121 = env->GetMethodID(g_abstractTeamClass_121, names[i], "()Ljava/lang/String;");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_abstractTeamGetName_121 = nullptr; }
-        }
+        lc::EnsureMethodID(env, g_abstractTeamClass_121, &g_abstractTeamGetName_121, {"getName", "method_1197", "b"}, "()Ljava/lang/String;");
     }
 
     if (g_teamClass_121 && !g_teamSetNameTagVisibilityRule_121) {
-        const char* names[] = { "setNameTagVisibility", "setNameTagVisibilityRule", "method_1149", "a", nullptr };
-        const char* sigs[] = {
-            "(Lnet/minecraft/world/scores/Team$Visibility;)V",
-            "(Lnet/minecraft/scoreboard/AbstractTeam$VisibilityRule;)V",
-            "(Lnet/minecraft/class_270$class_272;)V",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_teamSetNameTagVisibilityRule_121; ni++) {
-            for (int si = 0; sigs[si] && !g_teamSetNameTagVisibilityRule_121; si++) {
-                g_teamSetNameTagVisibilityRule_121 = env->GetMethodID(g_teamClass_121, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_teamSetNameTagVisibilityRule_121 = nullptr; }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, g_teamClass_121, &g_teamSetNameTagVisibilityRule_121,
+            {"setNameTagVisibility", "setNameTagVisibilityRule", "method_1149", "a"}, {"(Lnet/minecraft/world/scores/Team$Visibility;)V", "(Lnet/minecraft/scoreboard/AbstractTeam$VisibilityRule;)V", "(Lnet/minecraft/class_270$class_272;)V"});
     }
 
     if (g_teamClass_121 && !g_teamGetNameTagVisibilityRule_121) {
-        const char* names[] = { "getNameTagVisibility", "getNameTagVisibilityRule", "method_1148", "b", nullptr };
-        const char* sigs[] = {
-            "()Lnet/minecraft/world/scores/Team$Visibility;",
-            "()Lnet/minecraft/scoreboard/AbstractTeam$VisibilityRule;",
-            "()Lnet/minecraft/class_270$class_272;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_teamGetNameTagVisibilityRule_121; ni++) {
-            for (int si = 0; sigs[si] && !g_teamGetNameTagVisibilityRule_121; si++) {
-                g_teamGetNameTagVisibilityRule_121 = env->GetMethodID(g_teamClass_121, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_teamGetNameTagVisibilityRule_121 = nullptr; }
-            }
-        }
+        lc::EnsureMethodIDAnySig(env, g_teamClass_121, &g_teamGetNameTagVisibilityRule_121,
+            {"getNameTagVisibility", "getNameTagVisibilityRule", "method_1148", "b"}, {"()Lnet/minecraft/world/scores/Team$Visibility;", "()Lnet/minecraft/scoreboard/AbstractTeam$VisibilityRule;", "()Lnet/minecraft/class_270$class_272;"});
     }
 
     if (g_visibilityRuleClass_121 && !g_visibilityRuleNever_121) {
@@ -12984,42 +11819,65 @@ static bool ApplyVanillaNametagSuppression121(JNIEnv* env, jobject scoreboardObj
     jobject currentTeamObj = nullptr;
     if (g_scoreboardGetHolderTeam_121) {
         currentTeamObj = env->CallObjectMethod(scoreboardObj, g_scoreboardGetHolderTeam_121, jPlayerName);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); currentTeamObj = nullptr; }
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear(); env->DeleteLocalRef(jPlayerName); return false;
+        }
     }
 
     if (currentTeamObj) {
-        // Player is on a server-managed team.  Instead of moving them (which
-        // desyncs the client scoreboard and causes protocol kicks), we modify
-        // the team's NameTagVisibility rule client-side to NEVER.
+        // Already in the client-only hide team: keep its rule at NEVER and do
+        // not record it as a server-managed team to restore.
+        if (hideTeamObj && env->IsSameObject(currentTeamObj, hideTeamObj) == JNI_TRUE) {
+            env->DeleteLocalRef(jPlayerName);
+            if (g_teamSetNameTagVisibilityRule_121 && g_visibilityRuleNever_121) {
+                env->CallVoidMethod(currentTeamObj, g_teamSetNameTagVisibilityRule_121, g_visibilityRuleNever_121);
+                if (env->ExceptionCheck()) env->ExceptionClear();
+            }
+            env->DeleteLocalRef(currentTeamObj);
+            return true;
+        }
+
+        // Player is on a server-managed team. Instead of moving them (which
+        // desyncs the client scoreboard and causes protocol kicks), modify the
+        // team's NameTagVisibility rule client-side to NEVER.
         env->DeleteLocalRef(jPlayerName);
 
-        if (!g_teamSetNameTagVisibilityRule_121 || !g_visibilityRuleNever_121) {
+        if (!g_teamSetNameTagVisibilityRule_121 || !g_visibilityRuleNever_121 ||
+            !g_abstractTeamGetName_121 || !g_teamGetNameTagVisibilityRule_121) {
             env->DeleteLocalRef(currentTeamObj);
             return false;
         }
 
-        // Cache the original visibility on first encounter (for restore).
-        // If naming/getter methods are unresolved we still suppress below,
-        // just can't restore the exact original visibility on toggle-off.
-        if (g_abstractTeamGetName_121 && g_teamGetNameTagVisibilityRule_121) {
-            std::string teamName;
-            jstring jTeamName = (jstring)env->CallObjectMethod(currentTeamObj, g_abstractTeamGetName_121);
-            if (!env->ExceptionCheck() && jTeamName) {
-                teamName = Utf8FromJString(env, jTeamName);
-                env->DeleteLocalRef(jTeamName);
-            } else {
-                env->ExceptionClear();
-            }
+        // Cache the original visibility on first encounter (for restore). If
+        // the team identity or original rule cannot be read, fail open rather
+        // than leave a team hidden with no way back.
+        std::string teamName;
+        jstring jTeamName = (jstring)env->CallObjectMethod(currentTeamObj, g_abstractTeamGetName_121);
+        if (!env->ExceptionCheck() && jTeamName) {
+            teamName = lc::Utf8FromJString(env, jTeamName);
+            env->DeleteLocalRef(jTeamName);
+        } else {
+            env->ExceptionClear();
+        }
+        if (teamName.empty()) {
+            env->DeleteLocalRef(currentTeamObj);
+            return false;
+        }
 
-            if (!teamName.empty() && g_modifiedTeamVisibility_121.find(teamName) == g_modifiedTeamVisibility_121.end()) {
-                jobject originalVis = env->CallObjectMethod(currentTeamObj, g_teamGetNameTagVisibilityRule_121);
-                if (!env->ExceptionCheck() && originalVis) {
-                    g_modifiedTeamVisibility_121[teamName] = env->NewGlobalRef(originalVis);
-                    env->DeleteLocalRef(originalVis);
-                } else {
-                    env->ExceptionClear();
-                }
+        if (g_modifiedTeamVisibility_121.find(teamName) == g_modifiedTeamVisibility_121.end()) {
+            jobject originalVis = env->CallObjectMethod(currentTeamObj, g_teamGetNameTagVisibilityRule_121);
+            if (env->ExceptionCheck() || !originalVis) {
+                env->ExceptionClear();
+                if (originalVis) env->DeleteLocalRef(originalVis);
+                env->DeleteLocalRef(currentTeamObj);
+                return false;
             }
+            jobject saved = env->NewGlobalRef(originalVis);
+            env->DeleteLocalRef(originalVis);
+            if (env->ExceptionCheck() || !saved) {
+                env->ExceptionClear(); env->DeleteLocalRef(currentTeamObj); return false;
+            }
+            g_modifiedTeamVisibility_121.emplace(teamName, saved);
         }
 
         // Always apply NEVER (server may have reset it since last frame).
@@ -13084,131 +11942,55 @@ static void RestoreVanillaNametagSuppression121(JNIEnv* env, jobject scoreboardO
         g_modifiedTeamVisibility_121.clear();
     }
 
-    // 2. Remove team-less players from the client-only hide team.
-    if (g_scoreboardClearTeam_121) {
-        for (const auto& playerName : g_lcHideTagsMembers_121) {
-            jstring jPlayerName = env->NewStringUTF(playerName.c_str());
-            if (jPlayerName) {
+    // 2. Remove team-less players from the client-only hide team without
+    //    touching any server-managed team they may have joined since.
+    jobject hideTeam = nullptr;
+    if (g_scoreboardGetTeam_121) {
+        jstring jHideTeamName = env->NewStringUTF("lc_hide_tags");
+        if (jHideTeamName) {
+            hideTeam = env->CallObjectMethod(scoreboardObj, g_scoreboardGetTeam_121, jHideTeamName);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); hideTeam = nullptr; }
+            env->DeleteLocalRef(jHideTeamName);
+        }
+    }
+    for (const auto& playerName : g_lcHideTagsMembers_121) {
+        jstring jPlayerName = env->NewStringUTF(playerName.c_str());
+        if (!jPlayerName) continue;
+        if (g_scoreboardRemoveHolderFromTeam_121 && hideTeam) {
+            env->CallVoidMethod(scoreboardObj, g_scoreboardRemoveHolderFromTeam_121, jPlayerName, hideTeam);
+            if (env->ExceptionCheck()) env->ExceptionClear();
+        } else if (g_scoreboardGetHolderTeam_121 && g_scoreboardClearTeam_121) {
+            jobject currentTeam = env->CallObjectMethod(scoreboardObj, g_scoreboardGetHolderTeam_121, jPlayerName);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); currentTeam = nullptr; }
+            bool inHideTeam = currentTeam && hideTeam &&
+                env->IsSameObject(currentTeam, hideTeam) == JNI_TRUE;
+            if (currentTeam) env->DeleteLocalRef(currentTeam);
+            if (inHideTeam) {
                 env->CallBooleanMethod(scoreboardObj, g_scoreboardClearTeam_121, jPlayerName);
                 if (env->ExceptionCheck()) env->ExceptionClear();
-                env->DeleteLocalRef(jPlayerName);
             }
+        } else if (!g_loggedNametagRestoreUnavailable_121) {
+            g_loggedNametagRestoreUnavailable_121 = true;
+            Log("NametagHideVanilla: hide-team removal mapping missing; team-less players may remain hidden.");
         }
-    } else if (!g_loggedNametagRestoreUnavailable_121) {
-        g_loggedNametagRestoreUnavailable_121 = true;
-        Log("NametagHideVanilla: Scoreboard.clearTeam missing; team-less players may remain hidden.");
+        env->DeleteLocalRef(jPlayerName);
     }
     g_lcHideTagsMembers_121.clear();
 
     // 3. Delete the client-only hide team.
-    if (g_scoreboardGetTeam_121 && g_scoreboardRemoveTeam_121) {
-        jstring jHideTeamName = env->NewStringUTF("lc_hide_tags");
-        if (jHideTeamName) {
-            jobject hideTeamObj = env->CallObjectMethod(scoreboardObj, g_scoreboardGetTeam_121, jHideTeamName);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); hideTeamObj = nullptr; }
-            if (hideTeamObj) {
-                env->CallVoidMethod(scoreboardObj, g_scoreboardRemoveTeam_121, hideTeamObj);
-                if (env->ExceptionCheck()) env->ExceptionClear();
-                env->DeleteLocalRef(hideTeamObj);
-            }
-            env->DeleteLocalRef(jHideTeamName);
-        }
+    if (hideTeam && g_scoreboardRemoveTeam_121) {
+        env->CallVoidMethod(scoreboardObj, g_scoreboardRemoveTeam_121, hideTeam);
+        if (env->ExceptionCheck()) env->ExceptionClear();
     }
-}
-
-static void UpdateClosestPlayerOverlay(JNIEnv* env) {
-    // Throttle heavy JNI work.
-    DWORD now = GetTickCount();
-    if (now - g_lastClosestUpdateMs < 100) return;
-    g_lastClosestUpdateMs = now;
-
-    EnsureClosestPlayerCaches(env);
-    if (!g_worldField_121 || !g_playerField_121) return;
-
-    jobject worldObj = env->GetObjectField(g_mcInstance, g_worldField_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); worldObj = nullptr; }
-    jobject selfObj = env->GetObjectField(g_mcInstance, g_playerField_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); selfObj = nullptr; }
-    if (!worldObj || !selfObj) {
-        if (worldObj) env->DeleteLocalRef(worldObj);
-        if (selfObj) env->DeleteLocalRef(selfObj);
-        return;
-    }
-
-    EnsureEntityMethods(env, selfObj);
-    if (!g_getX_121 || !g_getY_121 || !g_getZ_121) {
-        env->DeleteLocalRef(worldObj);
-        env->DeleteLocalRef(selfObj);
-        return;
-    }
-
-    double sx = CallDoubleNoArgs(env, selfObj, g_getX_121);
-    double sy = CallDoubleNoArgs(env, selfObj, g_getY_121);
-    double sz = CallDoubleNoArgs(env, selfObj, g_getZ_121);
-
-    DiscoverWorldPlayersListField(env, worldObj);
-    if (!g_worldPlayersListField_121) {
-        env->DeleteLocalRef(worldObj);
-        env->DeleteLocalRef(selfObj);
-        return;
-    }
-
-    jobject listObj = env->GetObjectField(worldObj, g_worldPlayersListField_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); listObj = nullptr; }
-    if (!listObj) {
-        env->DeleteLocalRef(worldObj);
-        env->DeleteLocalRef(selfObj);
-        return;
-    }
-
-    jclass lCls = env->GetObjectClass(listObj);
-    jmethodID mSize = lCls ? env->GetMethodID(lCls, "size", "()I") : nullptr;
-    jmethodID mGet  = lCls ? env->GetMethodID(lCls, "get", "(I)Ljava/lang/Object;") : nullptr;
-    if (env->ExceptionCheck()) { env->ExceptionClear(); mSize = mGet = nullptr; }
-    if (!mSize || !mGet) {
-        if (lCls) env->DeleteLocalRef(lCls);
-        env->DeleteLocalRef(listObj);
-        env->DeleteLocalRef(worldObj);
-        env->DeleteLocalRef(selfObj);
-        return;
-    }
-
-    jint count = env->CallIntMethod(listObj, mSize);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); count = 0; }
-
-    std::string bestName;
-    double bestDist = -1.0;
-
-    for (int i = 0; i < count; i++) {
-        jobject p = env->CallObjectMethod(listObj, mGet, (jint)i);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); p = nullptr; }
-        if (!p) continue;
-        if (env->IsSameObject(p, selfObj)) { env->DeleteLocalRef(p); continue; }
-
-        double px = CallDoubleNoArgs(env, p, g_getX_121);
-        double py = CallDoubleNoArgs(env, p, g_getY_121);
-        double pz = CallDoubleNoArgs(env, p, g_getZ_121);
-        double dx = px - sx, dy = py - sy, dz = pz - sz;
-        double dist = std::sqrt(dx*dx + dy*dy + dz*dz);
-        if (bestDist < 0 || dist < bestDist) {
-            bestDist = dist;
-            bestName = GetStablePlayerName(env, p);
-        }
-
-        env->DeleteLocalRef(p);
-    }
-
-    if (lCls) env->DeleteLocalRef(lCls);
-    env->DeleteLocalRef(listObj);
-    env->DeleteLocalRef(worldObj);
-    env->DeleteLocalRef(selfObj);
-
-    g_closestName = bestName;
-    g_closestDist = bestDist;
+    if (hideTeam) env->DeleteLocalRef(hideTeam);
 }
 
 typedef BOOL (WINAPI* TwglSwapBuffers)(HDC);
+#ifdef _WIN32
 static TwglSwapBuffers o_wglSwapBuffers = nullptr;
+#else
+static TwglSwapBuffers o_wglSwapBuffers = [](HDC) -> BOOL { return TRUE; };
+#endif
 
 static HMODULE g_hModule121 = nullptr;
 static HANDLE  g_mainThreadHandle = nullptr;
@@ -13257,88 +12039,26 @@ static bool WaitForOwnedThreadExit(HANDLE& handle, const char* name, DWORD timeo
 }
 
 // ===================== LOGGER =====================
+static std::string g_bridgeDir = ".";
 static std::string g_logPath = "bridge_261_debug.log";
 
-static void Log(const std::string& msg) {
-    std::ofstream out(g_logPath, std::ios_base::app);
-    out << msg << "\n";
+void Log(const std::string& msg)
+{
+    char prefix[16]; // "HH:MM:SS.mmm " + NUL
+    lc::FormatLogTimePrefix(prefix, sizeof(prefix));
+    lc::AppendLogLine(g_logPath, prefix, msg);
 }
 
-static bool NativePerfDiagnosticsEnabled()
+void ObserveExclusiveResource(lc::ExclusiveResource resource,
+                                     lc::ExclusiveOwner owner)
 {
-    char value[16] = {};
-    const DWORD length = GetEnvironmentVariableA(
-        "AOKO_PERF_DIAGNOSTICS",
-        value,
-        static_cast<DWORD>(sizeof(value)));
-    if (length == 0 || length >= sizeof(value)) return false;
-    return std::strcmp(value, "1") == 0 ||
-        _stricmp(value, "true") == 0;
+    const std::string line =
+        lc::ExclusiveResourceConflictLine(g_exclusiveArbiter, resource, owner);
+    if (!line.empty()) Log(line);
 }
-
-static lc::NativePerfDiagnostics& GetNativePerfDiagnostics()
-{
-    static lc::NativePerfDiagnostics diagnostics(
-        NativePerfDiagnosticsEnabled(),
-        5000,
-        GetTickCount());
-    return diagnostics;
-}
-
-static void SetNativePerfDiagnosticsEnabled(bool enabled)
-{
-    GetNativePerfDiagnostics().SetEnabled(enabled, GetTickCount());
-}
-
-static unsigned long long NativePerfTimestamp()
-{
-    LARGE_INTEGER value = {};
-    QueryPerformanceCounter(&value);
-    return static_cast<unsigned long long>(value.QuadPart);
-}
-
-static void RecordNativePerfSince(
-    lc::NativePerfMetric metric,
-    unsigned long long started,
-    unsigned long long units = 0)
-{
-    lc::NativePerfDiagnostics& diagnostics = GetNativePerfDiagnostics();
-    if (!diagnostics.Enabled() || started == 0) return;
-    diagnostics.Record(metric, NativePerfTimestamp() - started, units);
-}
-
-class NativePerfScope
-{
-public:
-    explicit NativePerfScope(lc::NativePerfMetric metric)
-        : _metric(metric),
-          _started(GetNativePerfDiagnostics().Enabled()
-              ? NativePerfTimestamp()
-              : 0)
-    {
-    }
-
-    ~NativePerfScope()
-    {
-        RecordNativePerfSince(_metric, _started);
-    }
-
-private:
-    lc::NativePerfMetric _metric;
-    unsigned long long _started;
-};
 
 static void MaybeLogNativePerfDiagnostics()
 {
-    lc::NativePerfDiagnostics& diagnostics = GetNativePerfDiagnostics();
-    lc::NativePerfSummary summary;
-    if (!diagnostics.TryTakeSummary(GetTickCount(), summary)) return;
-
-    LARGE_INTEGER frequency = {};
-    QueryPerformanceFrequency(&frequency);
-    const double ticksToMs = frequency.QuadPart > 0
-        ? 1000.0 / static_cast<double>(frequency.QuadPart)
-        : 0.0;
     static const char* names[lc::PERF_METRIC_COUNT] = {
         "scanLoop",
         "playerScan",
@@ -13347,116 +12067,76 @@ static void MaybeLogNativePerfDiagnostics()
         "statePublish",
         "overlayRender"
     };
-
-    std::ostringstream line;
-    line << "[perf] family=modern window=" << summary.windowMs << "ms";
-    for (int i = 0; i < lc::PERF_METRIC_COUNT; ++i) {
-        const lc::NativePerfMetricSnapshot& metric = summary.metrics[i];
-        if (metric.count == 0) continue;
-        line << " " << names[i]
-             << "{count=" << metric.count
-             << ",totalMs=" << (metric.totalTicks * ticksToMs)
-             << ",maxMs=" << (metric.maxTicks * ticksToMs);
-        if (metric.units != 0)
-            line << ",units=" << metric.units;
-        line << "}";
-    }
-    Log(line.str());
-}
-
-static bool FileExistsA(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
-    return f.good();
-}
-
-static bool IsLikelyFontBinary(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f.good()) return false;
-    unsigned char hdr[4] = {0};
-    f.read((char*)hdr, 4);
-    if (f.gcount() < 4) return false;
-
-    // TrueType/OpenType headers: 00 01 00 00, "OTTO", "true", "ttcf"
-    if (hdr[0] == 0x00 && hdr[1] == 0x01 && hdr[2] == 0x00 && hdr[3] == 0x00) return true;
-    if (hdr[0] == 'O' && hdr[1] == 'T' && hdr[2] == 'T' && hdr[3] == 'O') return true;
-    if (hdr[0] == 't' && hdr[1] == 'r' && hdr[2] == 'u' && hdr[3] == 'e') return true;
-    if (hdr[0] == 't' && hdr[1] == 't' && hdr[2] == 'c' && hdr[3] == 'f') return true;
-    return false;
+    lc::MaybeLogNativePerfDiagnostics(g_logPath, "", "modern", names);
 }
 
 static std::string GetBridgeDir() {
-    size_t pos = g_logPath.find_last_of("\\/");
-    if (pos == std::string::npos) return ".";
-    return g_logPath.substr(0, pos);
+    return g_bridgeDir;
 }
 
-static void DeleteGlobalRefSafe(JNIEnv* env, jobject& obj) {
+void DeleteGlobalRefSafe(JNIEnv* env, jobject& obj) {
     if (env && obj) {
         env->DeleteGlobalRef(obj);
         obj = nullptr;
     }
 }
 
-static void DeleteGlobalRefSafe(JNIEnv* env, jclass& cls) {
+void DeleteGlobalRefSafe(JNIEnv* env, jclass& cls) {
     if (env && cls) {
         env->DeleteGlobalRef(cls);
         cls = nullptr;
     }
 }
 
-static void ResetAutoRodModernCaches(JNIEnv* env) {
-    LockGuard transactionLock(g_autoRodTransactionMutex121);
-    ClearAutoRodTransactionLocked121();
-    ClearAutoRodQueue();
-    DeleteGlobalRefSafe(env, g_autoRodFishingRodClass121);
-    DeleteGlobalRefSafe(env, g_autoRodMainHand121);
+static void ResetAutoRodSharedMappings121(JNIEnv* env) {
+    (void)env;
     g_autoRodGetInventory121 = nullptr;
     g_autoRodInventoryGetItem121 = nullptr;
     g_autoRodSelectedSlotField121 = nullptr;
-    g_autoRodItemStackGetItem121 = nullptr;
-    g_autoRodGameModeField121 = nullptr;
-    g_autoRodSyncSelectedSlot121 = nullptr;
-    g_autoRodUseItem121 = nullptr;
     g_autoRodPlayerTickCountField121 = nullptr;
 }
 
-// Reset ALL AutoTotem cached JNI lookups and runtime state.
-// Call on world transitions so stale method/field IDs are re-resolved. World-change
-// callers run on the scan thread, so hold g_jniRemapMtx: the fast-poll thread reads
-// the beta/hurt-time lookups while holding that same lock and must never observe a
-// deleted class ref or a nulled method ID.
-static void ResetAutoTotemCaches(JNIEnv* env) {
-    // Unbind Premotion's copy of C03/player before deleting bridge globals.
-    ka_premotion::SuspendForWorldChange(env);
 
-    g_handleContainerInput_121 = nullptr;
-    g_getInventory_121 = nullptr;
-    g_inventoryGetItem_121 = nullptr;
-    g_inventoryGetContainerSize_121 = nullptr;
-    g_itemStackGetItem_121 = nullptr;
-    g_itemStackIs_121 = nullptr;
-    g_getOffhandItem_121 = nullptr;
-    g_getItemBySlot_121 = nullptr;
-    g_isFallFlying_121 = nullptr;
-    g_totemOfUndyingField_121 = nullptr;
+// Full AutoTotem/shared mapping reset for a mapping reload or teardown only.
+// World transitions call lc::game::ResetAutoTotemWorldState instead so resolved
+// JNI ids, one-time log flags and the InventoryScreen class survive across worlds.
+// Callers run on the scan thread and hold g_jniRemapMtx: the fast-poll thread reads
+// the beta/hurt-time lookups while holding that same lock and must never observe a
+// deleted class ref or a nulled method ID. Premotion was suspended and drained
+// outside that lock before ResetModernJniRuntimeCaches121 reached this point.
+static void ResetAutoTotemCaches(JNIEnv* env) {
+    lc::game::ResetAutoMaceModernCaches(env);
+
     g_getAbsorptionAmount_121 = nullptr;
     g_getConnectionMethod_121 = nullptr;
     g_gameModeFieldCached_121 = nullptr;
-    g_getCarriedMethod_121 = nullptr;
-    g_isEmptyMethod_121 = nullptr;
+    g_killAuraGameModeDestroyingField_121 = nullptr;
+    g_killAuraSyncHeldItemMethod_121 = nullptr;
+    g_killAuraUseItemMethod_121 = nullptr;
+    g_killAuraReleaseItemMethod_121 = nullptr;
+    g_killAuraIsUsingItemMethod_121 = nullptr;
+    g_killAuraGate.ClearForWorldTransition();
+    g_killAuraRuntime.ResetForDisable(true);
     g_silentAuraAttackMethod_121 = nullptr;
-    g_silentAuraSwingMethod_121 = nullptr;
+    g_silentAuraSwing121 = MainHandSwing121();
+    lc::game::ResetCombatSwingCaches121(env);
     g_silentAuraSetYawMethod_121 = nullptr;
     g_silentAuraSetPitchMethod_121 = nullptr;
     g_silentAuraSetBodyYawMethod_121 = nullptr;
+    g_killAuraGetEyeY_121 = nullptr;
+    g_killAuraIsSneaking_121 = nullptr;
+    g_killAuraLastYawClient_121 = nullptr;
+    g_killAuraLastPitchClient_121 = nullptr;
+    g_killAuraAttackRange_121 = 3.0f;
+    InterlockedExchange(&g_lastKillAuraRejectLogMs_121, 0);
+    InterlockedExchange(&g_loggedKillAuraAttackOrder_121, 0);
+    KillAuraSetLiveTarget121(std::string(), -1);
     DeleteGlobalRefSafe(env, g_silentAuraMainHand_121);
     g_silentAuraMethodsResolved_121 = false;
     g_silentAuraRuntimeBlocked_121 = false;
     g_loggedSilentAuraResolveFail_121 = false;
     g_silentAuraNextResolveMs_121 = 0;
-    g_silentAuraLastYawValid_121 = false;
     g_loggedKillAuraAttackFail_121 = false;
-    g_loggedKillAuraClickSilentIncompat = false;
     g_loggedKillAuraSilentNoPremotion = false;
     g_killAuraSendQueueArmed_121 = false;
     DeleteGlobalRefSafe(env, g_killAuraMovePacketClass_121);
@@ -13466,30 +12146,10 @@ static void ResetAutoTotemCaches(JNIEnv* env) {
     g_killAuraNextPremotionRefreshMs_121 = 0;
     // Suspend already cleared pending/silent; keep explicit clears for clarity.
     ka_premotion::ClearPendingAttack(env);
-    ka_premotion::SetSilentCombatAngles(false, 0.0f, 0.0f, 0.0f, false);
+    KillAuraClearLook121();
+    ka_premotion::SetSilentTickStamp(false);
 
-    DeleteGlobalRefSafe(env, g_itemsClass_121);
-    DeleteGlobalRefSafe(env, g_equipmentSlotClass_121);
-    DeleteGlobalRefSafe(env, g_equipmentSlotChest_121);
-
-    g_autoTotemMethodsResolved = false;
-    g_loggedAutoTotemResolveFail_121 = false;
-    g_autoTotemLocked = false;
-    g_autoTotemTicks = 0;
-    g_lastAutoTotemTickMs = 0;
-    g_autoTotemPrevHealth = 20.0f;
-    g_autoTotemPendingSlot = -1;
-
-    // AntiDebuff (module-owned) caches must remap alongside the player/effect lookups.
-    g_removeEffect_121 = nullptr;
-    DeleteGlobalRefSafe(env, g_mobEffectsClass_121);
-    DeleteGlobalRefSafe(env, g_effectBlindness_121);
-    DeleteGlobalRefSafe(env, g_effectNausea_121);
-    DeleteGlobalRefSafe(env, g_effectDarkness_121);
-    g_antiDebuffMethodsResolved = false;
-    g_loggedAntiDebuffResolveFail_121 = false;
-    g_lastAntiDebuffTickMs = 0;
-    g_nextAntiDebuffResolveMs_121 = 0;
+    lc::game::ResetAutoTotemModuleCaches(env);
 
     DeleteGlobalRefSafe(env, g_tntClass_121);
     ResetBetaModuleCaches121(env);
@@ -13508,7 +12168,6 @@ static void ResetAutoTotemCaches(JNIEnv* env) {
 }
 
 static void ResetRefillModernCaches(JNIEnv* env) {
-    g_refillSplashPotionField_121 = nullptr;
     g_refillPotionField_121 = nullptr;
     g_refillGoldenAppleField_121 = nullptr;
     g_refillEnchantedGoldenAppleField_121 = nullptr;
@@ -13526,6 +12185,8 @@ static void CleanupJniGlobals(JNIEnv* env) {
 
     ResetRefillModernCaches(env);
 
+    lc::ResetBaseFinder121(env, g_baseFinder121, true, g_logPath,
+                          lc::game::SetClientDrainExtraHook121);
     DeleteGlobalRefSafe(env, g_gameClassLoader);
     DeleteGlobalRefSafe(env, g_mcInstance);
     DeleteGlobalRefSafe(env, g_chatScreenClass);
@@ -13545,9 +12206,9 @@ static void CleanupJniGlobals(JNIEnv* env) {
     DeleteGlobalRefSafe(env, g_blockPosClass_121);
     DeleteGlobalRefSafe(env, g_javaHashMapClass);
     DeleteGlobalRefSafe(env, g_playerEntityClass_121);
-    DeleteGlobalRefSafe(env, g_itemsClass_121);
-    DeleteGlobalRefSafe(env, g_equipmentSlotClass_121);
-    DeleteGlobalRefSafe(env, g_equipmentSlotChest_121);
+    ResetKillAuraTargetCaches121(env);
+    lc::game::ResetAutoTotemModuleCaches(env);
+    lc::game::ResetContainerItemCaches121(env);
     DeleteGlobalRefSafe(env, g_scoreboardClass_121);
     DeleteGlobalRefSafe(env, g_teamClass_121);
     DeleteGlobalRefSafe(env, g_abstractTeamClass_121);
@@ -13561,7 +12222,7 @@ static void CleanupJniGlobals(JNIEnv* env) {
     DeleteGlobalRefSafe(env, g_identifierClass_121);
     DeleteGlobalRefSafe(env, g_entityReachIdentifier_121);
     DeleteGlobalRefSafe(env, g_blockReachIdentifier_121);
-    DeleteGlobalRefSafe(env, g_reachRegistryEntry_121);
+    ResetArmorFallbackMappings121(env);
 
     DeleteGlobalRefSafe(env, g_cachedLocalPlayer);
     DeleteGlobalRefSafe(env, g_cachedReachAttrInst);
@@ -13569,15 +12230,56 @@ static void CleanupJniGlobals(JNIEnv* env) {
     HelperBridge::Unload(env);
 }
 
-static void ResetModernJniRuntimeCaches121(JNIEnv* env, const char* reason) {
-    if (!env) return;
+static bool ResetModernJniRuntimeCaches121(JNIEnv* env, const char* reason) {
+    if (!env) return false;
+    // Callers must suspend and drain Premotion outside g_jniRemapMtx before
+    // reaching this teardown; otherwise deleting C03/player globals below could
+    // race an in-flight JVMTI/packet callback.
+    if (!ka_premotion::IsSuspended() || ka_premotion::IsSuspendCleanupPending()) {
+        Log("ReloadMappings: reset skipped; Premotion callbacks are not drained.");
+        return false;
+    }
+    // A committed client action handler can still be unwinding on the client
+    // thread after the worker returned CLIENT_ACTION_IN_FLIGHT. Do not clear
+    // mappings/globals it may read until it is idle; the reload path retries.
+    if (!lc::game::WaitForClientActionIdle121(kClientActionIdleWaitMs121)) {
+        static DWORD s_lastDeferredResetLogMs = 0;
+        const DWORD logNow = GetTickCount();
+        if (logNow - s_lastDeferredResetLogMs >= 1000) {
+            s_lastDeferredResetLogMs = logNow;
+            Log("ReloadMappings: reset deferred; client action still in flight.");
+        }
+        return false;
+    }
 
     InterlockedIncrement(&g_mappingGeneration121);
 
-    ResetAutoRodModernCaches(env);
-    ResetAutoToolModernCaches(env);
-    CleanupJniGlobals(env);
+    {
+        lc::game::RuntimeFlags flags;
+        lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+        g_sprintWTapModule.reset(g_bridgeContext, view);
+        g_speedBridgeModule.shutdown(g_bridgeContext, view);
+        g_jumpResetModule.reset(g_bridgeContext, view);
+        g_velocityModule.clearState(g_bridgeContext);
+        g_sharedModules.resetAll(g_bridgeContext, view);
+        freecam_jvmti::Reset(env, g_bridgeContext, true, false);
+        freecam_jvmti::InvalidateMappings(env);
+        g_antiDebuffModule.clearState(g_bridgeContext);
+        g_reachModule.clearState(g_bridgeContext);
+        g_autoToolModule.clearState(g_bridgeContext);
+        g_autoRodModule.clearState(g_bridgeContext);
+        g_throwPotModule.clearState(g_bridgeContext);
+        g_autoHealModule.clearState(g_bridgeContext);
+        g_blockInModule.reset(g_bridgeContext, view);
+        g_clutchModule.reset(view);
+    }
+    lc::game::ResetMc121ViewCaches(env);
+    ResetAutoRodSharedMappings121(env);
+    lc::game::ResetAutoMaceModernCaches(env);
+    lc::game::ResetAutoCrystalCaches(env);
+    lc::game::ResetAnchorAuraCaches(env);
     ResetNametagSuppressionCaches121(env, nullptr);
+    CleanupJniGlobals(env);
 
     g_setScreenMethod = nullptr;
     g_chatScreenCtor = nullptr;
@@ -13606,52 +12308,46 @@ static void ResetModernJniRuntimeCaches121(JNIEnv* env, const char* reason) {
     g_jniAttackCooldownPerTick = 0.08f;
     g_jniStateMs = 0;
     g_lastEntitySeenMs = 0;
+    ResetFightStatusState121();
+    g_exclusiveArbiter.Release(lc::ExclusiveResource::UseItem, lc::ExclusiveOwner::KillAuraBlock);
     g_loggedCooldownProgressResolve = false;
     g_loggedCooldownPerTickResolve = false;
     g_loggedCooldownProgressMissing = false;
     g_loggedCooldownPerTickMissing = false;
     g_loggedCooldownPlayerFieldMissing = false;
     g_loggedCooldownPlayerObjectMissing = false;
+    g_loggedHoldingBlockDiag_121 = false;
     g_lastCooldownProgressFallbackLogMs = 0;
     g_lastCooldownPerTickFallbackLogMs = 0;
     g_lastCooldownSampleLogMs = 0;
 
     g_inGameHudField_121 = nullptr;
+    g_hudRootField_121 = nullptr;
+    g_overlayMessageField_121 = nullptr;
     g_hudTextFields_121.clear();
     g_lastHudTextProbeMs = 0;
+    g_hudTextNested_121 = false;
+    g_loggedHudTextDiag_121 = false;
 
     g_reachJniInit = false;
     g_reachMethodsResolved = false;
-    g_getAttributes_121 = nullptr;
-    g_getCustomInstance_121 = nullptr;
-    g_setBaseValue_121 = nullptr;
     g_dynGetAttributes = nullptr;
     g_dynGetCustomInstance = nullptr;
     g_dynGetAttributeInstance = nullptr;
     g_dynRegistryEntryToString = nullptr;
     g_dynRegistryEntryMatchesIdentifier = nullptr;
     g_dynSetBaseValue = nullptr;
+    g_reachGetBaseValueMethod121 = nullptr;
+    s_reachOriginalBase121 = 3.0;
+    s_reachApplied121 = false;
     g_identifierFromString_121 = nullptr;
 
-    g_velocityMethodsResolved = false;
-    g_getVelocity_121 = nullptr;
-    g_setVelocityVec_121 = nullptr;
-    g_setVelocityXYZ_121 = nullptr;
     g_hurtTimeField_121 = nullptr;
     g_vec3dCtor_121 = nullptr;
-    g_lastHurtTime_121 = 0;
-    g_loggedVelocityResolveFail_121 = false;
 
-    g_speedBridgeSneakKeyField_121 = nullptr;
-    g_speedBridgeKeySetPressed_121 = nullptr;
-    g_speedBridgeKeyIsPressed_121 = nullptr;
-    g_speedBridgeKeyGetBoundKey_121 = nullptr;
-    g_speedBridgeInputKeyGetCode_121 = nullptr;
     g_speedBridgeBlockPosCtor_121 = nullptr;
     g_speedBridgeWorldGetBlockState_121 = nullptr;
     g_speedBridgeBlockStateIsAir_121 = nullptr;
-    g_speedBridgeManagingSneak_121 = false;
-    ResetSpeedBridgeMovementTracking121();
     g_loggedSpeedBridgeResolveFail_121 = false;
 
     // Auto-totem cached hot-path JNI lookups
@@ -13675,6 +12371,8 @@ static void ResetModernJniRuntimeCaches121(JNIEnv* env, const char* reason) {
     g_cameraPosF_121 = nullptr;
     g_cameraYawF_121 = nullptr;
     g_cameraPitchF_121 = nullptr;
+    g_cameraGetYawMethod_121 = nullptr;
+    g_cameraGetPitchMethod_121 = nullptr;
     g_cameraViewRotationProjection_121 = nullptr;
     g_vec3dX_121 = g_vec3dY_121 = g_vec3dZ_121 = nullptr;
     g_lunarProjField_121 = nullptr;
@@ -13682,6 +12380,9 @@ static void ResetModernJniRuntimeCaches121(JNIEnv* env, const char* reason) {
     g_lunarMatrixLookupDone_121 = false;
     g_optionsField_121 = nullptr;
     g_fovField_121 = nullptr;
+    g_sensitivityGet_121 = nullptr;
+    g_silentAuraSensField_121 = nullptr;
+    g_silentAuraSensResolved_121 = false;
     g_simpleOptionGet_121 = nullptr;
 
     g_worldGetChunkMethod_121 = nullptr;
@@ -13692,6 +12393,9 @@ static void ResetModernJniRuntimeCaches121(JNIEnv* env, const char* reason) {
     g_blockPosZ_121 = nullptr;
     g_beBlockPosField_121 = nullptr;
     g_entityPosField_121 = nullptr;
+    g_prevX_121 = nullptr;
+    g_prevY_121 = nullptr;
+    g_prevZ_121 = nullptr;
     g_javaHashMapTableField = nullptr;
     g_javaHMNodeValueField = nullptr;
     g_javaHMNodeNextField = nullptr;
@@ -13706,9 +12410,6 @@ static void ResetModernJniRuntimeCaches121(JNIEnv* env, const char* reason) {
 
     g_hitResultGetType_121 = nullptr;
     g_crosshairTargetField_121 = nullptr;
-    g_missDelayField_121 = nullptr;
-    g_nextHitDelayFixResolveMs_121 = 0;
-    g_loggedHitDelayFixResolveFailure_121 = false;
 
     g_worldField_121 = nullptr;
     g_playerField_121 = nullptr;
@@ -13720,11 +12421,14 @@ static void ResetModernJniRuntimeCaches121(JNIEnv* env, const char* reason) {
     g_getPitch_121 = nullptr;
     g_getHealth_121 = nullptr;
     g_getName_121 = nullptr;
+    g_getScoreboardName_121 = nullptr;
     g_setCustomNameVisible_121 = nullptr;
     g_isCustomNameVisible_121 = nullptr;
     g_shouldRenderName_121 = nullptr;
     g_textGetString_121 = nullptr;
     g_getArmor_121 = nullptr;
+    g_tickCountField_121 = nullptr;
+    ResetArmorFallbackMappings121(env);
     g_getMainHandStack_121 = nullptr;
     g_itemStackGetName_121 = nullptr;
     g_itemStackGetDamage_121 = nullptr;
@@ -13748,12 +12452,11 @@ static void ResetModernJniRuntimeCaches121(JNIEnv* env, const char* reason) {
     g_loggedModernNickHiderProfileFailure_121 = false;
 
     g_lastPlayerListUpdateMs = 0;
-    g_lastClosestUpdateMs = 0;
     g_lastChestScanMs = 0;
-    ScheduleWorldTransition(env, "reload-mappings");
 
     {
         LockGuard lk(g_playerListMutex);
+        g_playerSnapSlot121.reset();
         g_playerList.clear();
     }
     {
@@ -13768,6 +12471,7 @@ static void ResetModernJniRuntimeCaches121(JNIEnv* env, const char* reason) {
     if (reason && *reason) {
         Log(std::string("ReloadMappings: reset JNI caches (") + reason + ").");
     }
+    return true;
 }
 
 static void CleanupImGuiAndHooks() {
@@ -13775,6 +12479,9 @@ static void CleanupImGuiAndHooks() {
     // Stop new OpenGL hook entries before destroying ImGui/Vulkan resources;
     // callbacks already inside the hook hold a lease and are drained first.
     InterlockedExchange(&g_modernRenderCleanupRequested, 1);
+#ifdef __linux__
+    ShutdownLinuxFrameHooks();
+#endif
     MH_DisableHook(MH_ALL_HOOKS);
     WaitForModernRenderCallbacks();
 
@@ -13814,15 +12521,16 @@ extern "C" __declspec(dllexport) void Detach() {
         return;
     }
     Log("Detach requested (26.1)");
-    ClearAutoRodQueue();
+    g_autoRodModule.cancelRequests();
+    g_throwPotModule.cancel();
     InterlockedExchange(&g_running, 0);
 
-    SOCKET clientSocket = AtomicSocketTake121(&g_clientSocket);
+    SOCKET clientSocket = lc::AtomicSocketTake(&g_clientSocket);
     if (clientSocket != INVALID_SOCKET) {
         shutdown(clientSocket, SD_BOTH);
         closesocket(clientSocket);
     }
-    SOCKET serverSocket = AtomicSocketTake121(&g_serverSocket);
+    SOCKET serverSocket = lc::AtomicSocketTake(&g_serverSocket);
     if (serverSocket != INVALID_SOCKET) {
         shutdown(serverSocket, SD_BOTH);
         closesocket(serverSocket);
@@ -13840,7 +12548,10 @@ extern "C" __declspec(dllexport) void Detach() {
         const bool workersStopped =
             WaitForOwnedThreadExit(g_chestThreadHandle, "chest scan thread", 5000) &&
             WaitForOwnedThreadExit(g_fastPollThreadHandle, "fast poll thread", 5000) &&
-            WaitForOwnedThreadExit(g_mainThreadHandle, "main thread", 5000);
+            // A setSession already in flight can sit in the helper's 4 s
+            // runOnGameThread await plus a follow-up read, so give this thread more
+            // than one 5 s budget before giving up on a clean teardown.
+            WaitForOwnedThreadExit(g_mainThreadHandle, "main thread", 15000);
         if (!workersStopped) {
             // The caller may retry after a transient JNI stall; do not leave
             // the idempotence latch permanently closed when no cleanup ran.
@@ -13848,34 +12559,93 @@ extern "C" __declspec(dllexport) void Detach() {
             return 0;
         }
 
-        JNIEnv* env = nullptr;
-        bool attached = false;
-        if (g_jvm) {
-            if (g_jvm->GetEnv((void**)&env, JNI_VERSION_1_8) != JNI_OK) {
-                if (g_jvm->AttachCurrentThread((void**)&env, nullptr) == JNI_OK) {
-                    attached = true;
-                } else {
-                    env = nullptr;
-                }
-            }
+        // One-shot teardown thread: attach through JniEnv so the env it caches is
+        // the one JniEnv::DetachThisThread() clears on the way out.
+        JNIEnv* env = JniEnv::Get(g_jvm);
+
+        // Drain Premotion callbacks first: a bounded timeout keeps the module
+        // loaded instead of freeing JNI globals or the DLL under a stuck hook.
+        if (!ka_premotion::Shutdown(env)) {
+            Log("Detach aborted: Premotion callbacks did not drain within bound; keeping bridge loaded for safety.");
+            JniEnv::DetachThisThread(g_jvm);
+            InterlockedExchange(&g_detachRequested121, 0);
+            return 0;
         }
+        // Wait bounded for any committed client action handler to finish before
+        // tearing down the JNI globals it reads. On timeout abort the detach and
+        // leave the bridge loaded so a later retry can complete cleanly.
+        if (!lc::game::WaitForClientActionIdle121(kClientActionIdleWaitMs121)) {
+            Log("Detach aborted: client action did not become idle within bound; keeping bridge loaded for safety.");
+            JniEnv::DetachThisThread(g_jvm);
+            InterlockedExchange(&g_detachRequested121, 0);
+            return 0;
+        }
+        // Disarm the helper's client drain before deleting g_mcInstance and the
+        // screen/player mappings: Unload waits for an in-flight nativeDrain to
+        // return and prevents any later callback from entering this DLL.
+        SessionHelperBridge::Unload(env);
 
         // These hooks may have been installed before mapping discovery started;
         // own their final shutdown here as well as in the normal worker exit
         // path so a failed/partial startup cannot leave callbacks in the DLL.
         if (!anti_debuff_jvmti::Shutdown(env)) {
             Log("Detach aborted: AntiDebuff renderer bytecode could not be restored safely.");
-            if (attached && g_jvm) g_jvm->DetachCurrentThread();
+            JniEnv::DetachThisThread(g_jvm);
+            InterlockedExchange(&g_detachRequested121, 0);
+            return 0;
+        }
+        freecam_jvmti::Reset(env, g_bridgeContext);
+        if (!freecam_jvmti::Shutdown(env)) {
+            Log("Detach aborted: Freecam callbacks did not drain safely.");
+            JniEnv::DetachThisThread(g_jvm);
+            InterlockedExchange(&g_detachRequested121, 0);
+            return 0;
+        }
+        if (!lc::render_frame::Shutdown(env)) {
+            Log("Detach aborted: RenderFrame callbacks did not drain safely.");
+            JniEnv::DetachThisThread(g_jvm);
             InterlockedExchange(&g_detachRequested121, 0);
             return 0;
         }
         lc::ShutdownNickHiderJvmti(env);
-        ka_premotion::Shutdown(env);
         CleanupImGuiAndHooks();
-        ResetAutoRodModernCaches(env);
+        {
+            lc::game::RuntimeFlags flags;
+            lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+            g_sprintWTapModule.reset(g_bridgeContext, view);
+            g_speedBridgeModule.shutdown(g_bridgeContext, view);
+            g_jumpResetModule.reset(g_bridgeContext, view);
+            g_velocityModule.clearState(g_bridgeContext);
+            g_sharedModules.resetAll(g_bridgeContext, view);
+            g_antiDebuffModule.clearState(g_bridgeContext);
+            g_reachModule.clearState(g_bridgeContext);
+            g_autoToolModule.clearState(g_bridgeContext);
+            g_autoRodModule.clearState(g_bridgeContext);
+            g_throwPotModule.clearState(g_bridgeContext);
+            g_autoHealModule.clearState(g_bridgeContext);
+            g_blockInModule.reset(g_bridgeContext, view);
+            g_clutchModule.reset(view);
+            g_jumpResetModule.clearState(g_bridgeContext);
+        }
+        lc::game::ResetMc121ViewCaches(env);
+        ResetAutoRodSharedMappings121(env);
+        lc::game::ResetAutoMaceModernCaches(env);
+        lc::game::ResetAutoCrystalCaches(env);
+        lc::game::ResetAnchorAuraCaches(env);
+        ResetNametagSuppressionCaches121(env, "detach");
         CleanupJniGlobals(env);
 
-        if (attached && g_jvm) g_jvm->DetachCurrentThread();
+        // The socket thread (part of the main worker) has exited, so nothing can
+        // reach the command loader any more: release it here. The helper itself
+        // was already disarmed/unloaded before the JNI globals were torn down.
+        ClassHints::Reset();
+        {
+            LockGuard lk(g_helperHintsMtx);
+            DeleteGlobalRefSafe(env, g_helperCommandLoader);
+            g_mcClassName.clear();
+        }
+
+        JniEnv::DetachThisThread(g_jvm);
 
         if (g_mainThreadHandle) {
             CloseHandle(g_mainThreadHandle);
@@ -13892,7 +12662,7 @@ extern "C" __declspec(dllexport) void Detach() {
 }
 
 // ===================== JNI HELPERS (ported from 1.8.9 bridge) =====================
-static std::string GetClassNameFromClass(JNIEnv* env, jclass cls) {
+std::string GetClassNameFromClass(JNIEnv* env, jclass cls) {
     if (!cls) return "";
     jclass classClass = env->FindClass("java/lang/Class");
     if (!classClass || env->ExceptionCheck()) { env->ExceptionClear(); return ""; }
@@ -13911,6 +12681,33 @@ static std::string GetClassNameFromClass(JNIEnv* env, jclass cls) {
     env->DeleteLocalRef(jn);
     env->DeleteLocalRef(classClass);
     return r;
+}
+
+// accountCommand / serverCommand. Runs on the inbound socket thread: attach JNI
+// here, load com.aoko.helper.SessionSwitcher once a game ClassLoader exists, and
+// queue the reply for this same thread's send path (never the render hook).
+static void HandleAccountCommand(const std::string& packetType,
+                                 const lc::SimpleJsonConfigReader& reader) {
+    JNIEnv* env = JniEnv::Get(g_jvm);
+    if (env && !SessionHelperBridge::IsLoaded()) {
+        // Never read g_mcInstance here: the scan thread deletes that global ref
+        // during a remap and using it afterwards aborts the JVM. The class name and
+        // the loader are snapshots discovery owns under g_helperHintsMtx, read under
+        // one lock so the pair cannot come from two different discovery passes.
+        std::string mcClassName;
+        jobject commandLoader = nullptr;
+        {
+            LockGuard lk(g_helperHintsMtx);
+            mcClassName = g_mcClassName;
+            commandLoader = g_helperCommandLoader;
+        }
+        lc::transport::EnsureSessionHelperLoaded(
+            env, commandLoader, mcClassName.c_str(), Log);
+    }
+    if (env && SessionHelperBridge::IsLoaded()) {
+        SessionHelperBridge::RegisterClientDrainHandler(env, lc::game::OnClientDrainMainThread);
+    }
+    lc::transport::DispatchAccountCommand(env, packetType, reader);
 }
 
 static jfieldID FindFieldByType(JNIEnv* env, jclass targetClass, const std::string& typeSig) {
@@ -14082,7 +12879,7 @@ static jobject GetGameClassLoader(JNIEnv* env) {
     return nullptr;
 }
 
-static jclass LoadClassWithLoader(JNIEnv* env, jobject cl, const char* name) {
+jclass LoadClassWithLoader(JNIEnv* env, jobject cl, const char* name) {
     jclass cCL = env->FindClass("java/lang/ClassLoader");
     jmethodID m = env->GetMethodID(cCL, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
     std::string dn = name; std::replace(dn.begin(), dn.end(), '/', '.');
@@ -14094,26 +12891,28 @@ static jclass LoadClassWithLoader(JNIEnv* env, jobject cl, const char* name) {
     return cls;
 }
 
-static bool HasScreenAccess() {
+bool HasScreenAccess() {
     return g_screenField != nullptr || g_guiGetScreenMethod != nullptr;
 }
 
-static jobject GetCurrentScreenObject(JNIEnv* env, jobject mcInst) {
+jobject GetCurrentScreenObject(JNIEnv* env, jobject mcInst, bool* read) {
+    if (read) *read = false;
     if (!env || !mcInst) return nullptr;
+
+    jobject screen;
     if (g_screenField) {
-        jobject scr = env->GetObjectField(mcInst, g_screenField);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); return nullptr; }
-        return scr;
-    }
-    if (g_guiField && g_guiGetScreenMethod) {
+        screen = env->GetObjectField(mcInst, g_screenField);
+    } else if (g_guiField && g_guiGetScreenMethod) {
         jobject gui = env->GetObjectField(mcInst, g_guiField);
-        if (!gui || env->ExceptionCheck()) { env->ExceptionClear(); return nullptr; }
-        jobject scr = env->CallObjectMethod(gui, g_guiGetScreenMethod);
+        if (env->ExceptionCheck() || !gui) { env->ExceptionClear(); return nullptr; }
+        screen = env->CallObjectMethod(gui, g_guiGetScreenMethod);
         env->DeleteLocalRef(gui);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); return nullptr; }
-        return scr;
+    } else {
+        return nullptr;
     }
-    return nullptr;
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return nullptr; }
+    if (read) *read = true;
+    return screen;
 }
 
 static std::string ScreenTypeFromReturnSig(const char* sig) {
@@ -14129,17 +12928,7 @@ static std::string ScreenTypeFromReturnSig(const char* sig) {
 static bool ResolveGuiScreenPath(JNIEnv* env, jobject mcInst, jclass mcClass, jobject gcl, std::string& screenType) {
     if (!env || !mcInst || !mcClass || g_screenField || g_guiGetScreenMethod) return false;
 
-    const char* guiFieldNames[] = { "gui", nullptr };
-    const char* guiFieldSigs[] = {
-        "Lnet/minecraft/client/gui/Gui;",
-        nullptr
-    };
-    for (int ni = 0; guiFieldNames[ni] && !g_guiField; ni++) {
-        for (int si = 0; guiFieldSigs[si] && !g_guiField; si++) {
-            g_guiField = env->GetFieldID(mcClass, guiFieldNames[ni], guiFieldSigs[si]);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_guiField = nullptr; }
-        }
-    }
+    lc::EnsureFieldIDAnySig(env, mcClass, &g_guiField, {"gui"}, {"Lnet/minecraft/client/gui/Gui;"});
     if (!g_guiField) return false;
 
     jobject guiObj = env->GetObjectField(mcInst, g_guiField);
@@ -14209,6 +12998,56 @@ static bool ResolveGuiScreenPath(JNIEnv* env, jobject mcInst, jclass mcClass, jo
     env->DeleteLocalRef(guiCls);
     env->DeleteLocalRef(guiObj);
     return true;
+}
+
+// The account path may load the helper from the socket thread, so it needs a
+// loader reference that survives a remap: created once here, released only after
+// that thread exited (Detach).
+static void EnsureHelperCommandLoader(JNIEnv* env, jobject classLoader) {
+    if (!env || !classLoader) return;
+    LockGuard lk(g_helperHintsMtx);
+    if (!g_helperCommandLoader) g_helperCommandLoader = env->NewGlobalRef(classLoader);
+}
+
+// Resolve the session helper as soon as the game loader is known, instead of on the
+// first account command: the first switch must not race class resolution. Runs on
+// the discovery thread (which already holds g_jniRemapMtx) and never sleeps; a
+// loader that is not ready yet just leaves the helper unloaded.
+static void WarmLoadSessionHelper(JNIEnv* env, jobject gcl, const std::string& mcName) {
+    if (!env || !gcl) return;
+
+    jvmtiEnv* jvmti = nullptr;
+    if (!g_jvm || g_jvm->GetEnv(reinterpret_cast<void**>(&jvmti), JVMTI_VERSION_1_2) != JNI_OK)
+        jvmti = nullptr;
+
+    // Define the helper into the loader that defined Minecraft: a launcher or modded
+    // client can hand out a context loader that cannot see the game classes, and the
+    // helper then cannot resolve Minecraft at all. The reference ranks the game class's
+    // own loader first for the same reason (lunar-cookies DiscoverClassLoaderCandidates,
+    // tier 0).
+    jobject preferred = nullptr;
+    if (!SessionHelperBridge::IsLoaded() && jvmti) {
+        preferred = ClassHints::FindGameClassLoader(env, jvmti);
+        if (preferred) EnsureHelperCommandLoader(env, preferred);
+    }
+    jobject loader = preferred ? preferred : gcl;
+    const bool loaded = AccountCommandRouter::LoadHelper(
+        env, loader, mcName.empty() ? nullptr : mcName.c_str());
+    if (preferred) env->DeleteLocalRef(preferred);
+    if (!loaded) return;
+    SessionHelperBridge::RegisterClientDrainHandler(env, lc::game::OnClientDrainMainThread);
+
+    // Hand the helper the names this client actually uses instead of probing a guess
+    // list: an interim or obfuscated client loads none of the guessed names, so the
+    // helper fell back to its own list - on 1.8.9 that meant resolving a connect path
+    // by luck. The reference implementation scans the loaded classes for the same
+    // reason (lunar-cookies Bridge/bridge.cpp, DiscoverClassHints).
+    //
+    // hint()/hintConnect() are static synchronized in the helper, so Install() pushes the
+    // names once and skips the loaded-class scan and the call on every later pass, which
+    // keeps the helper monitor from being waited on under g_jniRemapMtx; Reset() re-arms
+    // the scan after the teardown that unloaded the helper.
+    if (jvmti) ClassHints::Install(env, jvmti);
 }
 
 // ===================== JNI DISCOVERY (ported from 1.8.9, adapted for 1.21) =====================
@@ -14550,6 +13389,13 @@ static bool DiscoverJniMappings(JNIEnv* env) {
     }
     g_mcInstance = env->NewGlobalRef(mcInst);
     g_stateJniReady = (g_mcInstance != nullptr && HasScreenAccess());
+
+    // What the inbound socket thread may use. g_mcInstance and g_gameClassLoader
+    // above are replaced/deleted by the next remap, so the account path gets the
+    // binary class name and a loader reference that outlives remaps instead.
+    SetMcClassNameHint(mcName);
+    EnsureHelperCommandLoader(env, gcl);
+    WarmLoadSessionHelper(env, gcl, mcName);
     bool hasSetScreen = (g_setScreenMethod != nullptr || g_guiSetScreenMethod != nullptr);
     bool hasChatPath = ((g_chatScreenClass != nullptr && g_chatScreenCtor != nullptr) || g_guiOpenChatScreenMethod != nullptr);
     g_chatJniReady  = hasSetScreen && hasChatPath;
@@ -14702,22 +13548,8 @@ static bool DiscoverJniMappings(JNIEnv* env) {
                 }
             }
             if (!g_gameRendererProjectPointToScreen_121) {
-                const char* pointSigs[] = {
-                    "(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;",
-                    "(Lnet/minecraft/class_243;)Lnet/minecraft/class_243;",
-                    nullptr
-                };
-                const char* pointNames[] = { "projectPointToScreen", "method_70778", nullptr };
-                for (int n = 0; pointNames[n] && !g_gameRendererProjectPointToScreen_121; ++n) {
-                    for (int i = 0; pointSigs[i] && !g_gameRendererProjectPointToScreen_121; i++) {
-                        g_gameRendererProjectPointToScreen_121 = env->GetMethodID(
-                            grCls, pointNames[n], pointSigs[i]);
-                        if (env->ExceptionCheck()) {
-                            env->ExceptionClear();
-                            g_gameRendererProjectPointToScreen_121 = nullptr;
-                        }
-                    }
-                }
+                lc::EnsureMethodIDAnySig(env, grCls, &g_gameRendererProjectPointToScreen_121,
+                    {"projectPointToScreen", "method_70778"}, {"(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;", "(Lnet/minecraft/class_243;)Lnet/minecraft/class_243;"});
                 if (g_gameRendererProjectPointToScreen_121) Log("Found GameRenderer point projection method");
             }
             const char* cameraFieldNames[] = { "field_18765", "camera", "mainCamera", "f_109099_", nullptr };
@@ -14854,7 +13686,7 @@ static bool DiscoverJniMappings(JNIEnv* env) {
             }
         }
         
-        const char* yawNames[] = { "field_18715", "yaw", "yRot", "f_90571_", "yRotation", nullptr };
+        const char* yawNames[] = { "yaw", "yRot", "field_18718", "f_90571_", "yRotation", "field_18715", nullptr };
         for (int i = 0; yawNames[i] && !g_cameraYawF_121; i++) {
             Log(std::string("Trying camera yaw field: ") + yawNames[i]);
             g_cameraYawF_121 = env->GetFieldID(camCls, yawNames[i], "F");
@@ -14865,7 +13697,7 @@ static bool DiscoverJniMappings(JNIEnv* env) {
             }
         }
 
-        const char* pitchNames[] = { "field_18714", "pitch", "xRot", "f_90572_", "xRotation", nullptr };
+        const char* pitchNames[] = { "pitch", "xRot", "field_18717", "f_90572_", "xRotation", "field_18714", nullptr };
         for (int i = 0; pitchNames[i] && !g_cameraPitchF_121; i++) {
             Log(std::string("Trying camera pitch field: ") + pitchNames[i]);
             g_cameraPitchF_121 = env->GetFieldID(camCls, pitchNames[i], "F");
@@ -14875,6 +13707,9 @@ static bool DiscoverJniMappings(JNIEnv* env) {
                 break;
             }
         }
+
+        lc::EnsureMethodID(env, camCls, &g_cameraGetYawMethod_121, {"getYaw", "method_19330"}, "()F");
+        lc::EnsureMethodID(env, camCls, &g_cameraGetPitchMethod_121, {"getPitch", "method_19329"}, "()F");
 
         env->DeleteLocalRef(camCls);
     } else {
@@ -14963,8 +13798,8 @@ static bool DiscoverJniMappings(JNIEnv* env) {
     Log(std::string("Mapped GameRenderer=") + (g_gameRendererField_121 ? "1" : "0") + 
         ", cameraField=" + (g_gameRendererCameraField_121 ? "1" : "0"));
     Log(std::string("Mapped camPos=") + (g_cameraPosF_121 ? "1" : "0") +
-        ", camYaw=" + (g_cameraYawF_121 ? "1" : "0") +
-        ", camPitch=" + (g_cameraPitchF_121 ? "1" : "0"));
+        ", camYaw=" + (g_cameraYawF_121 || g_cameraGetYawMethod_121 ? "1" : "0") +
+        ", camPitch=" + (g_cameraPitchF_121 || g_cameraGetPitchMethod_121 ? "1" : "0"));
     Log(std::string("Mapped vec3dX=") + (g_vec3dX_121 ? "1" : "0") +
         ", vec3dY=" + (g_vec3dY_121 ? "1" : "0") +
         ", vec3dZ=" + (g_vec3dZ_121 ? "1" : "0"));
@@ -15003,9 +13838,24 @@ static bool IsInWorldNow(JNIEnv* env) {
                 "Lnet/minecraft/world/level/Level;",
                 nullptr
             };
+            // This runs from the 50 ms in-world poll, so an unresolved mapping used to
+            // write 4x4 probe lines plus a warning every tick: one Fabric session left
+            // ~70k of those lines in a 5 MB log. Keep the first probe verbose - that is
+            // the trace worth having when a new mapping set lands - then repeat the
+            // burst at most once every 30 s.
+            static DWORD s_lastWorldProbeLogMs = 0;
+            static bool s_worldProbeLogged = false;
+            const DWORD worldProbeNow = GetTickCount();
+            const bool logWorldProbe =
+                (!s_worldProbeLogged || (worldProbeNow - s_lastWorldProbeLogMs) >= 30000);
+            if (logWorldProbe) {
+                s_worldProbeLogged = true;
+                s_lastWorldProbeLogMs = worldProbeNow;
+            }
             for (int ni = 0; worldNames[ni] && !g_worldField_121; ni++) {
                 for (int si = 0; worldSigs[si] && !g_worldField_121; si++) {
-                    Log(std::string("Trying world field: ") + worldNames[ni] + " sig: " + worldSigs[si]);
+                    if (logWorldProbe)
+                        Log(std::string("Trying world field: ") + worldNames[ni] + " sig: " + worldSigs[si]);
                     g_worldField_121 = env->GetFieldID(mcCls, worldNames[ni], worldSigs[si]);
                     if (env->ExceptionCheck()) { env->ExceptionClear(); g_worldField_121 = nullptr; }
                     else if (g_worldField_121) {
@@ -15016,7 +13866,8 @@ static bool IsInWorldNow(JNIEnv* env) {
                 }
             }
             if (!g_worldField_121) {
-                Log("WARNING: World field unresolved from known names/signatures.");
+                if (logWorldProbe)
+                    Log("WARNING: World field unresolved from known names/signatures.");
             }
             env->DeleteLocalRef(mcCls);
         }
@@ -15118,6 +13969,31 @@ static void EnsureHudTextFields(JNIEnv* env, jclass mcCls, jobject hudObj) {
             if (existing == fid) return;
         g_hudTextFields_121.push_back(fid);
     };
+
+    // The action bar lives in a well-known Component field. Prefer it directly
+    // (26.3 moved overlayMessageString/title/subtitle from Gui to Hud).
+    const char* overlayNames[] = {
+        "overlayMessageString", "overlayMessage", "actionBar", "actionBarText", nullptr
+    };
+    for (int ni = 0; overlayNames[ni] && !g_overlayMessageField_121; ni++) {
+        const char* sigs[] = {
+            "Lnet/minecraft/network/chat/Component;",
+            "Lnet/minecraft/class_2561;",
+            "Lnet/minecraft/text/Text;",
+            nullptr
+        };
+        for (int si = 0; sigs[si] && !g_overlayMessageField_121; si++) {
+            jfieldID fid = env->GetFieldID(hudCls, overlayNames[ni], sigs[si]);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); fid = nullptr; }
+            if (fid) g_overlayMessageField_121 = fid;
+        }
+    }
+    if (g_overlayMessageField_121) {
+        bool exists = false;
+        for (auto existing : g_hudTextFields_121)
+            if (existing == g_overlayMessageField_121) exists = true;
+        if (!exists) g_hudTextFields_121.push_back(g_overlayMessageField_121);
+    }
 
     TRACE261_PATH("hudtext-reflection-fallback");
     jclass cClass = env->FindClass("java/lang/Class");
@@ -15261,7 +14137,7 @@ static void UpdateJniState() {
         // not for regular GUI screens like inventory, chat, or pause.
         bool isTransitionScreen = IsModernTransitionScreenName(screenName);
         if (isTransitionScreen)
-            ScheduleWorldTransition(env, "loading-screen");
+            InterlockedExchange(&g_pendingLoadingTransition121, 1); // scheduled outside g_jniRemapMtx
         // NOTE: avoid forcing per-screen cache resets here; it causes remap thrash and
         // prevents mapping convergence on some runtimes.
     }
@@ -15296,7 +14172,14 @@ static void UpdateJniState() {
                     lookingAtBlock = (hitOrd == 1);
                     lookingAtEntity = (hitOrd == 2);
                     if (lookingAtEntity) lookingAtEntityHurtTime = ReadCrosshairEntityHurtTime121(env, hitObj);
-                    UpdateHitDelayFix121(env, hitDelayFixEnabled, guiOpen, inWorld, mcCls, hitOrd);
+                    {
+                        lc::game::RuntimeFlags flags;
+                        flags.mapped = true;
+                        flags.inWorld = inWorld;
+                        flags.screenOpen = guiOpen;
+                        lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+                        g_hitDelayFixModule.tick(g_bridgeContext, view, cfg);
+                    }
                 }
                 env->DeleteLocalRef(hitObj);
             }
@@ -15306,21 +14189,11 @@ static void UpdateJniState() {
         // Use cached descriptors instead of repeated GetFieldID on every call.
         bool breakingBlock = false;
         {
-            static const char* s_gameModeNames[] = { "field_1761", "gameMode", "f_91072_", nullptr };
-            static const char* s_gameModeSigs[]  = {
-                "Lnet/minecraft/class_636;",
-                "Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;",
-                "Lnet/minecraft/client/network/ClientPlayerInteractionManager;",
-                nullptr
-            };
             static jfieldID s_gameModeField = nullptr;
             if (!s_gameModeField) {
-                for (int ni = 0; s_gameModeNames[ni] && !s_gameModeField; ni++) {
-                    for (int si = 0; s_gameModeSigs[si] && !s_gameModeField; si++) {
-                        s_gameModeField = env->GetFieldID(mcCls, s_gameModeNames[ni], s_gameModeSigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); s_gameModeField = nullptr; }
-                    }
-                }
+                lc::EnsureFieldIDAnySig(env, mcCls, &s_gameModeField,
+                    {"field_1761", "gameMode", "f_91072_"},
+                    {"Lnet/minecraft/class_636;", "Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;", "Lnet/minecraft/client/network/ClientPlayerInteractionManager;"});
             }
             if (s_gameModeField) {
                 jobject imObj = env->GetObjectField(g_mcInstance, s_gameModeField);
@@ -15329,20 +14202,8 @@ static void UpdateJniState() {
                     if (imCls) {
                         static jfieldID s_brkFld = nullptr;
                         static jfieldID s_progressFld = nullptr;
-                        if (!s_brkFld) {
-                            const char* bNames[] = { "field_3716", "isDestroying", "destroyingBlock", "f_105202_", nullptr };
-                            for (int i = 0; bNames[i] && !s_brkFld; ++i) {
-                                s_brkFld = env->GetFieldID(imCls, bNames[i], "Z");
-                                if (env->ExceptionCheck()) { env->ExceptionClear(); s_brkFld = nullptr; }
-                            }
-                        }
-                        if (!s_progressFld) {
-                            const char* pNames[] = { "field_3715", "currentBreakingProgress", "destroyProgress", "f_105203_", nullptr };
-                            for (int i = 0; pNames[i] && !s_progressFld; ++i) {
-                                s_progressFld = env->GetFieldID(imCls, pNames[i], "F");
-                                if (env->ExceptionCheck()) { env->ExceptionClear(); s_progressFld = nullptr; }
-                            }
-                        }
+                        lc::EnsureFieldID(env, imCls, &s_brkFld, {"breakingBlock", "field_3717", "f_105196_", "isDestroying"}, "Z");
+                        lc::EnsureFieldID(env, imCls, &s_progressFld, {"currentBreakingProgress", "field_3715", "f_105193_", "destroyProgress"}, "F");
                         if (s_brkFld) {
                             breakingBlock = (env->GetBooleanField(imObj, s_brkFld) == JNI_TRUE);
                             if (env->ExceptionCheck()) { env->ExceptionClear(); breakingBlock = false; }
@@ -15388,6 +14249,11 @@ static void UpdateJniState() {
         // ===== holdingBlock & health =====
         bool holdingBlock = false;
         float healthVal = 20.0f;
+        // Triggerbot v2 crit-window inputs. Fail closed: fallDistance 0 with
+        // onGround true is "no crit window", which is what a player standing
+        // still reports.
+        float fallDistanceVal = 0.0f;
+        bool onGroundVal = true;
         jfieldID plFld = ResolvePlayerField();
         if (plFld) {
             jobject plObj = env->GetObjectField(g_mcInstance, plFld);
@@ -15395,30 +14261,76 @@ static void UpdateJniState() {
                 jclass plCls = env->GetObjectClass(plObj);
                 if (plCls) {
                     static jmethodID s_getHealthMethod = nullptr;
-                    if (!s_getHealthMethod) {
-                        const char* hNames[] = { "getHealth", "method_6032", "m_21223_", nullptr };
-                        for (int ni = 0; hNames[ni] && !s_getHealthMethod; ni++) {
-                            s_getHealthMethod = env->GetMethodID(plCls, hNames[ni], "()F");
-                            if (env->ExceptionCheck()) { env->ExceptionClear(); s_getHealthMethod = nullptr; }
-                        }
-                    }
+                    lc::EnsureMethodID(env, plCls, &s_getHealthMethod, {"getHealth", "method_6032", "m_21223_"}, "()F");
                     if (s_getHealthMethod) {
                         healthVal = env->CallFloatMethod(plObj, s_getHealthMethod);
                         if (env->ExceptionCheck()) { env->ExceptionClear(); healthVal = 20.0f; }
                     }
 
-                    // Resolve getMainHandStack() lazily.
-                    static jmethodID s_getMainHand = nullptr;
-                    if (!s_getMainHand) {
-                        const char* names[] = { "getMainHandItem", "getMainHandStack", "method_6047", "m_21205_", nullptr };
-                        const char* sigs[] = { "()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;", nullptr };
-                        for (int ni = 0; names[ni] && !s_getMainHand; ni++) {
-                            for (int si = 0; sigs[si] && !s_getMainHand; si++) {
-                                s_getMainHand = env->GetMethodID(plCls, names[ni], sigs[si]);
-                                if (env->ExceptionCheck()) { env->ExceptionClear(); s_getMainHand = nullptr; }
+                    // Triggerbot v2 crit window: two vanilla Entity fields, read
+                    // through TryCandidate so a Calamus-renamed client resolves
+                    // them by SRG like every other lookup here.
+                    //   fallDistance - yarn field_6017 (D) / mojmap f_19789_
+                    //   onGround     - yarn field_5952 (Z) / mojmap f_19861_
+                    // Both were checked in _refs/OpenGrim yarn-1.21.11+build.6 tiny
+                    // and _refs/chat-v4 forge12111 fields.csv, not inferred from a
+                    // neighbouring SRG. Older mappings spelled fallDistance as a
+                    // float, so F stays as the second descriptor.
+                    {
+                        static jfieldID s_fallDistanceField = nullptr;
+                        static bool s_fallDistanceIsFloat = false;
+                        static jfieldID s_onGroundField = nullptr;
+                        if (!s_fallDistanceField) {
+                            lc::EnsureFieldID(env, plCls, &s_fallDistanceField,
+                                {"fallDistance", "field_6017", "f_19789_"}, "D");
+                            if (s_fallDistanceField) {
+                                s_fallDistanceIsFloat = false;
+                            } else {
+                                lc::EnsureFieldID(env, plCls, &s_fallDistanceField,
+                                    {"fallDistance", "field_6017", "f_19789_"}, "F");
+                                s_fallDistanceIsFloat = s_fallDistanceField != nullptr;
+                            }
+                            if (s_fallDistanceField && !g_loggedCritFallDistanceResolve) {
+                                g_loggedCritFallDistanceResolve = true;
+                                Log(std::string("CritJNI: fallDistance field resolved as ") +
+                                    (s_fallDistanceIsFloat ? "F" : "D"));
+                            }
+                            if (!s_fallDistanceField && !g_loggedCritFallDistanceMissing) {
+                                g_loggedCritFallDistanceMissing = true;
+                                Log("CritJNI: fallDistance unresolved; the crit gate will fail closed.");
                             }
                         }
+                        if (!s_onGroundField) {
+                            lc::EnsureFieldID(env, plCls, &s_onGroundField,
+                                {"onGround", "field_5952", "f_19861_"}, "Z");
+                            if (s_onGroundField && !g_loggedCritOnGroundResolve) {
+                                g_loggedCritOnGroundResolve = true;
+                                Log("CritJNI: onGround field resolved (Z)");
+                            }
+                            if (!s_onGroundField && !g_loggedCritOnGroundMissing) {
+                                g_loggedCritOnGroundMissing = true;
+                                Log("CritJNI: onGround unresolved; the crit gate will fail closed.");
+                            }
+                        }
+                        if (s_fallDistanceField) {
+                            fallDistanceVal = s_fallDistanceIsFloat
+                                ? env->GetFloatField(plObj, s_fallDistanceField)
+                                : static_cast<float>(env->GetDoubleField(plObj, s_fallDistanceField));
+                            if (env->ExceptionCheck() || !std::isfinite(static_cast<double>(fallDistanceVal))) {
+                                env->ExceptionClear();
+                                fallDistanceVal = 0.0f;
+                            }
+                        }
+                        if (s_onGroundField) {
+                            onGroundVal = env->GetBooleanField(plObj, s_onGroundField);
+                            if (env->ExceptionCheck()) { env->ExceptionClear(); onGroundVal = true; }
+                        }
                     }
+
+                    // Resolve getMainHandStack() lazily.
+                    static jmethodID s_getMainHand = nullptr;
+                    lc::EnsureMethodIDAnySig(env, plCls, &s_getMainHand,
+                        {"getMainHandItem", "getMainHandStack", "method_6047", "m_21205_"}, {"()Lnet/minecraft/world/item/ItemStack;", "()Lnet/minecraft/class_1799;"});
 
                     jobject stackObj = (s_getMainHand) ? env->CallObjectMethod(plObj, s_getMainHand) : nullptr;
                     if (env->ExceptionCheck()) { env->ExceptionClear(); stackObj = nullptr; }
@@ -15444,21 +14356,8 @@ static void UpdateJniState() {
                         jclass stCls = env->GetObjectClass(stackObj);
                         static jmethodID s_getItem = nullptr;
                         if (stCls) {
-                            if (!s_getItem) {
-                                const char* names[] = { "getItem", "method_7909", "m_41720_", nullptr };
-                                const char* sigs[] = {
-                                    "()Lnet/minecraft/world/item/Item;",
-                                    "()Lnet/minecraft/item/Item;",
-                                    "()Lnet/minecraft/class_1792;",
-                                    nullptr
-                                };
-                                for (int ni = 0; names[ni] && !s_getItem; ni++) {
-                                    for (int si = 0; sigs[si] && !s_getItem; si++) {
-                                        s_getItem = env->GetMethodID(stCls, names[ni], sigs[si]);
-                                        if (env->ExceptionCheck()) { env->ExceptionClear(); s_getItem = nullptr; }
-                                    }
-                                }
-                            }
+                            lc::EnsureMethodIDAnySig(env, stCls, &s_getItem,
+                                {"getItem", "method_7909", "m_41720_"}, {"()Lnet/minecraft/world/item/Item;", "()Lnet/minecraft/item/Item;", "()Lnet/minecraft/class_1792;"});
                             if (s_getItem) {
                                 jobject itemObj = env->CallObjectMethod(stackObj, s_getItem);
                                 if (env->ExceptionCheck()) { env->ExceptionClear(); itemObj = nullptr; }
@@ -15493,41 +14392,34 @@ static void UpdateJniState() {
                                 }
 
                                 if (itemObj) {
-                                    if (s_blockItemCls && env->IsInstanceOf(itemObj, s_blockItemCls) == JNI_TRUE) {
-                                        holdingBlock = true;
+                                    // BlockItem is the answer whenever the class loads. The
+                                    // translation-key test that used to run on a "no" here only
+                                    // ever produced false positives: a plain item on a
+                                    // custom-item server carries any key, so a held bow read as
+                                    // a block and the right clicker's "only when holding blocks"
+                                    // gate let it through. The class name is the substitute when
+                                    // BlockItem itself cannot be loaded, as on 1.8.9.
+                                    if (s_blockItemCls) {
+                                        holdingBlock = (env->IsInstanceOf(itemObj, s_blockItemCls) == JNI_TRUE);
                                     } else {
-                                        // Fallback: check item descriptionId / translationKey
                                         jclass itCls = env->GetObjectClass(itemObj);
                                         if (itCls) {
-                                            const char* descNames[] = { "getDescriptionId", "getTranslationKey", "method_7876", "m_5671_", nullptr };
-                                            for (int di = 0; descNames[di] && !holdingBlock; di++) {
-                                                jmethodID dMid = env->GetMethodID(itCls, descNames[di], "(Lnet/minecraft/class_1799;)Ljava/lang/String;");
-                                                if (env->ExceptionCheck()) { env->ExceptionClear(); dMid = nullptr; }
-                                                if (!dMid) {
-                                                    dMid = env->GetMethodID(itCls, descNames[di], "(Lnet/minecraft/world/item/ItemStack;)Ljava/lang/String;");
-                                                    if (env->ExceptionCheck()) { env->ExceptionClear(); dMid = nullptr; }
-                                                }
-                                                if (!dMid) {
-                                                    dMid = env->GetMethodID(itCls, descNames[di], "()Ljava/lang/String;");
-                                                    if (env->ExceptionCheck()) { env->ExceptionClear(); dMid = nullptr; }
-                                                }
-                                                if (dMid) {
-                                                    jstring sObj = (jstring)env->CallObjectMethod(itemObj, dMid, stackObj);
-                                                    if (env->ExceptionCheck()) { env->ExceptionClear(); sObj = nullptr; }
-                                                    if (sObj) {
-                                                        const char* c = env->GetStringUTFChars(sObj, nullptr);
-                                                        std::string s = c ? c : "";
-                                                        if (c) env->ReleaseStringUTFChars(sObj, c);
-                                                        env->DeleteLocalRef(sObj);
-                                                        for (char& ch : s) ch = (char)std::tolower((unsigned char)ch);
-                                                        if (s.find("block.") == 0 || s.find("block.minecraft.") != std::string::npos) {
-                                                            holdingBlock = true;
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                            holdingBlock = GetClassNameFromClass(env, itCls).find("BlockItem") != std::string::npos;
                                             env->DeleteLocalRef(itCls);
                                         }
+                                    }
+                                    if (!g_loggedHoldingBlockDiag_121) {
+                                        g_loggedHoldingBlockDiag_121 = true;
+                                        jclass diagItemCls = env->GetObjectClass(itemObj);
+                                        Log(std::string("HoldingBlock diag: blockItemClass=") +
+                                            (s_blockItemCls ? "1" : "0") +
+                                            " getMainHand=" + (s_getMainHand ? "1" : "0") +
+                                            " getItem=" + (s_getItem ? "1" : "0") +
+                                            " stackClass=" + GetClassNameFromClass(env, stCls) +
+                                            " itemClass=" +
+                                            (diagItemCls ? GetClassNameFromClass(env, diagItemCls) : std::string("?")) +
+                                            " holdingBlock=" + (holdingBlock ? "1" : "0"));
+                                        if (diagItemCls) env->DeleteLocalRef(diagItemCls);
                                     }
                                     env->DeleteLocalRef(itemObj);
                                 }
@@ -15642,22 +14534,73 @@ static void UpdateJniState() {
         if (inWorld) {
             EnsureHudTextFields(env, mcCls, nullptr);
             if (g_inGameHudField_121) {
-                jobject hudObj = env->GetObjectField(g_mcInstance, g_inGameHudField_121);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); hudObj = nullptr; }
-                if (hudObj) {
-                    EnsureHudTextFields(env, mcCls, hudObj);
-                    for (auto fid : g_hudTextFields_121) {
-                        jobject txtObj = env->GetObjectField(hudObj, fid);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); txtObj = nullptr; }
-                        if (!txtObj) continue;
-
-                        std::string txt = CallTextToString(env, txtObj);
-                        env->DeleteLocalRef(txtObj);
-                        if (txt.empty() || txt.find('_') == std::string::npos) continue;
-                        if (actionBarText.empty() || txt.size() > actionBarText.size())
-                            actionBarText = txt;
+                jobject guiObj = env->GetObjectField(g_mcInstance, g_inGameHudField_121);
+                if (env->ExceptionCheck()) { env->ExceptionClear(); guiObj = nullptr; }
+                if (guiObj) {
+                    jobject hudObj = nullptr;
+                    if (!g_hudTextNested_121) {
+                        EnsureHudTextFields(env, mcCls, guiObj);
                     }
-                    env->DeleteLocalRef(hudObj);
+                    if (g_hudTextFields_121.empty() || g_hudTextNested_121) {
+                        if (!g_hudRootField_121) {
+                            jclass guiCls = env->GetObjectClass(guiObj);
+                            if (guiCls) {
+                                lc::EnsureFieldIDAnySig(env, guiCls, &g_hudRootField_121,
+                                    {"hud", "inGameHud"},
+                                    {"Lnet/minecraft/client/gui/Hud;",
+                                     "Lnet/minecraft/client/gui/hud/InGameHud;"});
+                                env->DeleteLocalRef(guiCls);
+                            } else if (env->ExceptionCheck()) {
+                                env->ExceptionClear();
+                            }
+                        }
+                        if (g_hudRootField_121) {
+                            hudObj = env->GetObjectField(guiObj, g_hudRootField_121);
+                            if (env->ExceptionCheck()) { env->ExceptionClear(); hudObj = nullptr; }
+                            if (hudObj) {
+                                if (!g_hudTextNested_121) {
+                                    g_hudTextFields_121.clear();
+                                    g_overlayMessageField_121 = nullptr;
+                                    g_lastHudTextProbeMs = 0;
+                                    g_hudTextNested_121 = true;
+                                }
+                                EnsureHudTextFields(env, mcCls, hudObj);
+                            }
+                        }
+                    }
+                    jobject textOwner = hudObj ? hudObj : guiObj;
+                    if (g_overlayMessageField_121) {
+                        jobject txtObj = env->GetObjectField(textOwner, g_overlayMessageField_121);
+                        if (env->ExceptionCheck()) { env->ExceptionClear(); txtObj = nullptr; }
+                        if (txtObj) {
+                            actionBarText = CallTextToString(env, txtObj);
+                            env->DeleteLocalRef(txtObj);
+                        }
+                    }
+                    if (actionBarText.empty()) {
+                        for (auto fid : g_hudTextFields_121) {
+                            if (fid == g_overlayMessageField_121) continue;
+                            jobject txtObj = env->GetObjectField(textOwner, fid);
+                            if (env->ExceptionCheck()) { env->ExceptionClear(); txtObj = nullptr; }
+                            if (!txtObj) continue;
+
+                            std::string txt = CallTextToString(env, txtObj);
+                            env->DeleteLocalRef(txtObj);
+                            if (txt.empty() || txt.find('_') == std::string::npos) continue;
+                            if (actionBarText.empty() || txt.size() > actionBarText.size())
+                                actionBarText = txt;
+                        }
+                    }
+                    if (!g_loggedHudTextDiag_121) {
+                        g_loggedHudTextDiag_121 = true;
+                        Log(std::string("HUD text mappings: gui=") + (g_inGameHudField_121 ? "1" : "0") +
+                            " nestedHud=" + (g_hudTextNested_121 ? "1" : "0") +
+                            " fields=" + std::to_string(g_hudTextFields_121.size()) +
+                            " overlay=" + (g_overlayMessageField_121 ? "1" : "0") +
+                            " sampleLen=" + std::to_string(actionBarText.size()));
+                    }
+                    if (hudObj) env->DeleteLocalRef(hudObj);
+                    env->DeleteLocalRef(guiObj);
                 }
             }
         }
@@ -15685,6 +14628,8 @@ static void UpdateJniState() {
             g_jniHealth = healthVal;
             g_jniAttackCooldown = attackCooldown;
             g_jniAttackCooldownPerTick = attackCooldownPerTick;
+            g_jniFallDistance = fallDistanceVal;
+            g_jniOnGround = onGroundVal;
             g_jniChestStealerStateJson = chestStealerStateJson;
             g_jniRefillStateJson = refillStateJson;
             g_jniStateMs = nowMs;
@@ -15706,51 +14651,26 @@ static void UpdateJniState() {
         g_jniHealth = 20.0f;
         g_jniAttackCooldown = 1.0f;
         g_jniAttackCooldownPerTick = 0.08f;
+        g_jniFallDistance = 0.0f;
+        g_jniOnGround = true;
         g_jniStateMs = nowMs;
         g_lastEntitySeenMs = 0;
     }
 }
 
 // ===================== SCREEN DETECTION =====================
-// Combine cursor visibility (fast) with the JNI screen name (accurate) to decide whether a
-// real Minecraft GUI (inventory/chest/menu) is open, so world-space overlays (nametags/ESP)
-// hide behind it — matching the OpenGL behavior.
+// Whether a real Minecraft GUI (inventory/chest/menu/pause) is open, so world-space overlays
+// (nametags/ESP) and the HUD cards hide behind it — matching the OpenGL behavior.
+//
+// The screen chain the JNI worker reads from Minecraft.gui.screen() is the whole answer. It
+// used to be gated on the cursor being visible, which the 26.3 SDL3 backend never reports:
+// the game grabs the cursor through SDL relative-mouse mode, so GLFW is absent (no window to
+// ask) and the Win32 cursor stays hidden, leaving g_realGuiOpen false for the entire session
+// and every suppression below it dead.
 static void UpdateRealGuiState() {
     TRACE261_PATH("enter");
-    // JNI state (screen name) is already updated in UpdateJniState() each frame.
-
-    // Determine whether the OS/GLFW cursor is currently visible (a GUI/chat freed the cursor).
-    // OpenGL sessions can query GLFW's cursor mode. Under Vulkan there is no current GL context
-    // (glfwGetCurrentContext() == NULL), so fall back to the Win32 cursor visibility, which
-    // tracks the same thing on either renderer.
-    bool cursorVisible = false;
-    bool haveGlfwAnswer = false;
-    if (glfwGetCurrentContext_fn && glfwGetInputMode_fn) {
-        void* win = glfwGetCurrentContext_fn();
-        TRACE261_BRANCH("glfwWindowAvailable", win != nullptr);
-        if (win) {
-            int mode = glfwGetInputMode_fn(win, GLFW_CURSOR);
-            TRACE261_VALUE("cursorMode", std::to_string(mode));
-            cursorVisible = (mode == GLFW_CURSOR_NORMAL);
-            haveGlfwAnswer = true;
-        }
-    }
-    if (!haveGlfwAnswer) {
-        TRACE261_PATH("cursor-visibility-win32-fallback");
-        cursorVisible = IsOsCursorVisible();
-    }
-
-    // Only report realGuiOpen when the cursor is visible and JNI reports a non-chat screen.
-    if (cursorVisible) {
-        TRACE261_PATH("cursor-normal-path");
-        std::string sn;
-        { LockGuard lk(g_jniStateMtx); sn = g_jniScreenName; }
-        // "ChatScreen" is our own cursor-unlock screen, not a real Minecraft GUI.
-        g_realGuiOpen = !sn.empty() && !ScreenChainContainsClass121(sn, "ChatScreen");
-    } else {
-        TRACE261_PATH("cursor-nonnormal-or-menu-path");
-        g_realGuiOpen = false;
-    }
+    g_realGuiOpen = ShouldHideWorldRenderModules121();
+    TRACE261_BRANCH("realGuiOpen", g_realGuiOpen);
 }
 
 // ===================== CHEST SCAN BACKGROUND THREAD =====================
@@ -15820,19 +14740,44 @@ static void ReadCameraState(JNIEnv* env) {
     if (gr) {
         jobject camera = env->GetObjectField(gr, g_gameRendererCameraField_121);
         if (!env->ExceptionCheck() && camera) {
-            // Yaw/pitch from Camera fields (if mapped)
-            if (g_cameraYawF_121)   cs.yaw   = env->GetFloatField(camera, g_cameraYawF_121);
-            if (g_cameraPitchF_121) cs.pitch = env->GetFloatField(camera, g_cameraPitchF_121);
-            env->ExceptionClear();
+            // Yaw/pitch from Camera fields first, then Camera getters. 1.21.11
+            // renamed the fields and stores the live rotation on Camera, so the
+            // player entity is only the last resort.
+            bool gotYaw = false, gotPitch = false;
+            if (g_cameraYawF_121) {
+                cs.yaw = env->GetFloatField(camera, g_cameraYawF_121);
+                if (env->ExceptionCheck()) { env->ExceptionClear(); cs.yaw = 0.0f; }
+                else gotYaw = std::isfinite(cs.yaw);
+            } else if (g_cameraGetYawMethod_121) {
+                cs.yaw = env->CallFloatMethod(camera, g_cameraGetYawMethod_121);
+                if (env->ExceptionCheck()) { env->ExceptionClear(); cs.yaw = 0.0f; }
+                else gotYaw = std::isfinite(cs.yaw);
+            }
+            if (g_cameraPitchF_121) {
+                cs.pitch = env->GetFloatField(camera, g_cameraPitchF_121);
+                if (env->ExceptionCheck()) { env->ExceptionClear(); cs.pitch = 0.0f; }
+                else gotPitch = std::isfinite(cs.pitch);
+            } else if (g_cameraGetPitchMethod_121) {
+                cs.pitch = env->CallFloatMethod(camera, g_cameraGetPitchMethod_121);
+                if (env->ExceptionCheck()) { env->ExceptionClear(); cs.pitch = 0.0f; }
+                else gotPitch = std::isfinite(cs.pitch);
+            }
 
             // Fallback: yaw/pitch from player entity (CallFloatMethod is safe on bg thread)
-            if (cs.yaw == 0.0f && cs.pitch == 0.0f && g_playerField_121) {
+            if ((!gotYaw || !gotPitch) && g_playerField_121) {
                 jobject playerObj = env->GetObjectField(g_mcInstance, g_playerField_121);
                 if (!env->ExceptionCheck() && playerObj) {
                     if (!g_getYaw_121 || !g_getPitch_121) EnsureEntityMethods(env, playerObj);
-                    if (g_getYaw_121)   cs.yaw   = env->CallFloatMethod(playerObj, g_getYaw_121);
-                    if (g_getPitch_121) cs.pitch = env->CallFloatMethod(playerObj, g_getPitch_121);
-                    env->ExceptionClear();
+                    if (!gotYaw && g_getYaw_121) {
+                        float yaw = env->CallFloatMethod(playerObj, g_getYaw_121);
+                        if (env->ExceptionCheck()) env->ExceptionClear();
+                        else if (std::isfinite(yaw)) { cs.yaw = yaw; gotYaw = true; }
+                    }
+                    if (!gotPitch && g_getPitch_121) {
+                        float pitch = env->CallFloatMethod(playerObj, g_getPitch_121);
+                        if (env->ExceptionCheck()) env->ExceptionClear();
+                        else if (std::isfinite(pitch)) { cs.pitch = pitch; gotPitch = true; }
+                    }
                     env->DeleteLocalRef(playerObj);
                 } else env->ExceptionClear();
             }
@@ -16000,11 +14945,18 @@ static void ReadCameraState(JNIEnv* env) {
             jobject pO = nullptr;
             jobject vO = nullptr;
             bool usingGameRendererProjection = false;
-            if (g_getProjectionMatrix_121)
+            if (g_getProjectionMatrix_121) {
                 pO = env->CallStaticObjectMethod(g_renderSystemClass_121, g_getProjectionMatrix_121);
-            else if (g_projectionMatrixField_121)
+                if (env->ExceptionCheck()) {
+                    // Some Fabric builds assert render-thread use; fall through to GameRenderer.
+                    env->ExceptionClear();
+                    pO = nullptr;
+                    g_getProjectionMatrix_121 = nullptr;
+                }
+            } else if (g_projectionMatrixField_121) {
                 pO = env->GetStaticObjectField(g_renderSystemClass_121, g_projectionMatrixField_121);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); pO = nullptr; }
+                if (env->ExceptionCheck()) { env->ExceptionClear(); pO = nullptr; }
+            }
 
             if (!pO && g_gameRendererBasicProjectionMatrix_121) {
                 pO = env->CallObjectMethod(gr, g_gameRendererBasicProjectionMatrix_121, (jfloat)cs.fov);
@@ -16012,20 +14964,37 @@ static void ReadCameraState(JNIEnv* env) {
                 usingGameRendererProjection = pO != nullptr;
             }
 
-            if (g_getModelViewMatrix_121)
+            if (g_getModelViewMatrix_121) {
                 vO = env->CallStaticObjectMethod(g_renderSystemClass_121, g_getModelViewMatrix_121);
-            else if (g_modelViewMatrixField_121)
+                if (env->ExceptionCheck()) {
+                    // RenderSystem.getModelViewMatrix() asserts the render thread
+                    // on modern Fabric; build the rotation from the camera angles.
+                    env->ExceptionClear();
+                    vO = nullptr;
+                    g_getModelViewMatrix_121 = nullptr;
+                }
+            } else if (g_modelViewMatrixField_121) {
                 vO = env->GetStaticObjectField(g_renderSystemClass_121, g_modelViewMatrixField_121);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); vO = nullptr; }
+                if (env->ExceptionCheck()) { env->ExceptionClear(); vO = nullptr; }
+            }
 
-            if (pO && vO && ReadMatrix4f(env, pO, cs.proj) && ReadMatrix4f(env, vO, cs.view)) {
+            const bool projRead = pO && ReadMatrix4f(env, pO, cs.proj);
+            bool viewRead = vO && ReadMatrix4f(env, vO, cs.view);
+            bool syntheticView = false;
+            if (projRead && !viewRead && std::isfinite(cs.yaw) && std::isfinite(cs.pitch)) {
+                lc::BuildCameraViewMatrix(cs.yaw, cs.pitch, cs.view);
+                viewRead = true;
+                syntheticView = true;
+            }
+
+            if (projRead && viewRead) {
                 cs.matsOk = true;
                 static bool s_rsMatDiag = false;
                 if (!s_rsMatDiag) {
                     s_rsMatDiag = true;
-                    Log(usingGameRendererProjection
-                        ? "Matrix source: GameRenderer basic projection + RenderSystem modelview"
-                        : "Matrix source: RenderSystem");
+                    Log(std::string("Matrix source: ")
+                        + (usingGameRendererProjection ? "GameRenderer basic projection" : "RenderSystem projection")
+                        + (syntheticView ? " + camera rotation view" : " + RenderSystem modelview"));
                 }
             }
             if (pO) env->DeleteLocalRef(pO);
@@ -16044,6 +15013,21 @@ static void ReadCameraState(JNIEnv* env) {
     }
 
     { LockGuard lk(g_bgCamMutex); g_bgCamState = cs; }
+    if (cs.camFound && !IsWorldTransitionActive()) {
+        const bool rfHookActive = lc::render_frame::IsHookActive();
+        const ULONGLONG rfLastMs = lc::render_frame::LastFrameMs();
+        if (!rfHookActive || rfLastMs == 0 || (GetTickCount64() - rfLastMs > 250)) {
+            lc::RenderFrameSnapshot fb;
+            std::memset(&fb, 0, sizeof(fb));
+            if (cs.matsOk) lc::Multiply4x4(cs.proj.m, cs.view.m, fb.viewProj);
+            fb.camX = cs.camX; fb.camY = cs.camY; fb.camZ = cs.camZ;
+            fb.partialTicks = 1.0f;
+            fb.yaw = cs.yaw; fb.pitch = cs.pitch; fb.fov = cs.fov;
+            fb.worldId = g_renderWorldEpoch121.load(std::memory_order_acquire);
+            fb.flags = lc::MakeFrameFlags(lc::WorkerFallback, cs.matsOk);
+            lc::render_frame::PublishFallback(fb);
+        }
+    }
 }
 
 static DWORD WINAPI FastPollThreadProc(LPVOID);
@@ -16057,27 +15041,6 @@ static void StartBackgroundThreadsIfNeeded() {
     Log("Background JNI threads started (state poll + chest scan).");
 }
 
-static void LogAutoRodModernRateLimited(const std::string& message) {
-    DWORD now = GetTickCount();
-    if (now - g_autoRodLastLogMs121 < 2000) return;
-    g_autoRodLastLogMs121 = now;
-    Log("AutoRod: " + message);
-}
-
-static jclass LoadAutoRodClass121(JNIEnv* env, const char* const* names) {
-    if (!env || !names) return nullptr;
-    for (int i = 0; names[i]; ++i) {
-        jclass cls = g_gameClassLoader ? LoadClassWithLoader(env, g_gameClassLoader, names[i]) : nullptr;
-        if (!cls) {
-            std::string slashName = names[i];
-            std::replace(slashName.begin(), slashName.end(), '.', '/');
-            cls = env->FindClass(slashName.c_str());
-            if (env->ExceptionCheck()) { env->ExceptionClear(); cls = nullptr; }
-        }
-        if (cls) return cls;
-    }
-    return nullptr;
-}
 
 static bool EnsureAutoRodPlayerTickMapping121(JNIEnv* env, jobject player) {
     if (!env || !player) return false;
@@ -16091,19 +15054,12 @@ static bool EnsureAutoRodPlayerTickMapping121(JNIEnv* env, jobject player) {
 
     // Entity.age is field_6012 at Fabric runtime; Mojmap exposes the same int as tickCount.
     // GetFieldID searches superclasses, so resolving from the concrete player class is valid.
-    const char* names[] = { "field_6012", "tickCount", nullptr };
-    for (int i = 0; names[i] && !g_autoRodPlayerTickCountField121; ++i) {
-        g_autoRodPlayerTickCountField121 = env->GetFieldID(playerCls, names[i], "I");
-        if (env->ExceptionCheck()) {
-            env->ExceptionClear();
-            g_autoRodPlayerTickCountField121 = nullptr;
-        }
-    }
+    lc::EnsureFieldID(env, playerCls, &g_autoRodPlayerTickCountField121, {"field_6012", "tickCount"}, "I");
     env->DeleteLocalRef(playerCls);
     return g_autoRodPlayerTickCountField121 != nullptr;
 }
 
-static bool ReadAutoRodPlayerTick121(JNIEnv* env, jobject player, int* tickOut) {
+bool ReadAutoRodPlayerTick121(JNIEnv* env, jobject player, int* tickOut) {
     if (!tickOut || !EnsureAutoRodPlayerTickMapping121(env, player)) return false;
     const jint tick = env->GetIntField(player, g_autoRodPlayerTickCountField121);
     if (env->ExceptionCheck()) {
@@ -16115,1898 +15071,159 @@ static bool ReadAutoRodPlayerTick121(JNIEnv* env, jobject player, int* tickOut) 
 }
 
 static bool EnsureAutoRodModernMappings(JNIEnv* env, jobject player, bool needRodClass) {
+    (void)needRodClass;
     if (!env || !player || !g_mcInstance) return false;
     jclass playerCls = env->GetObjectClass(player);
-    jclass mcCls = env->GetObjectClass(g_mcInstance);
-    if (!playerCls || !mcCls) {
-        if (playerCls) env->DeleteLocalRef(playerCls);
-        if (mcCls) env->DeleteLocalRef(mcCls);
-        return false;
-    }
+    if (!playerCls) return false;
 
     EnsureAutoRodPlayerTickMapping121(env, player);
 
-    if (!g_autoRodGetInventory121) {
-        const char* names[] = { "method_31548", "getInventory", "m_150109_", nullptr };
-        const char* sigs[] = {
-            "()Lnet/minecraft/class_1661;",
-            "()Lnet/minecraft/world/entity/player/Inventory;",
-            "()Lnet/minecraft/entity/player/PlayerInventory;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_autoRodGetInventory121; ++ni) {
-            for (int si = 0; sigs[si] && !g_autoRodGetInventory121; ++si) {
-                g_autoRodGetInventory121 = env->GetMethodID(playerCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodGetInventory121 = nullptr; }
-            }
-        }
-    }
+    lc::EnsureMethodIDAnySig(env, playerCls, &g_autoRodGetInventory121,
+        {"method_31548", "getInventory", "m_150109_"}, {"()Lnet/minecraft/class_1661;", "()Lnet/minecraft/world/entity/player/Inventory;", "()Lnet/minecraft/entity/player/PlayerInventory;"});
 
     jobject inventory = g_autoRodGetInventory121 ? env->CallObjectMethod(player, g_autoRodGetInventory121) : nullptr;
     if (env->ExceptionCheck()) { env->ExceptionClear(); inventory = nullptr; }
     if (inventory) {
         jclass invCls = env->GetObjectClass(inventory);
         if (invCls) {
-            if (!g_autoRodSelectedSlotField121) {
-                const char* names[] = { "field_7545", "selected", "selectedSlot", "f_35977_", nullptr };
-                for (int i = 0; names[i] && !g_autoRodSelectedSlotField121; ++i) {
-                    g_autoRodSelectedSlotField121 = env->GetFieldID(invCls, names[i], "I");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodSelectedSlotField121 = nullptr; }
-                }
-            }
-            if (!g_autoRodInventoryGetItem121) {
-                const char* names[] = { "method_5438", "getItem", "getStack", "m_8020_", "getStackInSlot", nullptr };
-                const char* sigs[] = {
-                    "(I)Lnet/minecraft/class_1799;",
-                    "(I)Lnet/minecraft/world/item/ItemStack;",
-                    "(I)Lnet/minecraft/item/ItemStack;",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_autoRodInventoryGetItem121; ++ni) {
-                    for (int si = 0; sigs[si] && !g_autoRodInventoryGetItem121; ++si) {
-                        g_autoRodInventoryGetItem121 = env->GetMethodID(invCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodInventoryGetItem121 = nullptr; }
-                    }
-                }
-            }
-            env->DeleteLocalRef(invCls);
-        }
-    }
-
-    if (!g_autoRodGameModeField121) {
-        const char* names[] = { "field_1761", "gameMode", "f_91072_", nullptr };
-        const char* sigs[] = {
-            "Lnet/minecraft/class_636;",
-            "Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;",
-            "Lnet/minecraft/client/network/ClientPlayerInteractionManager;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_autoRodGameModeField121; ++ni) {
-            for (int si = 0; sigs[si] && !g_autoRodGameModeField121; ++si) {
-                g_autoRodGameModeField121 = env->GetFieldID(mcCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodGameModeField121 = nullptr; }
-            }
-        }
-    }
-
-    jobject gameMode = g_autoRodGameModeField121 ? env->GetObjectField(g_mcInstance, g_autoRodGameModeField121) : nullptr;
-    if (env->ExceptionCheck()) { env->ExceptionClear(); gameMode = nullptr; }
-    if (gameMode) {
-        jclass modeCls = env->GetObjectClass(gameMode);
-        if (modeCls) {
-            if (!g_autoRodSyncSelectedSlot121) {
-                const char* names[] = { "method_2911", "syncSelectedSlot", "ensureHasSentCarriedItem", nullptr };
-                for (int i = 0; names[i] && !g_autoRodSyncSelectedSlot121; ++i) {
-                    g_autoRodSyncSelectedSlot121 = env->GetMethodID(modeCls, names[i], "()V");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodSyncSelectedSlot121 = nullptr; }
-                }
-            }
-            if (!g_autoRodUseItem121) {
-                const char* names[] = { "method_2919", "useItem", "interactItem", nullptr };
-                const char* sigs[] = {
-                    "(Lnet/minecraft/class_1657;Lnet/minecraft/class_1268;)Lnet/minecraft/class_1269;",
-                    "(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/InteractionHand;)Lnet/minecraft/world/InteractionResult;",
-                    "(Lnet/minecraft/entity/player/PlayerEntity;Lnet/minecraft/util/Hand;)Lnet/minecraft/util/ActionResult;",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_autoRodUseItem121; ++ni) {
-                    for (int si = 0; sigs[si] && !g_autoRodUseItem121; ++si) {
-                        g_autoRodUseItem121 = env->GetMethodID(modeCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodUseItem121 = nullptr; }
-                    }
-                }
-            }
-            env->DeleteLocalRef(modeCls);
-        }
-    }
-
-    if (!g_autoRodMainHand121) {
-        const char* handClasses[] = {
-            "net.minecraft.class_1268",
-            "net.minecraft.world.InteractionHand",
-            "net.minecraft.util.Hand",
-            nullptr
-        };
-        jclass handCls = LoadAutoRodClass121(env, handClasses);
-        if (handCls) {
-            const char* handSigs[] = {
-                "Lnet/minecraft/class_1268;",
-                "Lnet/minecraft/world/InteractionHand;",
-                "Lnet/minecraft/util/Hand;",
-                nullptr
-            };
-            const char* handFieldNames[] = { "field_5808", "MAIN_HAND", nullptr };
-            jfieldID mainHandField = nullptr;
-            for (int ni = 0; handFieldNames[ni] && !mainHandField; ++ni) {
-                for (int si = 0; handSigs[si] && !mainHandField; ++si) {
-                    mainHandField = env->GetStaticFieldID(handCls, handFieldNames[ni], handSigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); mainHandField = nullptr; }
-                }
-            }
-            if (mainHandField) {
-                jobject hand = env->GetStaticObjectField(handCls, mainHandField);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); hand = nullptr; }
-                if (hand) {
-                    g_autoRodMainHand121 = env->NewGlobalRef(hand);
-                    env->DeleteLocalRef(hand);
-                }
-            }
-            env->DeleteLocalRef(handCls);
-        }
-    }
-
-    if (needRodClass && !g_autoRodFishingRodClass121) {
-        const char* rodClasses[] = {
-            "net.minecraft.class_1753",
-            "net.minecraft.world.item.FishingRodItem",
-            "net.minecraft.item.FishingRodItem",
-            nullptr
-        };
-        jclass rodCls = LoadAutoRodClass121(env, rodClasses);
-        if (rodCls) {
-            g_autoRodFishingRodClass121 = (jclass)env->NewGlobalRef(rodCls);
-            env->DeleteLocalRef(rodCls);
-        }
-    }
-    if (!g_autoRodItemStackGetItem121) {
-        const char* stackClasses[] = {
-            "net.minecraft.class_1799",
-            "net.minecraft.world.item.ItemStack",
-            "net.minecraft.item.ItemStack",
-            nullptr
-        };
-        jclass stackCls = LoadAutoRodClass121(env, stackClasses);
-        if (stackCls) {
-            const char* names[] = { "method_7909", "getItem", "m_41720_", nullptr };
-            const char* sigs[] = {
-                "()Lnet/minecraft/class_1792;",
-                "()Lnet/minecraft/world/item/Item;",
-                "()Lnet/minecraft/item/Item;",
-                nullptr
-            };
-            for (int ni = 0; names[ni] && !g_autoRodItemStackGetItem121; ++ni) {
-                for (int si = 0; sigs[si] && !g_autoRodItemStackGetItem121; ++si) {
-                    g_autoRodItemStackGetItem121 = env->GetMethodID(stackCls, names[ni], sigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodItemStackGetItem121 = nullptr; }
-                }
-            }
-            env->DeleteLocalRef(stackCls);
-        }
-    }
-
-    if (inventory) env->DeleteLocalRef(inventory);
-    if (gameMode) env->DeleteLocalRef(gameMode);
-    env->DeleteLocalRef(playerCls);
-    env->DeleteLocalRef(mcCls);
-    return g_autoRodGetInventory121 && g_autoRodSelectedSlotField121 &&
-        g_autoRodPlayerTickCountField121 &&
-        g_autoRodInventoryGetItem121 && g_autoRodItemStackGetItem121 &&
-        (!needRodClass || g_autoRodFishingRodClass121);
-}
-
-static bool SetAutoRodSelectedSlot121(JNIEnv* env, jobject inventory, int slot) {
-    if (!env || !inventory || !g_autoRodSelectedSlotField121 ||
-        slot < 0 || slot >= autorod::kHotbarSlots) return false;
-    env->SetIntField(inventory, g_autoRodSelectedSlotField121, slot);
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-        return false;
-    }
-    return true;
-}
-
-static bool RestoreAutoRodOriginalSlot121(JNIEnv* env, jobject inventory) {
-    return SetAutoRodSelectedSlot121(
-        env, inventory, g_autoRodTransaction121.originalSlot);
-}
-
-static bool SendAutoRodUseInput121() {
-    INPUT inputs[2] = {};
-    inputs[0].type = INPUT_MOUSE;
-    inputs[0].mi.dwFlags = MOUSEEVENTF_RIGHTDOWN;
-    inputs[1].type = INPUT_MOUSE;
-    inputs[1].mi.dwFlags = MOUSEEVENTF_RIGHTUP;
-    return SendInput(2, inputs, sizeof(INPUT)) == 2;
-}
-
-static void ExecuteAutoRodModern(JNIEnv* env) {
-    LockGuard transactionLock(g_autoRodTransactionMutex121);
-
-    // Pending work always owns the runtime until it restores or cleanup cancels it.
-    // No request is popped while a selected/use transaction is in flight.
-    if (g_autoRodTransaction121.phase != AUTO_ROD_TRANSACTION_IDLE_121) {
-        Config cfg;
-        { LockGuard lk(g_configMutex); cfg = g_config; }
-        bool guiOpen = false;
-        bool inWorld = false;
-        { LockGuard lk(g_jniStateMtx); guiOpen = g_jniGuiOpen; inWorld = g_jniInWorld; }
-
-        if (!g_stateJniReady || !g_mcInstance || !g_playerField_121) {
-            ClearAutoRodTransactionLocked121();
-            ClearAutoRodQueue();
-            return;
-        }
-
-        if (env->PushLocalFrame(24) < 0) return;
-        jobject player = env->GetObjectField(g_mcInstance, g_playerField_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); player = nullptr; }
-        if (!player) {
-            // A missing player is disconnect/world teardown cleanup; stale slot state
-            // cannot safely be applied to a later player instance.
-            env->PopLocalFrame(nullptr);
-            ClearAutoRodTransactionLocked121();
-            ClearAutoRodQueue();
-            return;
-        }
-
-        int currentTick = 0;
-        if (!ReadAutoRodPlayerTick121(env, player, &currentTick) ||
-            !EnsureAutoRodModernMappings(env, player, false)) {
-            LogAutoRodModernRateLimited("pending transaction mappings unavailable");
-            env->PopLocalFrame(nullptr);
-            return;
-        }
-
-        jobject inventory = env->CallObjectMethod(player, g_autoRodGetInventory121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); inventory = nullptr; }
-        if (!inventory) {
-            env->PopLocalFrame(nullptr);
-            return;
-        }
-
-        const bool focusValid = g_hwnd && GetForegroundWindow() == g_hwnd;
-        int currentSlot = env->GetIntField(inventory, g_autoRodSelectedSlotField121);
-        if (env->ExceptionCheck()) {
-            env->ExceptionClear();
-            currentSlot = autorod::kInvalidSlot;
-        }
-        if (!cfg.autoRodEnabled || !inWorld || guiOpen ||
-            IsWorldTransitionActive() || !focusValid ||
-            (g_autoRodTransaction121.phase == AUTO_ROD_TRANSACTION_SELECTED_121 &&
-             currentSlot != g_autoRodTransaction121.targetSlot)) {
-            // Once an unsafe context or manual slot change appears, this cast must
-            // never fire later even if the state recovers before the tick boundary.
-            g_autoRodTransaction121.suppressUse = true;
-        }
-        const bool timedOut = GetTickCount() - g_autoRodTransaction121.startedMs >=
-            kAutoRodTransactionSafetyTimeoutMs121;
-        if (timedOut) {
-            g_autoRodTransaction121.suppressUse = true;
-            LogAutoRodModernRateLimited("transaction safety timeout; restoring without use");
-        }
-
-        if (g_autoRodTransaction121.phase == AUTO_ROD_TRANSACTION_SELECTED_121 &&
-            (timedOut || autorod::HasElapsedTicks(
-                currentTick, g_autoRodTransaction121.phaseStartTick,
-                autorod::kSelectToUseTicks))) {
-            if (g_autoRodTransaction121.suppressUse || timedOut) {
-                if (RestoreAutoRodOriginalSlot121(env, inventory)) {
-                    g_autoRodTransaction121.phase = AUTO_ROD_TRANSACTION_RESTORING_121;
-                    g_autoRodTransaction121.phaseStartTick = currentTick;
-                } else if (timedOut) {
-                    ClearAutoRodTransactionLocked121();
-                }
-            } else {
-                // Minecraft processes this one right-click in its normal input/tick phase.
-                // The worker emits no use-item or held-item packet directly.
-                g_autoRodTransaction121.phase = AUTO_ROD_TRANSACTION_USED_121;
-                g_autoRodTransaction121.phaseStartTick = currentTick;
-                if (!SendAutoRodUseInput121())
-                    LogAutoRodModernRateLimited("right-click input failed; delayed restore remains scheduled");
-            }
-        } else if (g_autoRodTransaction121.phase == AUTO_ROD_TRANSACTION_USED_121) {
-            const bool releaseRequested =
-                InterlockedCompareExchange(&g_autoRodReleaseRequested, 0, 0) != 0;
-            const bool restoreReady = autorod::ShouldRestoreAfterUse(
-                currentTick, g_autoRodTransaction121.phaseStartTick,
-                g_autoRodTransaction121.extensionTicks,
-                g_autoRodTransaction121.holdToExtend, releaseRequested);
-            if (timedOut || restoreReady) {
-                if (RestoreAutoRodOriginalSlot121(env, inventory)) {
-                    g_autoRodTransaction121.phase = AUTO_ROD_TRANSACTION_RESTORING_121;
-                    g_autoRodTransaction121.phaseStartTick = currentTick;
-                } else if (timedOut) {
-                    ClearAutoRodTransactionLocked121();
-                }
-            }
-        } else if (g_autoRodTransaction121.phase == AUTO_ROD_TRANSACTION_RESTORING_121 &&
-                   (timedOut || autorod::HasElapsedTicks(
-                       currentTick, g_autoRodTransaction121.phaseStartTick,
-                       autorod::kRestoreSettleTicks))) {
-            ClearAutoRodTransactionLocked121();
-        }
-
-        env->PopLocalFrame(nullptr);
-        return;
-    }
-
-    Config cfg;
-    { LockGuard lk(g_configMutex); cfg = g_config; }
-    bool guiOpen = false;
-    bool inWorld = false;
-    { LockGuard lk(g_jniStateMtx); guiOpen = g_jniGuiOpen; inWorld = g_jniInWorld; }
-    if (!cfg.autoRodEnabled || !g_stateJniReady || !inWorld || guiOpen ||
-        IsWorldTransitionActive() || !g_mcInstance || !g_playerField_121 ||
-        !g_hwnd || GetForegroundWindow() != g_hwnd) return;
-
-    // Throwpot/AutoHeal own the held slot while their transactions are in flight.
-    if (IsThrowPotTransactionActive121() || IsAutoHealTransactionActive121()) return;
-
-    AutoRodRequest mutableRequest(false, 0, true);
-    if (!TryPopAutoRodRequest(&mutableRequest)) return;
-    const AutoRodRequest request = mutableRequest;
-    if (!request.enabled) return;
-
-    if (env->PushLocalFrame(48) < 0) return;
-    jobject player = env->GetObjectField(g_mcInstance, g_playerField_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); player = nullptr; }
-    if (!player) { env->PopLocalFrame(nullptr); return; }
-
-    int selectedTick = 0;
-    if (!ReadAutoRodPlayerTick121(env, player, &selectedTick)) {
-        LogAutoRodModernRateLimited("Entity tick mapping unavailable");
-        env->PopLocalFrame(nullptr);
-        return;
-    }
-
-    const bool needRodClass = request.slotMode == 0 || request.verifyForcedSlot;
-    if (!EnsureAutoRodModernMappings(env, player, needRodClass)) {
-        LogAutoRodModernRateLimited("modern mappings unavailable");
-        env->PopLocalFrame(nullptr);
-        return;
-    }
-
-    jobject inventory = env->CallObjectMethod(player, g_autoRodGetInventory121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); inventory = nullptr; }
-    if (!inventory) { env->PopLocalFrame(nullptr); return; }
-
-    const int originalSlot = env->GetIntField(inventory, g_autoRodSelectedSlotField121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); env->PopLocalFrame(nullptr); return; }
-
-    bool rodSlots[autorod::kHotbarSlots] = {};
-    if (needRodClass) {
-        for (int slot = 0; slot < autorod::kHotbarSlots; ++slot) {
-            jobject stack = env->CallObjectMethod(inventory, g_autoRodInventoryGetItem121, slot);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); stack = nullptr; }
-            if (!stack) continue;
-            jobject item = env->CallObjectMethod(stack, g_autoRodItemStackGetItem121);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); item = nullptr; }
-            rodSlots[slot] = item && env->IsInstanceOf(item, g_autoRodFishingRodClass121);
-            if (item) env->DeleteLocalRef(item);
-            env->DeleteLocalRef(stack);
-        }
-    }
-
-    const int targetSlot = autorod::SelectTargetSlot(
-        originalSlot, request.slotMode, request.verifyForcedSlot,
-        needRodClass ? rodSlots : nullptr);
-    if (targetSlot == autorod::kInvalidSlot) {
-        LogAutoRodModernRateLimited("no valid target slot");
-        env->PopLocalFrame(nullptr);
-        return;
-    }
-
-    g_autoRodTransaction121.phase = AUTO_ROD_TRANSACTION_SELECTED_121;
-    g_autoRodTransaction121.originalSlot = originalSlot;
-    g_autoRodTransaction121.targetSlot = targetSlot;
-    g_autoRodTransaction121.phaseStartTick = selectedTick;
-    g_autoRodTransaction121.startedMs = GetTickCount();
-    g_autoRodTransaction121.suppressUse = false;
-    g_autoRodTransaction121.extensionTicks = request.extensionTicks;
-    g_autoRodTransaction121.holdToExtend = request.holdToExtend;
-
-    env->SetIntField(inventory, g_autoRodSelectedSlotField121, targetSlot);
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-        ClearAutoRodTransactionLocked121();
-        LogAutoRodModernRateLimited("target selection failed");
-        env->PopLocalFrame(nullptr);
-        return;
-    }
-
-    // Vanilla observes the selected field on its next tick and sends the held-item
-    // change in normal packet order before the synthetic use input is issued.
-    env->PopLocalFrame(nullptr);
-}
-
-// ===== Throwpot (modern) =====
-
-static void LogThrowPotModernRateLimited(const char* message) {
-    DWORD now = GetTickCount();
-    if (now - g_throwPotLastLogMs121 < 5000) return;
-    g_throwPotLastLogMs121 = now;
-    Log(std::string("Throwpot: ") + (message ? message : "unknown"));
-}
-
-static bool SendThrowPotUseInput121() {
-    INPUT inputs[2] = {};
-    inputs[0].type = INPUT_MOUSE;
-    inputs[0].mi.dwFlags = MOUSEEVENTF_RIGHTDOWN;
-    inputs[1].type = INPUT_MOUSE;
-    inputs[1].mi.dwFlags = MOUSEEVENTF_RIGHTUP;
-    return SendInput(2, inputs, sizeof(INPUT)) == 2;
-}
-
-static bool IsAutoRodTransactionActive121();
-
-static void ExecuteThrowPotModern(JNIEnv* env) {
-    LockGuard transactionLock(g_throwPotTransactionMutex121);
-
-    if (g_throwPotTransaction121.phase != THROW_POT_TRANSACTION_IDLE_121) {
-        Config cfg;
-        { LockGuard lk(g_configMutex); cfg = g_config; }
-        bool guiOpen = false;
-        bool inWorld = false;
-        { LockGuard lk(g_jniStateMtx); guiOpen = g_jniGuiOpen; inWorld = g_jniInWorld; }
-
-        if (!g_stateJniReady || !g_mcInstance || !g_playerField_121) {
-            ClearThrowPotTransactionLocked121();
-            InterlockedExchange(&g_throwPotRequested, 0);
-            return;
-        }
-
-        if (env->PushLocalFrame(24) < 0) return;
-        jobject player = env->GetObjectField(g_mcInstance, g_playerField_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); player = nullptr; }
-        if (!player) {
-            env->PopLocalFrame(nullptr);
-            ClearThrowPotTransactionLocked121();
-            InterlockedExchange(&g_throwPotRequested, 0);
-            return;
-        }
-
-        int currentTick = 0;
-        if (!ReadAutoRodPlayerTick121(env, player, &currentTick) ||
-            !EnsureAutoRodModernMappings(env, player, false)) {
-            LogThrowPotModernRateLimited("pending transaction mappings unavailable");
-            env->PopLocalFrame(nullptr);
-            return;
-        }
-
-        jobject inventory = env->CallObjectMethod(player, g_autoRodGetInventory121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); inventory = nullptr; }
-        if (!inventory) {
-            env->PopLocalFrame(nullptr);
-            return;
-        }
-
-        const bool focusValid = g_hwnd && GetForegroundWindow() == g_hwnd;
-        int currentSlot = env->GetIntField(inventory, g_autoRodSelectedSlotField121);
-        if (env->ExceptionCheck()) {
-            env->ExceptionClear();
-            currentSlot = autorod::kInvalidSlot;
-        }
-        if (!cfg.throwpotEnabled || !inWorld || guiOpen ||
-            IsWorldTransitionActive() || !focusValid ||
-            (g_throwPotTransaction121.phase == THROW_POT_TRANSACTION_SELECTED_121 &&
-             currentSlot != g_throwPotTransaction121.targetSlot)) {
-            // Once an unsafe context or manual slot change appears, this throw
-            // must never fire later even if the state recovers before restore.
-            g_throwPotTransaction121.suppressUse = true;
-        }
-        const bool timedOut = GetTickCount() - g_throwPotTransaction121.startedMs >=
-            kThrowPotTransactionSafetyTimeoutMs121;
-        if (timedOut) {
-            g_throwPotTransaction121.suppressUse = true;
-            LogThrowPotModernRateLimited("transaction safety timeout; restoring without use");
-        }
-
-        auto restoreOriginal = [&]() -> bool {
-            env->SetIntField(inventory, g_autoRodSelectedSlotField121,
-                g_throwPotTransaction121.originalSlot);
-            const bool ok = !env->ExceptionCheck();
-            if (env->ExceptionCheck()) env->ExceptionClear();
-            return ok;
-        };
-
-        if (g_throwPotTransaction121.phase == THROW_POT_TRANSACTION_SELECTED_121 &&
-            (timedOut || throwpot::HasElapsedTicks(
-                currentTick, g_throwPotTransaction121.phaseStartTick,
-                autorod::kSelectToUseTicks))) {
-            if (g_throwPotTransaction121.suppressUse || timedOut) {
-                if (restoreOriginal()) {
-                    g_throwPotTransaction121.phase = THROW_POT_TRANSACTION_RESTORING_121;
-                    g_throwPotTransaction121.phaseStartTick = currentTick;
-                } else if (timedOut) {
-                    ClearThrowPotTransactionLocked121();
-                }
-            } else {
-                // Minecraft processes this one right-click in its normal input/tick phase.
-                // The worker emits no use-item or held-item packet directly.
-                g_throwPotTransaction121.phase = THROW_POT_TRANSACTION_USED_121;
-                g_throwPotTransaction121.phaseStartTick = currentTick;
-                if (!SendThrowPotUseInput121())
-                    LogThrowPotModernRateLimited("right-click input failed; delayed restore remains scheduled");
-            }
-        } else if (g_throwPotTransaction121.phase == THROW_POT_TRANSACTION_USED_121 &&
-                   (timedOut || throwpot::HasElapsedTicks(
-                       currentTick, g_throwPotTransaction121.phaseStartTick,
-                       throwpot::kUseToRestoreTicks))) {
-            if (restoreOriginal()) {
-                g_throwPotTransaction121.phase = THROW_POT_TRANSACTION_RESTORING_121;
-                g_throwPotTransaction121.phaseStartTick = currentTick;
-            } else if (timedOut) {
-                ClearThrowPotTransactionLocked121();
-            }
-        } else if (g_throwPotTransaction121.phase == THROW_POT_TRANSACTION_RESTORING_121 &&
-                   (timedOut || throwpot::HasElapsedTicks(
-                       currentTick, g_throwPotTransaction121.phaseStartTick,
-                       autorod::kRestoreSettleTicks))) {
-            ClearThrowPotTransactionLocked121();
-        }
-
-        env->PopLocalFrame(nullptr);
-        return;
-    }
-
-    Config cfg;
-    { LockGuard lk(g_configMutex); cfg = g_config; }
-    bool guiOpen = false;
-    bool inWorld = false;
-    { LockGuard lk(g_jniStateMtx); guiOpen = g_jniGuiOpen; inWorld = g_jniInWorld; }
-    if (!cfg.throwpotEnabled || !g_stateJniReady || !inWorld || guiOpen ||
-        IsWorldTransitionActive() || !g_mcInstance || !g_playerField_121 ||
-        !g_hwnd || GetForegroundWindow() != g_hwnd) return;
-
-    // AutoRod/AutoHeal own the held slot while their transactions are in
-    // flight; drop a press made during their casts instead of throwing late.
-    if (InterlockedExchange(&g_throwPotRequested, 0) == 0) return;
-    if (IsAutoRodTransactionActive121() || IsAutoHealTransactionActive121()) return;
-
-    if (env->PushLocalFrame(48) < 0) return;
-    jobject player = env->GetObjectField(g_mcInstance, g_playerField_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); player = nullptr; }
-    if (!player) { env->PopLocalFrame(nullptr); return; }
-
-    int selectedTick = 0;
-    if (!ReadAutoRodPlayerTick121(env, player, &selectedTick)) {
-        LogThrowPotModernRateLimited("Entity tick mapping unavailable");
-        env->PopLocalFrame(nullptr);
-        return;
-    }
-
-    if (!EnsureAutoRodModernMappings(env, player, false) || !EnsureRefillItemMappings121(env)) {
-        LogThrowPotModernRateLimited("throwpot item mappings unavailable");
-        env->PopLocalFrame(nullptr);
-        return;
-    }
-
-    if (!g_autoRodGetInventory121 || !g_autoRodSelectedSlotField121 ||
-        !g_autoRodInventoryGetItem121 || !g_autoRodItemStackGetItem121) {
-        LogThrowPotModernRateLimited("throwpot inventory/item mappings unavailable");
-        env->PopLocalFrame(nullptr);
-        return;
-    }
-
-    jobject inventory = env->CallObjectMethod(player, g_autoRodGetInventory121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); inventory = nullptr; }
-    if (!inventory) { env->PopLocalFrame(nullptr); return; }
-
-    const int originalSlot = env->GetIntField(inventory, g_autoRodSelectedSlotField121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); env->PopLocalFrame(nullptr); return; }
-
-    bool potSlots[autorod::kHotbarSlots] = {};
-    for (int slot = 0; slot < autorod::kHotbarSlots; ++slot) {
-        jobject stack = env->CallObjectMethod(inventory, g_autoRodInventoryGetItem121, slot);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); stack = nullptr; }
-        if (!stack) continue;
-        jobject item = env->CallObjectMethod(stack, g_autoRodItemStackGetItem121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); item = nullptr; }
-        // Only healing splash potions: drinkable potions would be consumed
-        // instead of thrown, and non-healing effects are never worth throwing.
-        potSlots[slot] = item && g_refillSplashPotionField_121 &&
-            IsRefillHealingStackSplashOnly121(env, stack, item);
-        if (item) env->DeleteLocalRef(item);
-        env->DeleteLocalRef(stack);
-    }
-
-    const int targetSlot = throwpot::SelectPotSlot(potSlots);
-    if (targetSlot == autorod::kInvalidSlot) {
-        LogThrowPotModernRateLimited("no healing splash potion in hotbar");
-        env->PopLocalFrame(nullptr);
-        return;
-    }
-
-    g_throwPotTransaction121.phase = THROW_POT_TRANSACTION_SELECTED_121;
-    g_throwPotTransaction121.originalSlot = originalSlot;
-    g_throwPotTransaction121.targetSlot = targetSlot;
-    g_throwPotTransaction121.phaseStartTick = selectedTick;
-    g_throwPotTransaction121.startedMs = GetTickCount();
-    g_throwPotTransaction121.suppressUse = false;
-
-    env->SetIntField(inventory, g_autoRodSelectedSlotField121, targetSlot);
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-        ClearThrowPotTransactionLocked121();
-        LogThrowPotModernRateLimited("target selection failed");
-        env->PopLocalFrame(nullptr);
-        return;
-    }
-
-    // Vanilla observes the selected field on its next tick and sends the held-item
-    // change in normal packet order before the synthetic use input is issued.
-    env->PopLocalFrame(nullptr);
-}
-
-// ===== AutoHeal (modern) =====
-
-static bool EnsureAutoHealHealthMapping121(JNIEnv* env, jobject player) {
-    if (g_autoHealGetHealthMethod121) return true;
-    jclass leCls = nullptr;
-    const char* leNames[] = {
-        "net.minecraft.class_1309",
-        "net.minecraft.world.entity.LivingEntity",
-        nullptr
-    };
-    for (int i = 0; leNames[i] && !leCls; i++) {
-        leCls = LoadClassWithLoader(env, g_gameClassLoader, leNames[i]);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); leCls = nullptr; }
-    }
-    if (!leCls) return false;
-    const char* names[] = { "getHealth", "method_6032", nullptr };
-    for (int ni = 0; names[ni] && !g_autoHealGetHealthMethod121; ni++) {
-        g_autoHealGetHealthMethod121 = env->GetMethodID(leCls, names[ni], "()F");
-        if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoHealGetHealthMethod121 = nullptr; }
-    }
-    env->DeleteLocalRef(leCls);
-    return g_autoHealGetHealthMethod121 != nullptr;
-}
-
-static void ExecuteAutoHealModern(JNIEnv* env) {
-    LockGuard transactionLock(g_autoHealTransactionMutex121);
-
-    if (g_autoHealTransaction121.phase != AUTO_HEAL_TRANSACTION_IDLE_121) {
-        Config cfg;
-        { LockGuard lk(g_configMutex); cfg = g_config; }
-        bool guiOpen = false;
-        bool inWorld = false;
-        { LockGuard lk(g_jniStateMtx); guiOpen = g_jniGuiOpen; inWorld = g_jniInWorld; }
-
-        if (!g_stateJniReady || !g_mcInstance || !g_playerField_121) {
-            ClearAutoHealTransactionLocked121();
-            return;
-        }
-
-        if (env->PushLocalFrame(24) < 0) return;
-        jobject player = env->GetObjectField(g_mcInstance, g_playerField_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); player = nullptr; }
-        if (!player) {
-            env->PopLocalFrame(nullptr);
-            ClearAutoHealTransactionLocked121();
-            return;
-        }
-
-        int currentTick = 0;
-        if (!ReadAutoRodPlayerTick121(env, player, &currentTick) ||
-            !EnsureAutoRodModernMappings(env, player, false)) {
-            env->PopLocalFrame(nullptr);
-            return;
-        }
-
-        if (!g_autoRodGetInventory121 || !g_autoRodSelectedSlotField121) {
-            env->PopLocalFrame(nullptr);
-            return;
-        }
-
-        jobject inventory = env->CallObjectMethod(player, g_autoRodGetInventory121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); inventory = nullptr; }
-        if (!inventory) {
-            env->PopLocalFrame(nullptr);
-            return;
-        }
-
-        const bool focusValid = g_hwnd && GetForegroundWindow() == g_hwnd;
-        int currentSlot = env->GetIntField(inventory, g_autoRodSelectedSlotField121);
-        if (env->ExceptionCheck()) {
-            env->ExceptionClear();
-            currentSlot = autorod::kInvalidSlot;
-        }
-        if (!cfg.autoHealEnabled || !inWorld || guiOpen ||
-            IsWorldTransitionActive() || !focusValid ||
-            (g_autoHealTransaction121.phase == AUTO_HEAL_TRANSACTION_SELECTED_121 &&
-             currentSlot != g_autoHealTransaction121.targetSlot)) {
-            g_autoHealTransaction121.suppressUse = true;
-        }
-        const bool timedOut = GetTickCount() - g_autoHealTransaction121.startedMs >=
-            kAutoHealTransactionSafetyTimeoutMs121;
-        if (timedOut) {
-            g_autoHealTransaction121.suppressUse = true;
-        }
-
-        auto restoreOriginal = [&]() -> bool {
-            env->SetIntField(inventory, g_autoRodSelectedSlotField121,
-                g_autoHealTransaction121.originalSlot);
-            const bool ok = !env->ExceptionCheck();
-            if (env->ExceptionCheck()) env->ExceptionClear();
-            return ok;
-        };
-
-        if (g_autoHealTransaction121.phase == AUTO_HEAL_TRANSACTION_SELECTED_121 &&
-            (timedOut || throwpot::HasElapsedTicks(
-                currentTick, g_autoHealTransaction121.phaseStartTick,
-                autorod::kSelectToUseTicks))) {
-            if (g_autoHealTransaction121.suppressUse || timedOut) {
-                if (restoreOriginal()) {
-                    g_autoHealTransaction121.phase = AUTO_HEAL_TRANSACTION_RESTORING_121;
-                    g_autoHealTransaction121.phaseStartTick = currentTick;
-                } else if (timedOut) {
-                    ClearAutoHealTransactionLocked121();
-                }
-            } else {
-                g_autoHealTransaction121.phase = AUTO_HEAL_TRANSACTION_USED_121;
-                g_autoHealTransaction121.phaseStartTick = currentTick;
-                if (!SendThrowPotUseInput121())
-                    LogThrowPotModernRateLimited("AutoHeal right-click input failed");
-            }
-        } else if (g_autoHealTransaction121.phase == AUTO_HEAL_TRANSACTION_USED_121 &&
-                   (timedOut || throwpot::HasElapsedTicks(
-                       currentTick, g_autoHealTransaction121.phaseStartTick,
-                       throwpot::kUseToRestoreTicks))) {
-            if (restoreOriginal()) {
-                g_autoHealTransaction121.phase = AUTO_HEAL_TRANSACTION_RESTORING_121;
-                g_autoHealTransaction121.phaseStartTick = currentTick;
-            } else if (timedOut) {
-                ClearAutoHealTransactionLocked121();
-            }
-        } else if (g_autoHealTransaction121.phase == AUTO_HEAL_TRANSACTION_RESTORING_121 &&
-                   (timedOut || throwpot::HasElapsedTicks(
-                       currentTick, g_autoHealTransaction121.phaseStartTick,
-                       autorod::kRestoreSettleTicks))) {
-            ClearAutoHealTransactionLocked121();
-        }
-
-        env->PopLocalFrame(nullptr);
-        return;
-    }
-
-    Config cfg;
-    { LockGuard lk(g_configMutex); cfg = g_config; }
-    bool guiOpen = false;
-    bool inWorld = false;
-    { LockGuard lk(g_jniStateMtx); guiOpen = g_jniGuiOpen; inWorld = g_jniInWorld; }
-    if (!cfg.autoHealEnabled || !g_stateJniReady || !inWorld || guiOpen ||
-        IsWorldTransitionActive() || !g_mcInstance || !g_playerField_121 ||
-        !g_hwnd || GetForegroundWindow() != g_hwnd) return;
-
-    // One hotbar owner at a time: yield to Auto Rod / Throwpot transactions.
-    if (IsAutoRodTransactionActive121() || IsThrowPotTransactionActive121()) return;
-
-    if (GetTickCount() - g_autoHealLastHealMs121 < static_cast<DWORD>(cfg.autoHealDelayMs)) return;
-
-    // Only heal while already looking steeply down so the splash lands at the
-    // player's feet, never toward an opponent. No silent rotation is applied.
-    {
-        BgCamState camState;
-        { LockGuard lk(g_bgCamMutex); camState = g_bgCamState; }
-        if (!camState.camFound || !throwpot::IsLookingSteeplyDown(camState.pitch)) return;
-    }
-
-    if (env->PushLocalFrame(48) < 0) return;
-    jobject player = env->GetObjectField(g_mcInstance, g_playerField_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); player = nullptr; }
-    if (!player) { env->PopLocalFrame(nullptr); return; }
-
-    int selectedTick = 0;
-    if (!ReadAutoRodPlayerTick121(env, player, &selectedTick)) {
-        env->PopLocalFrame(nullptr);
-        return;
-    }
-
-    if (!EnsureAutoRodModernMappings(env, player, false) || !EnsureRefillItemMappings121(env) ||
-        !EnsureAutoHealHealthMapping121(env, player)) {
-        env->PopLocalFrame(nullptr);
-        return;
-    }
-
-    if (!g_autoRodGetInventory121 || !g_autoRodSelectedSlotField121 ||
-        !g_autoRodInventoryGetItem121 || !g_autoRodItemStackGetItem121) {
-        env->PopLocalFrame(nullptr);
-        return;
-    }
-
-    const float health = env->CallFloatMethod(player, g_autoHealGetHealthMethod121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); env->PopLocalFrame(nullptr); return; }
-    if (!(health > 0.0f) || health > static_cast<float>(cfg.autoHealHealth)) {
-        env->PopLocalFrame(nullptr);
-        return;
-    }
-
-    jobject inventory = env->CallObjectMethod(player, g_autoRodGetInventory121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); inventory = nullptr; }
-    if (!inventory) { env->PopLocalFrame(nullptr); return; }
-
-    const int originalSlot = env->GetIntField(inventory, g_autoRodSelectedSlotField121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); env->PopLocalFrame(nullptr); return; }
-
-    bool potSlots[autorod::kHotbarSlots] = {};
-    for (int slot = 0; slot < autorod::kHotbarSlots; ++slot) {
-        jobject stack = env->CallObjectMethod(inventory, g_autoRodInventoryGetItem121, slot);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); stack = nullptr; }
-        if (!stack) continue;
-        jobject item = env->CallObjectMethod(stack, g_autoRodItemStackGetItem121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); item = nullptr; }
-        potSlots[slot] = item && g_refillSplashPotionField_121 &&
-            IsRefillHealingStackSplashOnly121(env, stack, item);
-        if (item) env->DeleteLocalRef(item);
-        env->DeleteLocalRef(stack);
-    }
-
-    const int targetSlot = throwpot::SelectPotSlot(potSlots);
-    if (targetSlot == autorod::kInvalidSlot) {
-        env->PopLocalFrame(nullptr);
-        return;
-    }
-
-    g_autoHealLastHealMs121 = GetTickCount();
-    g_autoHealTransaction121.phase = AUTO_HEAL_TRANSACTION_SELECTED_121;
-    g_autoHealTransaction121.originalSlot = originalSlot;
-    g_autoHealTransaction121.targetSlot = targetSlot;
-    g_autoHealTransaction121.phaseStartTick = selectedTick;
-    g_autoHealTransaction121.startedMs = GetTickCount();
-    g_autoHealTransaction121.suppressUse = false;
-
-    env->SetIntField(inventory, g_autoRodSelectedSlotField121, targetSlot);
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-        ClearAutoHealTransactionLocked121();
-        env->PopLocalFrame(nullptr);
-        return;
-    }
-
-    env->PopLocalFrame(nullptr);
-}
-
-static autotool::AutoToolState g_autoToolState121;
-static jmethodID g_autoToolDestroySpeedMethod121 = nullptr;
-static jmethodID g_autoToolWorldGetBlockState121 = nullptr;
-static jmethodID g_autoToolBlockHitGetPosMethod121 = nullptr;
-static jfieldID  g_autoToolBlockHitPosField121 = nullptr;
-static jmethodID g_autoToolBlockHitGetDir121 = nullptr;
-static jfieldID  g_autoToolBlockHitDirField121 = nullptr;
-static jmethodID g_autoToolPlayerIsSneaking121 = nullptr;
-static jmethodID g_autoToolItemStackGetItem121 = nullptr;
-static jmethodID g_autoToolItemStackIsEmpty121 = nullptr;
-static jfieldID  g_autoToolCarriedIndexField121 = nullptr;
-static jclass    g_autoToolSwordItemClass121 = nullptr;
-static jclass    g_autoToolAxeItemClass121 = nullptr;
-static jclass    g_autoToolPickaxeItemClass121 = nullptr;
-static jclass    g_autoToolShovelItemClass121 = nullptr;
-static jclass    g_autoToolHoeItemClass121 = nullptr;
-static jclass    g_autoToolShearsItemClass121 = nullptr;
-static jclass    g_autoToolMaceItemClass121 = nullptr;
-static jclass    g_autoToolChestBlockClass121 = nullptr;
-static jclass    g_autoToolEnderChestBlockClass121 = nullptr;
-static jclass    g_autoToolTrappedChestBlockClass121 = nullptr;
-
-static void ResetAutoToolModernCaches(JNIEnv* env) {
-    g_autoToolState121.Reset();
-    g_autoToolDestroySpeedMethod121 = nullptr;
-    g_autoToolWorldGetBlockState121 = nullptr;
-    g_autoToolBlockHitGetPosMethod121 = nullptr;
-    g_autoToolBlockHitPosField121 = nullptr;
-    g_autoToolBlockHitGetDir121 = nullptr;
-    g_autoToolBlockHitDirField121 = nullptr;
-    g_autoToolPlayerIsSneaking121 = nullptr;
-    g_autoToolItemStackGetItem121 = nullptr;
-    g_autoToolItemStackIsEmpty121 = nullptr;
-    g_autoToolCarriedIndexField121 = nullptr;
-    if (env) {
-        if (g_autoToolSwordItemClass121) { env->DeleteGlobalRef(g_autoToolSwordItemClass121); g_autoToolSwordItemClass121 = nullptr; }
-        if (g_autoToolAxeItemClass121) { env->DeleteGlobalRef(g_autoToolAxeItemClass121); g_autoToolAxeItemClass121 = nullptr; }
-        if (g_autoToolPickaxeItemClass121) { env->DeleteGlobalRef(g_autoToolPickaxeItemClass121); g_autoToolPickaxeItemClass121 = nullptr; }
-        if (g_autoToolShovelItemClass121) { env->DeleteGlobalRef(g_autoToolShovelItemClass121); g_autoToolShovelItemClass121 = nullptr; }
-        if (g_autoToolHoeItemClass121) { env->DeleteGlobalRef(g_autoToolHoeItemClass121); g_autoToolHoeItemClass121 = nullptr; }
-        if (g_autoToolShearsItemClass121) { env->DeleteGlobalRef(g_autoToolShearsItemClass121); g_autoToolShearsItemClass121 = nullptr; }
-        if (g_autoToolMaceItemClass121) { env->DeleteGlobalRef(g_autoToolMaceItemClass121); g_autoToolMaceItemClass121 = nullptr; }
-        if (g_autoToolChestBlockClass121) { env->DeleteGlobalRef(g_autoToolChestBlockClass121); g_autoToolChestBlockClass121 = nullptr; }
-        if (g_autoToolEnderChestBlockClass121) { env->DeleteGlobalRef(g_autoToolEnderChestBlockClass121); g_autoToolEnderChestBlockClass121 = nullptr; }
-        if (g_autoToolTrappedChestBlockClass121) { env->DeleteGlobalRef(g_autoToolTrappedChestBlockClass121); g_autoToolTrappedChestBlockClass121 = nullptr; }
-    }
-}
-
-static bool EnsureAutoToolModernMappings(JNIEnv* env, jobject player) {
-    if (!env || !player || !g_mcInstance) return false;
-
-    jclass playerCls = env->GetObjectClass(player);
-    jclass mcCls = env->GetObjectClass(g_mcInstance);
-    if (!playerCls || !mcCls) {
-        if (playerCls) env->DeleteLocalRef(playerCls);
-        if (mcCls) env->DeleteLocalRef(mcCls);
-        return false;
-    }
-
-    if (!g_autoRodGetInventory121) {
-        const char* names[] = { "method_31548", "getInventory", "m_150109_", nullptr };
-        const char* sigs[] = {
-            "()Lnet/minecraft/class_1661;",
-            "()Lnet/minecraft/world/entity/player/Inventory;",
-            "()Lnet/minecraft/entity/player/PlayerInventory;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_autoRodGetInventory121; ++ni) {
-            for (int si = 0; sigs[si] && !g_autoRodGetInventory121; ++si) {
-                g_autoRodGetInventory121 = env->GetMethodID(playerCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodGetInventory121 = nullptr; }
-            }
-        }
-    }
-
-    jobject inventory = nullptr;
-    if (g_autoRodGetInventory121) {
-        inventory = env->CallObjectMethod(player, g_autoRodGetInventory121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); inventory = nullptr; }
-    }
-    if (!inventory) {
-        static jfieldID s_playerInvFld = nullptr;
-        if (!s_playerInvFld) {
-            const char* fNames[] = { "field_7514", "inventory", "f_36095_", nullptr };
-            const char* fSigs[] = {
-                "Lnet/minecraft/class_1661;",
-                "Lnet/minecraft/world/entity/player/Inventory;",
-                "Lnet/minecraft/entity/player/PlayerInventory;",
-                nullptr
-            };
-            for (int ni = 0; fNames[ni] && !s_playerInvFld; ++ni) {
-                for (int si = 0; fSigs[si] && !s_playerInvFld; ++si) {
-                    s_playerInvFld = env->GetFieldID(playerCls, fNames[ni], fSigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); s_playerInvFld = nullptr; }
-                }
-            }
-        }
-        if (s_playerInvFld) {
-            inventory = env->GetObjectField(player, s_playerInvFld);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); inventory = nullptr; }
-        }
-    }
-
-    if (inventory) {
-        jclass invCls = env->GetObjectClass(inventory);
-        if (invCls) {
-            if (!g_autoRodSelectedSlotField121) {
-                const char* names[] = { "field_7545", "selected", "selectedSlot", "f_35977_", nullptr };
-                for (int i = 0; names[i] && !g_autoRodSelectedSlotField121; ++i) {
-                    g_autoRodSelectedSlotField121 = env->GetFieldID(invCls, names[i], "I");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodSelectedSlotField121 = nullptr; }
-                }
-            }
-            if (!g_autoRodInventoryGetItem121) {
-                const char* names[] = { "method_5438", "getItem", "getStack", "m_8020_", "getStackInSlot", nullptr };
-                const char* sigs[] = {
-                    "(I)Lnet/minecraft/class_1799;",
-                    "(I)Lnet/minecraft/world/item/ItemStack;",
-                    "(I)Lnet/minecraft/item/ItemStack;",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_autoRodInventoryGetItem121; ++ni) {
-                    for (int si = 0; sigs[si] && !g_autoRodInventoryGetItem121; ++si) {
-                        g_autoRodInventoryGetItem121 = env->GetMethodID(invCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodInventoryGetItem121 = nullptr; }
-                    }
-                }
-            }
+            lc::EnsureFieldID(env, invCls, &g_autoRodSelectedSlotField121, {"field_7545", "selected", "selectedSlot", "f_35977_"}, "I");
+            lc::EnsureMethodIDAnySig(env, invCls, &g_autoRodInventoryGetItem121,
+                {"method_5438", "getItem", "getStack", "m_8020_", "getStackInSlot"}, {"(I)Lnet/minecraft/class_1799;", "(I)Lnet/minecraft/world/item/ItemStack;", "(I)Lnet/minecraft/item/ItemStack;"});
             env->DeleteLocalRef(invCls);
         }
         env->DeleteLocalRef(inventory);
     }
 
-    if (!g_crosshairTargetField_121) {
-        EnsureCrosshairTargetField(env, mcCls);
-    }
-
-    if (!g_autoRodGameModeField121) {
-        const char* names[] = { "field_1761", "gameMode", "f_91072_", nullptr };
-        const char* sigs[] = {
-            "Lnet/minecraft/class_636;",
-            "Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;",
-            "Lnet/minecraft/client/network/ClientPlayerInteractionManager;",
-            nullptr
-        };
-        for (int ni = 0; names[ni] && !g_autoRodGameModeField121; ++ni) {
-            for (int si = 0; sigs[si] && !g_autoRodGameModeField121; ++si) {
-                g_autoRodGameModeField121 = env->GetFieldID(mcCls, names[ni], sigs[si]);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoRodGameModeField121 = nullptr; }
-            }
-        }
-    }
-
-    if (!g_autoToolWorldGetBlockState121 && g_worldField_121) {
-        jobject world = env->GetObjectField(g_mcInstance, g_worldField_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); world = nullptr; }
-        if (world) {
-            jclass worldCls = env->GetObjectClass(world);
-            if (worldCls) {
-                const char* names[] = { "getBlockState", "method_8320", "m_8055_", nullptr };
-                const char* sigs[] = {
-                    "(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;",
-                    "(Lnet/minecraft/class_2338;)Lnet/minecraft/class_2680;",
-                    "(Lnet/minecraft/util/math/BlockPos;)Lnet/minecraft/block/BlockState;",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_autoToolWorldGetBlockState121; ++ni) {
-                    for (int si = 0; sigs[si] && !g_autoToolWorldGetBlockState121; ++si) {
-                        g_autoToolWorldGetBlockState121 = env->GetMethodID(worldCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoToolWorldGetBlockState121 = nullptr; }
-                    }
-                }
-                env->DeleteLocalRef(worldCls);
-            }
-            env->DeleteLocalRef(world);
-        }
-    }
-
-    EnsureChestStateDetectionCaches(env, nullptr);
-
-    if (!g_autoToolChestBlockClass121) {
-        const char* chestClasses[] = {
-            "net.minecraft.class_2281",
-            "net.minecraft.world.level.block.ChestBlock",
-            "net.minecraft.block.ChestBlock",
-            nullptr
-        };
-        jclass c = LoadAutoRodClass121(env, chestClasses);
-        if (c) {
-            g_autoToolChestBlockClass121 = (jclass)env->NewGlobalRef(c);
-            env->DeleteLocalRef(c);
-        }
-    }
-
-    if (!g_autoToolEnderChestBlockClass121) {
-        const char* enderChestClasses[] = {
-            "net.minecraft.class_2336",
-            "net.minecraft.world.level.block.EnderChestBlock",
-            "net.minecraft.block.EnderChestBlock",
-            nullptr
-        };
-        jclass c = LoadAutoRodClass121(env, enderChestClasses);
-        if (c) {
-            g_autoToolEnderChestBlockClass121 = (jclass)env->NewGlobalRef(c);
-            env->DeleteLocalRef(c);
-        }
-    }
-
-    if (!g_autoToolTrappedChestBlockClass121) {
-        const char* trappedChestClasses[] = {
-            "net.minecraft.class_2527",
-            "net.minecraft.world.level.block.TrappedChestBlock",
-            "net.minecraft.block.TrappedChestBlock",
-            nullptr
-        };
-        jclass c = LoadAutoRodClass121(env, trappedChestClasses);
-        if (c) {
-            g_autoToolTrappedChestBlockClass121 = (jclass)env->NewGlobalRef(c);
-            env->DeleteLocalRef(c);
-        }
-    }
-
-    if (!g_autoToolDestroySpeedMethod121 || !g_autoToolItemStackGetItem121 || !g_autoToolItemStackIsEmpty121) {
-        const char* stackClasses[] = {
-            "net.minecraft.class_1799",
-            "net.minecraft.world.item.ItemStack",
-            "net.minecraft.item.ItemStack",
-            nullptr
-        };
-        jclass stackCls = LoadAutoRodClass121(env, stackClasses);
-        if (stackCls) {
-            if (!g_autoToolDestroySpeedMethod121) {
-                const char* names[] = { "getMiningSpeedMultiplier", "method_7924", "getDestroySpeed", "m_41671_", nullptr };
-                const char* sigs[] = {
-                    "(Lnet/minecraft/class_2680;)F",
-                    "(Lnet/minecraft/world/level/block/state/BlockState;)F",
-                    "(Lnet/minecraft/block/BlockState;)F",
-                    "(Lnet/minecraft/block/state/IBlockState;)F",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_autoToolDestroySpeedMethod121; ++ni) {
-                    for (int si = 0; sigs[si] && !g_autoToolDestroySpeedMethod121; ++si) {
-                        g_autoToolDestroySpeedMethod121 = env->GetMethodID(stackCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoToolDestroySpeedMethod121 = nullptr; }
-                    }
-                }
-            }
-            if (!g_autoToolItemStackGetItem121) {
-                const char* names[] = { "method_7909", "getItem", "m_41720_", nullptr };
-                const char* sigs[] = {
-                    "()Lnet/minecraft/class_1792;",
-                    "()Lnet/minecraft/world/item/Item;",
-                    "()Lnet/minecraft/item/Item;",
-                    nullptr
-                };
-                for (int ni = 0; names[ni] && !g_autoToolItemStackGetItem121; ++ni) {
-                    for (int si = 0; sigs[si] && !g_autoToolItemStackGetItem121; ++si) {
-                        g_autoToolItemStackGetItem121 = env->GetMethodID(stackCls, names[ni], sigs[si]);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoToolItemStackGetItem121 = nullptr; }
-                    }
-                }
-            }
-            if (!g_autoToolItemStackIsEmpty121) {
-                const char* names[] = { "isEmpty", "method_7960", "m_41619_", nullptr };
-                for (int ni = 0; names[ni] && !g_autoToolItemStackIsEmpty121; ++ni) {
-                    g_autoToolItemStackIsEmpty121 = env->GetMethodID(stackCls, names[ni], "()Z");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoToolItemStackIsEmpty121 = nullptr; }
-                }
-            }
-            env->DeleteLocalRef(stackCls);
-        }
-    }
-
-    if (!g_autoToolSwordItemClass121) {
-        const char* swordClasses[] = {
-            "net.minecraft.class_1829",
-            "net.minecraft.world.item.SwordItem",
-            "net.minecraft.item.SwordItem",
-            nullptr
-        };
-        jclass swordCls = LoadAutoRodClass121(env, swordClasses);
-        if (swordCls) {
-            g_autoToolSwordItemClass121 = (jclass)env->NewGlobalRef(swordCls);
-            env->DeleteLocalRef(swordCls);
-        }
-    }
-
-    if (!g_autoToolAxeItemClass121) {
-        const char* axeClasses[] = {
-            "net.minecraft.class_1743",
-            "net.minecraft.world.item.AxeItem",
-            "net.minecraft.item.AxeItem",
-            nullptr
-        };
-        jclass axeCls = LoadAutoRodClass121(env, axeClasses);
-        if (axeCls) {
-            g_autoToolAxeItemClass121 = (jclass)env->NewGlobalRef(axeCls);
-            env->DeleteLocalRef(axeCls);
-        }
-    }
-
-    if (!g_autoToolPickaxeItemClass121) {
-        const char* pickaxeClasses[] = {
-            "net.minecraft.class_1810",
-            "net.minecraft.world.item.PickaxeItem",
-            "net.minecraft.item.PickaxeItem",
-            nullptr
-        };
-        jclass pickCls = LoadAutoRodClass121(env, pickaxeClasses);
-        if (pickCls) {
-            g_autoToolPickaxeItemClass121 = (jclass)env->NewGlobalRef(pickCls);
-            env->DeleteLocalRef(pickCls);
-        }
-    }
-
-    if (!g_autoToolShovelItemClass121) {
-        const char* shovelClasses[] = {
-            "net.minecraft.class_1821",
-            "net.minecraft.world.item.ShovelItem",
-            "net.minecraft.item.ShovelItem",
-            nullptr
-        };
-        jclass shvCls = LoadAutoRodClass121(env, shovelClasses);
-        if (shvCls) {
-            g_autoToolShovelItemClass121 = (jclass)env->NewGlobalRef(shvCls);
-            env->DeleteLocalRef(shvCls);
-        }
-    }
-
-    if (!g_autoToolHoeItemClass121) {
-        const char* hoeClasses[] = {
-            "net.minecraft.class_1794",
-            "net.minecraft.world.item.HoeItem",
-            "net.minecraft.item.HoeItem",
-            nullptr
-        };
-        jclass hoeCls = LoadAutoRodClass121(env, hoeClasses);
-        if (hoeCls) {
-            g_autoToolHoeItemClass121 = (jclass)env->NewGlobalRef(hoeCls);
-            env->DeleteLocalRef(hoeCls);
-        }
-    }
-
-    if (!g_autoToolShearsItemClass121) {
-        const char* shearsClasses[] = {
-            "net.minecraft.class_1820",
-            "net.minecraft.world.item.ShearsItem",
-            "net.minecraft.item.ShearsItem",
-            nullptr
-        };
-        jclass shsCls = LoadAutoRodClass121(env, shearsClasses);
-        if (shsCls) {
-            g_autoToolShearsItemClass121 = (jclass)env->NewGlobalRef(shsCls);
-            env->DeleteLocalRef(shsCls);
-        }
-    }
-
-    if (!g_autoToolMaceItemClass121) {
-        const char* maceClasses[] = {
-            "net.minecraft.class_9362",
-            "net.minecraft.world.item.MaceItem",
-            "net.minecraft.item.MaceItem",
-            nullptr
-        };
-        jclass maceCls = LoadAutoRodClass121(env, maceClasses);
-        if (maceCls) {
-            g_autoToolMaceItemClass121 = (jclass)env->NewGlobalRef(maceCls);
-            env->DeleteLocalRef(maceCls);
-        }
-    }
-
-    if (!g_autoToolPlayerIsSneaking121) {
-        const char* names[] = { "isShiftKeyDown", "isSneaking", "isCrouching", "method_5715", "method_18276", "m_6144_", "m_6047_", nullptr };
-        for (int ni = 0; names[ni] && !g_autoToolPlayerIsSneaking121; ++ni) {
-            g_autoToolPlayerIsSneaking121 = env->GetMethodID(playerCls, names[ni], "()Z");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoToolPlayerIsSneaking121 = nullptr; }
-        }
-    }
-
-    if (g_autoRodGameModeField121 && !g_autoToolCarriedIndexField121) {
-        jobject gm = env->GetObjectField(g_mcInstance, g_autoRodGameModeField121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); gm = nullptr; }
-        if (gm) {
-            jclass gmCls = env->GetObjectClass(gm);
-            if (gmCls) {
-                const char* names[] = { "field_3712", "carriedIndex", "f_105200_", nullptr };
-                for (int i = 0; names[i] && !g_autoToolCarriedIndexField121; ++i) {
-                    g_autoToolCarriedIndexField121 = env->GetFieldID(gmCls, names[i], "I");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoToolCarriedIndexField121 = nullptr; }
-                }
-                env->DeleteLocalRef(gmCls);
-            }
-            env->DeleteLocalRef(gm);
-        }
-    }
-
     env->DeleteLocalRef(playerCls);
-    env->DeleteLocalRef(mcCls);
-    return g_autoRodSelectedSlotField121 != nullptr && g_autoRodInventoryGetItem121 != nullptr;
+    return g_autoRodGetInventory121 && g_autoRodSelectedSlotField121 &&
+        g_autoRodPlayerTickCountField121 &&
+        g_autoRodInventoryGetItem121;
 }
 
-static bool IsAutoToolChestBlockModern(JNIEnv* env, jobject block) {
-    if (!env || !block) return false;
-    if (g_autoToolChestBlockClass121 && env->IsInstanceOf(block, g_autoToolChestBlockClass121)) return true;
-    if (g_autoToolEnderChestBlockClass121 && env->IsInstanceOf(block, g_autoToolEnderChestBlockClass121)) return true;
-    if (g_autoToolTrappedChestBlockClass121 && env->IsInstanceOf(block, g_autoToolTrappedChestBlockClass121)) return true;
-
-    if (g_blockGetTranslationKey_121) {
-        jstring jKey = (jstring)env->CallObjectMethod(block, g_blockGetTranslationKey_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); jKey = nullptr; }
-        if (jKey) {
-            const char* c = env->GetStringUTFChars(jKey, nullptr);
-            std::string key = c ? c : "";
-            if (c) env->ReleaseStringUTFChars(jKey, c);
-            env->DeleteLocalRef(jKey);
-            std::string norm = lc::BlockEspNormalizeId(key);
-            if (norm.find("chest") != std::string::npos) return true;
-        }
-    }
-    return false;
-}
-
-static void ApplyAutoToolSlotModern(JNIEnv* env, jobject inventory, int targetSlot) {
-    if (!env || !inventory || !g_autoRodSelectedSlotField121) return;
-    env->SetIntField(inventory, g_autoRodSelectedSlotField121, targetSlot);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
-
-    // Invalidate MultiPlayerGameMode carriedIndex if present so client emits carried-item change in vanilla order
-    if (g_autoRodGameModeField121 && g_mcInstance) {
-        jobject gm = env->GetObjectField(g_mcInstance, g_autoRodGameModeField121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); gm = nullptr; }
-        if (gm) {
-            if (g_autoToolCarriedIndexField121) {
-                env->SetIntField(gm, g_autoToolCarriedIndexField121, -1);
-                if (env->ExceptionCheck()) env->ExceptionClear();
-            }
-            env->DeleteLocalRef(gm);
-        }
-    }
-}
-
-static bool IsAutoRodTransactionActive121() {
-    LockGuard transactionLock(g_autoRodTransactionMutex121);
-    return g_autoRodTransaction121.phase != AUTO_ROD_TRANSACTION_IDLE_121;
-}
-
-static void UpdateAutoToolModern(JNIEnv* env, const Config& cfg) {
-    if (!cfg.autoToolEnabled) {
-        g_autoToolState121.Reset();
-        return;
-    }
-
-    if (!g_mcInstance || !g_playerField_121) {
-        return;
-    }
-
-    if (IsAutoRodTransactionActive121() || IsThrowPotTransactionActive121() ||
-        IsAutoHealTransactionActive121()) {
-        return;
-    }
-
-    bool inWorld = false;
-    bool guiOpen = false;
-    bool breakingBlock = false;
-    bool lookingAtEntity = false;
-    {
-        LockGuard lk(g_jniStateMtx);
-        inWorld = g_jniInWorld;
-        guiOpen = g_jniGuiOpen;
-        breakingBlock = g_jniBreakingBlock;
-        lookingAtEntity = g_jniLookingAtEntity;
-    }
-
-    if (!inWorld || guiOpen) {
-        return;
-    }
-
-    if (env->PushLocalFrame(32) < 0) return;
-
+static bool HasLocalPlayer121(JNIEnv* env) {
+    if (!env || !g_mcInstance || !g_playerField_121) return false;
     jobject player = env->GetObjectField(g_mcInstance, g_playerField_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); player = nullptr; }
-    if (!player || !EnsureAutoToolModernMappings(env, player)) {
-        env->PopLocalFrame(nullptr);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        if (player) env->DeleteLocalRef(player);
+        return false;
+    }
+    const bool alive = player != nullptr;
+    if (player) env->DeleteLocalRef(player);
+    return alive;
+}
+
+static void TickAutoRodModule121(JNIEnv* env) {
+    Config cfg;
+    { LockGuard lk(g_configMutex); cfg = g_config; }
+    if (!env || !g_stateJniReady || !g_mcInstance || !g_playerField_121 ||
+        !HasLocalPlayer121(env)) {
+        g_autoRodModule.clearState(g_bridgeContext);
         return;
     }
+    lc::game::RuntimeFlags flags = ReadFastPollFlags121();
+    lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+    g_autoRodModule.observeWorld(g_bridgeContext, view);
+    const bool freecamBlocks = freecam_jvmti::BlocksInteraction();
+    if (!freecamBlocks) {
+        lc::game::ResolveSharedRodPotTrigger(
+            g_bridgeContext, view, cfg, g_autoRodModule, g_throwPotModule);
+    }
+    lc::game::AutoRodBusy busy;
+    busy.blockIn = g_blockInModule.active() || g_clutchModule.active() || freecamBlocks;
+    busy.throwPot = IsThrowPotTransactionActive121();
+    busy.autoHeal = IsAutoHealTransactionActive121();
+    busy.anchorAura = lc::game::AnchorAuraBusy121();
+    busy.combat = lc::game::AutoCrystalPlacePending121();
+    {
+        LockGuard lk(g_killAuraRenderMutex_121);
+        busy.combat = busy.combat || g_killAuraRenderSnapshot_121.blocking;
+    }
+    g_autoRodModule.tick(g_bridgeContext, view, cfg, busy);
+}
 
-    jobject inventory = nullptr;
-    if (g_autoRodGetInventory121) {
-        inventory = env->CallObjectMethod(player, g_autoRodGetInventory121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); inventory = nullptr; }
-    }
-    if (!inventory) {
-        jclass pCls = env->GetObjectClass(player);
-        if (pCls) {
-            const char* fNames[] = { "field_7514", "inventory", "f_36095_", nullptr };
-            const char* fSigs[] = {
-                "Lnet/minecraft/class_1661;",
-                "Lnet/minecraft/world/entity/player/Inventory;",
-                "Lnet/minecraft/entity/player/PlayerInventory;",
-                nullptr
-            };
-            for (int ni = 0; fNames[ni] && !inventory; ++ni) {
-                for (int si = 0; fSigs[si] && !inventory; ++si) {
-                    jfieldID fid = env->GetFieldID(pCls, fNames[ni], fSigs[si]);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); fid = nullptr; }
-                    if (fid) {
-                        inventory = env->GetObjectField(player, fid);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); inventory = nullptr; }
-                    }
-                }
-            }
-            env->DeleteLocalRef(pCls);
-        }
-    }
-    if (!inventory) {
-        env->PopLocalFrame(nullptr);
+static void TickThrowPotModule121(JNIEnv* env) {
+    Config cfg;
+    { LockGuard lk(g_configMutex); cfg = g_config; }
+    if (!env || !g_stateJniReady || !g_mcInstance || !g_playerField_121 ||
+        !HasLocalPlayer121(env)) {
+        g_throwPotModule.clearState(g_bridgeContext);
         return;
     }
-
-    int currentSlot = env->GetIntField(inventory, g_autoRodSelectedSlotField121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); currentSlot = 0; }
-
-    bool isSneaking = false;
-    if (g_autoToolPlayerIsSneaking121) {
-        isSneaking = env->CallBooleanMethod(player, g_autoToolPlayerIsSneaking121) != JNI_FALSE;
-        if (env->ExceptionCheck()) { env->ExceptionClear(); isSneaking = false; }
+    lc::game::RuntimeFlags flags = ReadFastPollFlags121();
+    lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+    const bool freecamBlocks = freecam_jvmti::BlocksInteraction();
+    if (freecamBlocks) cfg.throwpotEnabled = false;
+    bool blocking = false;
+    {
+        LockGuard lk(g_killAuraRenderMutex_121);
+        blocking = g_killAuraRenderSnapshot_121.blocking;
     }
-
-    autotool::AutoToolInput input;
-    input.nowMs = GetTickCount();
-    input.inWorld = inWorld;
-    input.guiOpen = guiOpen;
-    input.mouseDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 || breakingBlock;
-    input.isSneaking = isSneaking;
-    input.currentSlot = currentSlot;
-    input.pauseExclusive = IsAutoRodTransactionActive121() ||
-        IsThrowPotTransactionActive121() || IsAutoHealTransactionActive121();
-    input.isBlockHit = false;
-    input.isEntityHit = false;
-    input.bestToolSlot = -1;
-    input.bestWeaponSlot = -1;
-
-    jfieldID hitFld = g_crosshairTargetField_121;
-    if (hitFld) {
-        jobject hitObj = env->GetObjectField(g_mcInstance, hitFld);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); hitObj = nullptr; }
-        if (hitObj) {
-            int hitOrd = GetHitResultTypeOrdinal(env, hitObj);
-            if (hitOrd == 1) { // BLOCK
-                input.isBlockHit = true;
-                if (!g_autoToolBlockHitGetPosMethod121 && !g_autoToolBlockHitPosField121) {
-                    jclass hitCls = env->GetObjectClass(hitObj);
-                    if (hitCls) {
-                        const char* mNames[] = { "getBlockPos", "method_17777", "m_82425_", nullptr };
-                        const char* mSigs[] = {
-                            "()Lnet/minecraft/core/BlockPos;",
-                            "()Lnet/minecraft/class_2338;",
-                            "()Lnet/minecraft/util/math/BlockPos;",
-                            nullptr
-                        };
-                        for (int ni = 0; mNames[ni] && !g_autoToolBlockHitGetPosMethod121; ++ni) {
-                            for (int si = 0; mSigs[si] && !g_autoToolBlockHitGetPosMethod121; ++si) {
-                                g_autoToolBlockHitGetPosMethod121 = env->GetMethodID(hitCls, mNames[ni], mSigs[si]);
-                                if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoToolBlockHitGetPosMethod121 = nullptr; }
-                            }
-                        }
-                        if (!g_autoToolBlockHitGetPosMethod121) {
-                            const char* fNames[] = { "blockPos", "field_17588", "f_82414_", nullptr };
-                            const char* fSigs[] = {
-                                "Lnet/minecraft/core/BlockPos;",
-                                "Lnet/minecraft/class_2338;",
-                                "Lnet/minecraft/util/math/BlockPos;",
-                                nullptr
-                            };
-                            for (int ni = 0; fNames[ni] && !g_autoToolBlockHitPosField121; ++ni) {
-                                for (int si = 0; fSigs[si] && !g_autoToolBlockHitPosField121; ++si) {
-                                    g_autoToolBlockHitPosField121 = env->GetFieldID(hitCls, fNames[ni], fSigs[si]);
-                                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_autoToolBlockHitPosField121 = nullptr; }
-                                }
-                            }
-                        }
-                        env->DeleteLocalRef(hitCls);
-                    }
-                }
-
-                jobject blockPos = nullptr;
-                if (g_autoToolBlockHitGetPosMethod121) {
-                    blockPos = env->CallObjectMethod(hitObj, g_autoToolBlockHitGetPosMethod121);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); blockPos = nullptr; }
-                } else if (g_autoToolBlockHitPosField121) {
-                    blockPos = env->GetObjectField(hitObj, g_autoToolBlockHitPosField121);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); blockPos = nullptr; }
-                }
-
-                jobject world = g_worldField_121 ? env->GetObjectField(g_mcInstance, g_worldField_121) : nullptr;
-                if (env->ExceptionCheck()) { env->ExceptionClear(); world = nullptr; }
-
-                if (blockPos && world && g_autoToolWorldGetBlockState121) {
-                    jobject blockState = env->CallObjectMethod(world, g_autoToolWorldGetBlockState121, blockPos);
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); blockState = nullptr; }
-                    if (blockState) {
-                        if (g_stateGetBlock_121) {
-                            jobject block = env->CallObjectMethod(blockState, g_stateGetBlock_121);
-                            if (env->ExceptionCheck()) { env->ExceptionClear(); block = nullptr; }
-                            if (block) {
-                                if (IsAutoToolChestBlockModern(env, block)) {
-                                    input.isChestHit = true;
-                                }
-                                env->DeleteLocalRef(block);
-                            }
-                        }
-
-                        float bestSpeed = 1.0f;
-                        int bestSlot = -1;
-                        for (int i = 0; i < 9; ++i) {
-                            jobject stack = env->CallObjectMethod(inventory, g_autoRodInventoryGetItem121, (jint)i);
-                            if (env->ExceptionCheck()) { env->ExceptionClear(); stack = nullptr; }
-                            if (!stack) continue;
-
-                            if (g_autoToolItemStackIsEmpty121 && env->CallBooleanMethod(stack, g_autoToolItemStackIsEmpty121)) {
-                                env->DeleteLocalRef(stack);
-                                continue;
-                            }
-
-                            float speed = 1.0f;
-                            if (g_autoToolDestroySpeedMethod121) {
-                                speed = env->CallFloatMethod(stack, g_autoToolDestroySpeedMethod121, blockState);
-                                if (env->ExceptionCheck()) { env->ExceptionClear(); speed = 1.0f; }
-                            }
-
-                            if (g_autoToolItemStackGetItem121 && g_autoToolSwordItemClass121) {
-                                jobject item = env->CallObjectMethod(stack, g_autoToolItemStackGetItem121);
-                                if (env->ExceptionCheck()) { env->ExceptionClear(); item = nullptr; }
-                                if (item) {
-                                    if (env->IsInstanceOf(item, g_autoToolSwordItemClass121) && speed <= 1.5f) {
-                                        speed /= 2.0f;
-                                    }
-                                    env->DeleteLocalRef(item);
-                                }
-                            }
-
-                            if (speed > bestSpeed) {
-                                bestSpeed = speed;
-                                bestSlot = i;
-                            }
-                            env->DeleteLocalRef(stack);
-                        }
-                        input.bestToolSlot = bestSlot;
-                        env->DeleteLocalRef(blockState);
-                    }
-                }
-                if (world) env->DeleteLocalRef(world);
-                if (blockPos) env->DeleteLocalRef(blockPos);
-            } else if (hitOrd == 2) { // ENTITY
-                input.isEntityHit = true;
-                if (cfg.autoToolSwapWeapon) {
-                    float bestScore = 0.0f;
-                    int bestWeapon = -1;
-                    for (int i = 0; i < 9; ++i) {
-                        jobject stack = env->CallObjectMethod(inventory, g_autoRodInventoryGetItem121, (jint)i);
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); stack = nullptr; }
-                        if (!stack) continue;
-
-                        if (g_autoToolItemStackIsEmpty121 && env->CallBooleanMethod(stack, g_autoToolItemStackIsEmpty121)) {
-                            env->DeleteLocalRef(stack);
-                            continue;
-                        }
-
-                        if (g_autoToolItemStackGetItem121) {
-                            jobject item = env->CallObjectMethod(stack, g_autoToolItemStackGetItem121);
-                            if (env->ExceptionCheck()) { env->ExceptionClear(); item = nullptr; }
-                            if (item) {
-                                float score = 0.0f;
-                                if (g_autoToolSwordItemClass121 && env->IsInstanceOf(item, g_autoToolSwordItemClass121)) {
-                                    score = 10.0f;
-                                } else if (g_autoToolMaceItemClass121 && env->IsInstanceOf(item, g_autoToolMaceItemClass121)) {
-                                    score = 9.5f;
-                                } else if (g_autoToolAxeItemClass121 && env->IsInstanceOf(item, g_autoToolAxeItemClass121)) {
-                                    score = 8.0f;
-                                }
-                                if (score > bestScore) {
-                                    bestScore = score;
-                                    bestWeapon = i;
-                                }
-                                env->DeleteLocalRef(item);
-                            }
-                        }
-                        env->DeleteLocalRef(stack);
-                    }
-                    input.bestWeaponSlot = bestWeapon;
-                }
-            }
-            env->DeleteLocalRef(hitObj);
-        }
-    }
-
-    if (lookingAtEntity) input.isEntityHit = true;
-    if (input.isEntityHit && cfg.autoToolSwapWeapon && input.bestWeaponSlot < 0) {
-        float bestScore = 0.0f;
-        int bestWeapon = -1;
-        for (int i = 0; i < 9; ++i) {
-            jobject stack = env->CallObjectMethod(inventory, g_autoRodInventoryGetItem121, (jint)i);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); stack = nullptr; }
-            if (!stack) continue;
-            if (g_autoToolItemStackIsEmpty121 && env->CallBooleanMethod(stack, g_autoToolItemStackIsEmpty121)) {
-                env->DeleteLocalRef(stack);
-                continue;
-            }
-            if (g_autoToolItemStackGetItem121) {
-                jobject item = env->CallObjectMethod(stack, g_autoToolItemStackGetItem121);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); item = nullptr; }
-                if (item) {
-                    float score = 0.0f;
-                    if (g_autoToolSwordItemClass121 && env->IsInstanceOf(item, g_autoToolSwordItemClass121)) {
-                        score = 10.0f;
-                    } else if (g_autoToolMaceItemClass121 && env->IsInstanceOf(item, g_autoToolMaceItemClass121)) {
-                        score = 9.5f;
-                    } else if (g_autoToolAxeItemClass121 && env->IsInstanceOf(item, g_autoToolAxeItemClass121)) {
-                        score = 8.0f;
-                    }
-                    if (score > bestScore) {
-                        bestScore = score;
-                        bestWeapon = i;
-                    }
-                    env->DeleteLocalRef(item);
-                }
-            }
-            env->DeleteLocalRef(stack);
-        }
-        input.bestWeaponSlot = bestWeapon;
-    }
-
-    autotool::AutoToolConfig coreCfg;
-    coreCfg.enabled = cfg.autoToolEnabled;
-    coreCfg.swapWeapon = cfg.autoToolSwapWeapon;
-    coreCfg.instantSwap = cfg.autoToolInstantSwap;
-    coreCfg.swapToDelayMs = cfg.autoToolSwapToDelay;
-    coreCfg.swapBack = cfg.autoToolSwapBack;
-    coreCfg.swapBackDelayMs = cfg.autoToolSwapBackDelay;
-    coreCfg.requireMouseDown = cfg.autoToolRequireMouseDown;
-    coreCfg.onlyWhileSneaking = cfg.autoToolOnlySneaking;
-    coreCfg.bedwarsMode = cfg.autoToolBedwarsMode;
-
-    autotool::AutoToolAction action = autotool::UpdateAutoToolState(g_autoToolState121, coreCfg, input);
-    if (action.switchSlot && action.targetSlot >= 0 && action.targetSlot < 9) {
-        ApplyAutoToolSlotModern(env, inventory, action.targetSlot);
-    }
-
-    env->PopLocalFrame(nullptr);
+    const bool busyGate = IsAutoRodTransactionActive121() || blocking ||
+        IsAutoHealTransactionActive121() || lc::game::AutoCrystalPlacePending121() ||
+        lc::game::AnchorAuraBusy121() || g_blockInModule.active() || g_clutchModule.active() ||
+        freecamBlocks;
+    g_throwPotModule.tick(g_bridgeContext, view, cfg, busyGate);
 }
 
-static void UpdateSprint121(JNIEnv* env, bool enabled, bool guiOpen, bool inWorld) {
-    if (!env) return;
-    const bool isMovingForward = (GetAsyncKeyState('W') & 0x8000) != 0;
-    if (!enabled || guiOpen || !inWorld || !isMovingForward) {
-        if (g_sprintManaging121) {
-            jobject key = GetSprintKeyBinding121(env);
-            if (key) {
-                EnsureSpeedBridgeKeyMethods(env, key);
-                if (g_speedBridgeKeySetPressed_121) {
-                    env->CallVoidMethod(key, g_speedBridgeKeySetPressed_121, JNI_FALSE);
-                    if (env->ExceptionCheck()) env->ExceptionClear();
-                }
-                env->DeleteLocalRef(key);
-            }
-            g_sprintManaging121 = false;
-        }
+static void TickAutoHealModule121(JNIEnv* env) {
+    Config cfg;
+    { LockGuard lk(g_configMutex); cfg = g_config; }
+    if (!env || !g_stateJniReady || !g_mcInstance || !g_playerField_121 ||
+        !HasLocalPlayer121(env)) {
+        g_autoHealModule.clearState(g_bridgeContext);
         return;
     }
-
-    jobject key = GetSprintKeyBinding121(env);
-    if (key) {
-        EnsureSpeedBridgeKeyMethods(env, key);
-        if (g_speedBridgeKeySetPressed_121) {
-            env->CallVoidMethod(key, g_speedBridgeKeySetPressed_121, JNI_TRUE);
-            if (env->ExceptionCheck()) env->ExceptionClear();
-            else g_sprintManaging121 = true;
-        }
-        env->DeleteLocalRef(key);
-    }
+    lc::game::RuntimeFlags flags = ReadFastPollFlags121();
+    lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+    const bool freecamBlocks = freecam_jvmti::BlocksInteraction();
+    if (freecamBlocks) cfg.autoHealEnabled = false;
+    const bool busyGate = IsAutoRodTransactionActive121() ||
+        IsThrowPotTransactionActive121() ||
+        lc::game::AnchorAuraBusy121() || g_blockInModule.active() || g_clutchModule.active() ||
+        freecamBlocks;
+    g_autoHealModule.tick(g_bridgeContext, view, cfg, busyGate);
 }
 
-static void UpdateFastPlace121(JNIEnv* env, bool enabled, bool guiOpen, bool inWorld, jclass mcCls) {
-    if (!env || !enabled || guiOpen || !inWorld || !g_mcInstance) return;
-    bool kaBlocking = false;
-    { LockGuard lk(g_killAuraRenderMutex_121); kaBlocking = g_killAuraRenderSnapshot_121.blocking; }
-    if (IsAutoRodTransactionActive121() || kaBlocking) return;
-    if (!g_itemUseCooldownField_121 && mcCls) {
-        const char* names[] = { "itemUseCooldown", "field_1752", "rightClickDelay", "f_91071_", nullptr };
-        for (int i = 0; names[i] && !g_itemUseCooldownField_121; ++i) {
-            g_itemUseCooldownField_121 = env->GetFieldID(mcCls, names[i], "I");
-            if (env->ExceptionCheck()) { env->ExceptionClear(); g_itemUseCooldownField_121 = nullptr; }
-        }
+
+static void TickAutoToolModule121(JNIEnv* env, const Config& cfg) {
+    if (!env || !g_stateJniReady || !g_mcInstance || !g_playerField_121) return;
+    lc::game::RuntimeFlags flags = ReadFastPollFlags121();
+    lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+    lc::game::AutoToolBusy busy;
+    busy.autoRod = IsAutoRodTransactionActive121();
+    busy.throwPot = IsThrowPotTransactionActive121();
+    busy.autoHeal = IsAutoHealTransactionActive121();
+    busy.blockIn = g_blockInModule.active() || g_clutchModule.active();
+    busy.autoCrystal = lc::game::AutoCrystalPlacePending121();
+    busy.anchorAura = lc::game::AnchorAuraBusy121();
+    {
+        LockGuard lk(g_killAuraRenderMutex_121);
+        busy.killAura = g_killAuraRenderSnapshot_121.blocking;
     }
-    if (g_itemUseCooldownField_121) {
-        jint delay = env->GetIntField(g_mcInstance, g_itemUseCooldownField_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
-        if (delay > 0) {
-            env->SetIntField(g_mcInstance, g_itemUseCooldownField_121, 0);
-            if (env->ExceptionCheck()) env->ExceptionClear();
-        }
-    }
+    Config toolCfg = cfg;
+    if (freecam_jvmti::BlocksInteraction()) toolCfg.autoToolEnabled = false;
+    g_autoToolModule.tick(g_bridgeContext, view, toolCfg, busy);
 }
 
-static void UpdateNoHurtCam121(JNIEnv* env, bool enabled, jobject selfObj) {
-    if (!env || !enabled || !selfObj) return;
-    if (!g_hurtTimeField_121) {
-        jclass entCls = env->GetObjectClass(selfObj);
-        if (entCls) {
-            const char* names[] = { "hurtTime", "field_6235", "f_20916_", nullptr };
-            for (int i = 0; names[i] && !g_hurtTimeField_121; i++) {
-                g_hurtTimeField_121 = env->GetFieldID(entCls, names[i], "I");
-                if (env->ExceptionCheck()) { env->ExceptionClear(); g_hurtTimeField_121 = nullptr; }
-            }
-            env->DeleteLocalRef(entCls);
-        }
-    }
-    if (!g_hurtTimeField_121) return;
-    jint ht = env->GetIntField(selfObj, g_hurtTimeField_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
-    if (ht > 0 && ht <= g_lastHurtTime_121) {
-        env->SetIntField(selfObj, g_hurtTimeField_121, 0);
-        if (env->ExceptionCheck()) env->ExceptionClear();
-    }
-}
 
-static void UpdateWTap121(JNIEnv* env, bool enabled, bool guiOpen, bool inWorld, jobject selfObj) {
-    if (!env || !selfObj) return;
-    const DWORD nowMs = GetTickCount();
 
-    if (g_wTapInReset121) {
-        if (nowMs - g_lastWTapResetMs121 >= 60) {
-            if (!g_setSprintingMethod_121) {
-                jclass playerCls = env->GetObjectClass(selfObj);
-                if (playerCls) {
-                    const char* names[] = { "setSprinting", "method_5728", "m_6858_", nullptr };
-                    for (int i = 0; names[i] && !g_setSprintingMethod_121; ++i) {
-                        g_setSprintingMethod_121 = env->GetMethodID(playerCls, names[i], "(Z)V");
-                        if (env->ExceptionCheck()) { env->ExceptionClear(); g_setSprintingMethod_121 = nullptr; }
-                    }
-                    env->DeleteLocalRef(playerCls);
-                }
-            }
-            const bool isMovingForward = (GetAsyncKeyState('W') & 0x8000) != 0;
-            if (g_setSprintingMethod_121 && isMovingForward && !guiOpen && inWorld) {
-                env->CallVoidMethod(selfObj, g_setSprintingMethod_121, JNI_TRUE);
-                if (env->ExceptionCheck()) env->ExceptionClear();
-            }
-            g_wTapInReset121 = false;
-        }
-        return;
-    }
-
-    if (!enabled || guiOpen || !inWorld) return;
-
-    const bool isMovingForward = (GetAsyncKeyState('W') & 0x8000) != 0;
-    const bool isLmb = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
-    const bool lookingAtEntity = g_jniLookingAtEntity || g_jniLookingAtEntityLatched;
-    if (isMovingForward && isLmb && lookingAtEntity && (nowMs - g_lastWTapResetMs121 >= 250)) {
-        if (!g_setSprintingMethod_121) {
-            jclass playerCls = env->GetObjectClass(selfObj);
-            if (playerCls) {
-                const char* names[] = { "setSprinting", "method_5728", "m_6858_", nullptr };
-                for (int i = 0; names[i] && !g_setSprintingMethod_121; ++i) {
-                    g_setSprintingMethod_121 = env->GetMethodID(playerCls, names[i], "(Z)V");
-                    if (env->ExceptionCheck()) { env->ExceptionClear(); g_setSprintingMethod_121 = nullptr; }
-                }
-                env->DeleteLocalRef(playerCls);
-            }
-        }
-        if (g_setSprintingMethod_121) {
-            env->CallVoidMethod(selfObj, g_setSprintingMethod_121, JNI_FALSE);
-            if (env->ExceptionCheck()) env->ExceptionClear();
-            g_wTapInReset121 = true;
-            g_lastWTapResetMs121 = nowMs;
-        }
-    }
-}
 
 // ===================== MODULE STATUS (1.21 / 26.x) =====================
-static lc::ModuleStatusMap g_moduleStatus121;
-static Mutex g_moduleStatusMutex121;
-
 static void SetModuleStatus121(const char* moduleId, const std::string& reason) {
-    LockGuard lk(g_moduleStatusMutex121);
-    g_moduleStatus121.Set(moduleId, reason);
+    g_bridgeContext.setModuleStatus(moduleId, reason);
 }
 
 static std::string ModuleStatusJson121() {
-    LockGuard lk(g_moduleStatusMutex121);
-    return g_moduleStatus121.ToJson();
+    return g_bridgeContext.moduleStatusJson();
 }
 
 static void UpdateSimpleModuleStatus121(const Config& cfg) {
-    SetModuleStatus121("fastplace", cfg.fastPlace && !g_itemUseCooldownField_121
-        ? "Missing Minecraft.rightClickDelay mapping" : "");
-    SetModuleStatus121("sprint", cfg.sprint && (!g_sprintKeyField_121 || !g_speedBridgeKeySetPressed_121)
-        ? "Missing sprint key mapping" : "");
+    if (!cfg.fastPlace) SetModuleStatus121("fastplace", "");
     SetModuleStatus121("nohurtcam", cfg.noHurtCam && !g_hurtTimeField_121
         ? "Waiting for LivingEntity.hurtTime mapping" : "");
     SetModuleStatus121("tnttimer", cfg.tntTimer && !g_tntClass_121 && g_mcInstance
         ? "Primed TNT class did not load" : "");
-}
-
-// ===================== JUMP RESET (1.21 / 26.x) =====================
-// Runs on the fast-poll thread before UpdateVelocity, so it always samples the
-// hit edge before No Hurt Cam clears hurtTime.
-static jfieldID g_jumpKeyField_121 = nullptr;
-static jmethodID g_jumpResetOnGround_121 = nullptr;
-static bool g_jumpResetHolding_121 = false;
-static DWORD g_jumpResetPressMs_121 = 0;
-static int g_jumpResetPrevHurt_121 = 0;
-
-static jobject GetJumpKeyBinding121(JNIEnv* env) {
-    if (!env || !g_mcInstance || !g_optionsField_121) return nullptr;
-    jobject opts = env->GetObjectField(g_mcInstance, g_optionsField_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); return nullptr; }
-    if (!opts) return nullptr;
-    if (!g_jumpKeyField_121) {
-        jclass optsCls = env->GetObjectClass(opts);
-        static const char* const names[] = { "jumpKey", "keyJump", "field_1903", nullptr };
-        g_jumpKeyField_121 = FindField121(env, optsCls, names, kKeyMappingSigs121);
-        if (optsCls) env->DeleteLocalRef(optsCls);
-    }
-    jobject key = g_jumpKeyField_121 ? env->GetObjectField(opts, g_jumpKeyField_121) : nullptr;
-    if (env->ExceptionCheck()) { env->ExceptionClear(); key = nullptr; }
-    env->DeleteLocalRef(opts);
-    return key;
-}
-
-static bool IsJumpPhysicallyDown121(JNIEnv* env, jobject key) {
-    if (key && g_sdlInputBackend && g_speedBridgeKeyGetBoundKey_121 && g_speedBridgeInputKeyGetCode_121) {
-        jobject inputKey = env->CallObjectMethod(key, g_speedBridgeKeyGetBoundKey_121);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); inputKey = nullptr; }
-        if (inputKey) {
-            int code = env->CallIntMethod(inputKey, g_speedBridgeInputKeyGetCode_121);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); code = -1; }
-            env->DeleteLocalRef(inputKey);
-            int down = code >= 0 ? QuerySdlBoundKeyDown(code) : -1;
-            if (down >= 0) return down == 1;
-        }
-    }
-    if (key && g_speedBridgeKeyGetBoundKey_121 && g_speedBridgeInputKeyGetCode_121 &&
-        glfwGetCurrentContext_fn && glfwGetKey_fn) {
-        void* win = glfwGetCurrentContext_fn();
-        if (win) {
-            jobject inputKey = env->CallObjectMethod(key, g_speedBridgeKeyGetBoundKey_121);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); inputKey = nullptr; }
-            if (inputKey) {
-                int code = env->CallIntMethod(inputKey, g_speedBridgeInputKeyGetCode_121);
-                if (env->ExceptionCheck()) { env->ExceptionClear(); code = -1; }
-                env->DeleteLocalRef(inputKey);
-                if (code >= 0) return glfwGetKey_fn(win, code) == GLFW_PRESS;
-            }
-        }
-    }
-    return (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0;
-}
-
-static bool SetJumpKey121(JNIEnv* env, bool pressed) {
-    jobject key = GetJumpKeyBinding121(env);
-    if (!key) return false;
-    EnsureSpeedBridgeKeyMethods(env, key);
-    bool ok = false;
-    if (g_speedBridgeKeySetPressed_121) {
-        if (pressed || !IsJumpPhysicallyDown121(env, key)) {
-            env->CallVoidMethod(key, g_speedBridgeKeySetPressed_121, pressed ? JNI_TRUE : JNI_FALSE);
-            ok = !env->ExceptionCheck();
-            if (!ok) env->ExceptionClear();
-        } else {
-            ok = true; // user holds jump; keep it down
-        }
-    }
-    env->DeleteLocalRef(key);
-    return ok;
-}
-
-static void UpdateJumpReset121(JNIEnv* env, const Config& cfg) {
-    if (!env) return;
-    const DWORD nowMs = GetTickCount();
-    if (g_jumpResetHolding_121 && nowMs - g_jumpResetPressMs_121 >= lc::beta::kJumpResetHoldMs) {
-        if (SetJumpKey121(env, false) || nowMs - g_jumpResetPressMs_121 >= lc::beta::kJumpResetReleaseGiveUpMs)
-            g_jumpResetHolding_121 = false;
-    }
-    if (!cfg.jumpReset) SetModuleStatus121("jumpreset", "");
-    bool guiOpen = false, inWorld = false;
-    { LockGuard lk(g_jniStateMtx); guiOpen = g_jniGuiOpen; inWorld = g_jniInWorld; }
-    if (!cfg.jumpReset || !inWorld || !g_mcInstance || !g_playerField_121 || IsWorldTransitionActive()) {
-        g_jumpResetPrevHurt_121 = 0;
-        return;
-    }
-    jobject self = env->GetObjectField(g_mcInstance, g_playerField_121);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); self = nullptr; }
-    if (!self) { g_jumpResetPrevHurt_121 = 0; return; }
-
-    EnsureVelocityJni(env, self);
-    if (!g_jumpResetOnGround_121) {
-        jclass pc = env->GetObjectClass(self);
-        static const char* const names[] = { "onGround", "isOnGround", "method_24828", nullptr };
-        static const char* const sigs[] = { "()Z", nullptr };
-        g_jumpResetOnGround_121 = FindMethod121(env, pc, names, sigs);
-        if (pc) env->DeleteLocalRef(pc);
-    }
-    if (!g_hurtTimeField_121 || !g_jumpResetOnGround_121) {
-        SetModuleStatus121("jumpreset", "Missing hurtTime or onGround mapping");
-        env->DeleteLocalRef(self);
-        return;
-    }
-    jint hurtTime = env->GetIntField(self, g_hurtTimeField_121);
-    jboolean onGround = env->CallBooleanMethod(self, g_jumpResetOnGround_121);
-    env->DeleteLocalRef(self);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
-
-    lc::beta::JumpResetInput in;
-    in.hurtTime = hurtTime;
-    in.prevHurtTime = g_jumpResetPrevHurt_121;
-    in.onGround = onGround == JNI_TRUE;
-    in.movingForward = (GetAsyncKeyState('W') & 0x8000) != 0;
-    in.guiOpen = guiOpen;
-    in.chance = cfg.jumpResetChance;
-    in.roll = rand() % 100;
-    if (lc::beta::ShouldJumpReset(in)) {
-        if (SetJumpKey121(env, true)) {
-            g_jumpResetHolding_121 = true;
-            g_jumpResetPressMs_121 = nowMs;
-            SetModuleStatus121("jumpreset", "");
-        } else {
-            SetModuleStatus121("jumpreset", "Missing jump key mapping");
-        }
-    }
-    g_jumpResetPrevHurt_121 = hurtTime;
 }
 
 // ===================== BETA OVERLAY SCANS (1.21 / 26.x) =====================
@@ -18078,6 +15295,72 @@ static jclass g_trajPearlCls_121 = nullptr, g_trajPotionCls_121 = nullptr, g_tra
 static bool g_trajClassesTried_121 = false;
 static jmethodID g_trajUseTicks_121 = nullptr;
 static jmethodID g_trajEyeY_121 = nullptr;
+static jmethodID g_trajKnownMove_121 = nullptr;
+static jfieldID g_trajVelX_121 = nullptr, g_trajVelY_121 = nullptr, g_trajVelZ_121 = nullptr;
+
+// Projectile.shootFromRotation adds the shooter's known movement to the launch
+// velocity (Y only while airborne). Capture it for every projectile kind so a
+// moving player's preview matches the projectile the game actually spawns.
+static void ReadTrajectoryShooterVelocity121(JNIEnv* env, jobject self,
+                                             double* outVx, double* outVy, double* outVz) {
+    *outVx = *outVy = *outVz = 0.0;
+    if (!env || !self) return;
+    if (!g_trajKnownMove_121) {
+        jclass pc = env->GetObjectClass(self);
+        if (env->ExceptionCheck() || !pc) { env->ExceptionClear(); return; }
+        static const char* const names[] = {
+            "method_60478", "getKnownMovement", "getMovement",
+            "method_18798", "getDeltaMovement", "getVelocity", "m_20184_", nullptr
+        };
+        static const char* const sigs[] = {
+            "()Lnet/minecraft/world/phys/Vec3;",
+            "()Lnet/minecraft/class_243;",
+            "()Lnet/minecraft/util/math/Vec3d;",
+            nullptr
+        };
+        g_trajKnownMove_121 = FindMethod121(env, pc, names, sigs);
+        env->DeleteLocalRef(pc);
+    }
+    if (!g_trajKnownMove_121) return;
+    jobject vec = env->CallObjectMethod(self, g_trajKnownMove_121);
+    if (env->ExceptionCheck() || !vec) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (vec) env->DeleteLocalRef(vec);
+        return;
+    }
+    if (!g_trajVelX_121 || !g_trajVelY_121 || !g_trajVelZ_121) {
+        jclass vc = env->GetObjectClass(vec);
+        if (env->ExceptionCheck() || !vc) {
+            env->ExceptionClear(); env->DeleteLocalRef(vec); return;
+        }
+        static const char* const xNames[] = { "x", "field_1352", "f_82479_", "xCoord", nullptr };
+        static const char* const yNames[] = { "y", "field_1351", "f_82480_", "yCoord", nullptr };
+        static const char* const zNames[] = { "field_1350", "z", "f_82481_", "zCoord", nullptr };
+        static const char* const dSig[] = { "D", nullptr };
+        g_trajVelX_121 = FindField121(env, vc, xNames, dSig);
+        g_trajVelY_121 = FindField121(env, vc, yNames, dSig);
+        g_trajVelZ_121 = FindField121(env, vc, zNames, dSig);
+        env->DeleteLocalRef(vc);
+    }
+    if (!g_trajVelX_121 || !g_trajVelY_121 || !g_trajVelZ_121) {
+        env->DeleteLocalRef(vec);
+        return;
+    }
+    double vx = env->GetDoubleField(vec, g_trajVelX_121);
+    double vy = env->GetDoubleField(vec, g_trajVelY_121);
+    double vz = env->GetDoubleField(vec, g_trajVelZ_121);
+    env->DeleteLocalRef(vec);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
+    if (!std::isfinite(vx) || !std::isfinite(vy) || !std::isfinite(vz)) return;
+    if (g_isOnGround_121) {
+        jboolean grounded = env->CallBooleanMethod(self, g_isOnGround_121);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); vy = 0.0; }
+        else if (grounded == JNI_TRUE) vy = 0.0;
+    } else {
+        vy = 0.0;
+    }
+    *outVx = vx; *outVy = vy; *outVz = vz;
+}
 
 static void ClearModernTrajectory() {
     LockGuard lk(g_modernTrajMutex);
@@ -18157,11 +15440,15 @@ static void UpdateTrajectories121(JNIEnv* env, const Config& cfg) {
                                            : CallDoubleNoArgs(env, self, g_getY_121) + 1.62;
         const float yaw = CallFloatNoArgs(env, self, g_getYaw_121);
         const float pitch = CallFloatNoArgs(env, self, g_getPitch_121);
+        // 1.21.11+/26.x Projectile.shootFromRotation adds the shooter's known
+        // movement to every projectile's launch velocity (Y only while airborne).
+        double shooterVx = 0.0, shooterVy = 0.0, shooterVz = 0.0;
+        ReadTrajectoryShooterVelocity121(env, self, &shooterVx, &shooterVy, &shooterVz);
         // Modern projectiles spawn at eye height - 0.1 with no sideways offset.
         lc::beta::TrajectoryResult r = lc::beta::SimulateTrajectory(
             px, eyeY - 0.1, pz, yaw, pitch, params,
             [&](int bx, int by, int bz) { return IsSolidBlockAt121(env, bx + 0.5, by + 0.5, bz + 0.5); },
-            160, -64.0);
+            lc::beta::TrajectorySteps(kind), -64.0, shooterVx, shooterVy, shooterVz);
         snap.active = r.points.size() >= 2;
         snap.points.swap(r.points);
         snap.hitBlock = r.hitBlock;
@@ -18517,6 +15804,8 @@ static void ResetBetaModuleCaches121(JNIEnv* env) {
     g_trajClassesTried_121 = false;
     g_trajUseTicks_121 = nullptr;
     g_trajEyeY_121 = nullptr;
+    g_trajKnownMove_121 = nullptr;
+    g_trajVelX_121 = g_trajVelY_121 = g_trajVelZ_121 = nullptr;
     g_betaStackGetItem_121 = nullptr;
     g_betaItemTranslationKey_121 = nullptr;
     g_bpWorldMapField_121 = nullptr;
@@ -18530,69 +15819,272 @@ static void ResetBetaModuleCaches121(JNIEnv* env) {
     g_bpWorldGetEntity_121 = nullptr;
     g_bpEntityGetId_121 = nullptr;
     g_bpResolved_121 = false;
-    g_jumpKeyField_121 = nullptr;
-    g_jumpResetOnGround_121 = nullptr;
     DeleteGlobalRefSafe(env, g_modernMurderWorld);
     g_modernMurderers.clear();
 }
 
 static DWORD WINAPI FastPollThreadProc(LPVOID) {
-    JNIEnv* env = nullptr;
-    if (!g_jvm || g_jvm->AttachCurrentThread((void**)&env, nullptr) != JNI_OK) return 1;
+    JNIEnv* env = JniEnv::Get(g_jvm);
+    if (!env) return 1;
+    DWORD lastBacktrackMs = 0;
+    DWORD lastBlockInMs = 0;
+    DWORD lastClutchMs = 0;
     while (IsBridgeRunning121()) {
         if (g_stateJniReady) {
-            LockGuard remapGuard(g_jniRemapMtx);
-            if (g_stateJniReady) {
-                UpdateJniState();
-                ExecuteAutoRodModern(env);
-                ExecuteThrowPotModern(env);
-                ExecuteAutoHealModern(env);
-                {
-                    Config cfg;
-                    { LockGuard lk(g_configMutex); cfg = g_config; }
-                    if (cfg.autoToolEnabled) {
-                        UpdateAutoToolModern(env, cfg);
+            {
+                LockGuard remapGuard(g_jniRemapMtx);
+                if (g_stateJniReady) {
+                    UpdateJniState();
+                    if (InterlockedCompareExchange(&g_pendingLoadingTransition121, 0, 0) == 0) {
+                    TickAutoRodModule121(env);
+                    TickThrowPotModule121(env);
+                    TickAutoHealModule121(env);
+                    const DWORD pollNowMs = GetTickCount();
+                    {
+                        Config blockInCfg;
+                        { LockGuard lk(g_configMutex); blockInCfg = g_config; }
+                        const bool freecamBlocksFast = freecam_jvmti::BlocksInteraction();
+                        if (freecamBlocksFast) blockInCfg.blockInEnabled = false;
+                        const bool blockInEnabled =
+                            blockInCfg.blockInEnabled || g_blockInModule.active();
+                        const bool blockInDue = blockInEnabled &&
+                            lc::IsTelemetryIntervalDue(pollNowMs, lastBlockInMs, lc::kBlockInIntervalMs);
+                        const bool clutchDue = (blockInCfg.clutchEnabled || g_clutchModule.active()) &&
+                            lc::IsTelemetryIntervalDue(pollNowMs, lastClutchMs, lc::kClutchIntervalMs);
+                        if (blockInDue || clutchDue) {
+                            lc::game::RuntimeFlags flags = ReadFastPollFlags121();
+                            lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+                            lc::game::BlockInBusy busy;
+                            {
+                                LockGuard lk(g_killAuraRenderMutex_121);
+                                busy.killAuraBlocking = g_killAuraRenderSnapshot_121.blocking;
+                            }
+                            busy.autoRod = IsAutoRodTransactionActive121();
+                            busy.throwPot = IsThrowPotTransactionActive121();
+                            busy.autoHeal = IsAutoHealTransactionActive121();
+                            busy.autoTool = g_autoToolModule.busy();
+                            int blockInTick = -1;
+                            const bool blockInTickValid = view.readPlayerTick(blockInTick);
+                            busy.autoCrystal = lc::game::AutoCrystalLookActive121() ||
+                                (blockInTickValid && lc::game::AutoCrystalActedOnTick121(blockInTick));
+                            busy.autoCrystalPlacePending = lc::game::AutoCrystalPlacePending121();
+                            busy.anchorAura = lc::game::AnchorAuraBusy121() || lc::game::AnchorAuraLookActive121();
+                            busy.autoTotem = lc::game::IsAutoTotemTransactionActive121();
+                            busy.autoMace = lc::game::AutoMaceSmashActive121();
+                            if (blockInDue) {
+                                g_blockInModule.tick(g_bridgeContext, view, blockInCfg, busy);
+                                lastBlockInMs = pollNowMs;
+                            }
+                            if (clutchDue) {
+                                g_clutchModule.tick(g_bridgeContext, view, blockInCfg, pollNowMs,
+                                    freecamBlocksFast || busy.any() || g_blockInModule.active());
+                                lastClutchMs = pollNowMs;
+                            }
+                        }
                     }
-                    UpdateReach(env, cfg);
-                    // Before UpdateVelocity: it clears hurtTime for No Hurt Cam.
-                    if (cfg.jumpReset || g_jumpResetHolding_121 || g_jumpResetPrevHurt_121 != 0)
-                        UpdateJumpReset121(env, cfg);
-                    UpdateVelocity(env, cfg);
+                    {
+                        Config cfg;
+                        { LockGuard lk(g_configMutex); cfg = g_config; }
+                        if (cfg.autoToolEnabled || g_autoToolModule.busy()) {
+                            TickAutoToolModule121(env, cfg);
+                        }
+                        if ((cfg.backtrackEnabled || g_backtrack.active()) &&
+                            lc::IsTelemetryIntervalDue(pollNowMs, lastBacktrackMs, lc::kBacktrackIntervalMs)) {
+                            lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, ReadFastPollFlags121());
+                            g_backtrack.tick(env, g_bridgeContext, view, cfg, g_gameClassLoader,
+                                g_mcInstance, g_playerField_121, freecam_jvmti::BlocksInteraction());
+                            lastBacktrackMs = pollNowMs;
+                        }
+                        UpdateReach(env, cfg);
+                        // Before TickVelocityModule121: it clears hurtTime for No Hurt Cam.
+                        if (cfg.jumpReset || g_jumpResetModule.busy()) {
+                            lc::game::RuntimeFlags flags = ReadFastPollFlags121();
+                            flags.mapped = true;
+                            lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+                            g_jumpResetModule.tick(g_bridgeContext, view, cfg);
+                        }
+                        TickVelocityModule121(env, cfg);
+                    }
+                    // Keep g_bgCamState synced from the lock-free render-frame
+                    // snapshot when the hook is active (zero JNI cost), so chunk
+                    // scans, distances, and teleport detection never freeze;
+                    // fall back to ReadCameraState during transitions or when
+                    // the hook is inactive/stale.
+                    static DWORD s_lastCamFallbackMs = 0;
+                    const DWORD camNowMs = GetTickCount();
+                    const bool rfActive = lc::render_frame::IsHookActive();
+                    const ULONGLONG rfLast = lc::render_frame::LastFrameMs();
+                    const bool rfStale = !rfActive || rfLast == 0 || (GetTickCount64() - rfLast > 250);
+                    lc::RenderFrameSnapshot rfSnap;
+                    const uint64_t rfEpoch = g_renderWorldEpoch121.load(std::memory_order_acquire);
+                    const bool haveFreshRf = !rfStale && lc::render_frame::ReadLatest(rfSnap) &&
+                        (rfSnap.worldId == 0 || rfSnap.worldId == rfEpoch) &&
+                        lc::FrameSource(rfSnap.flags) != lc::WorkerFallback;
+                    if (IsWorldTransitionActive()) {
+                        ReadCameraState(env);
+                        s_lastCamFallbackMs = camNowMs;
+                    } else if (haveFreshRf) {
+                        BgCamState synced;
+                        synced.camX = rfSnap.camX;
+                        synced.camY = rfSnap.camY;
+                        synced.camZ = rfSnap.camZ;
+                        synced.yaw = rfSnap.yaw;
+                        synced.pitch = rfSnap.pitch;
+                        synced.fov = rfSnap.fov > 1.0f ? rfSnap.fov : 70.0f;
+                        synced.camFound = std::isfinite(synced.camX) &&
+                            std::isfinite(synced.camY) && std::isfinite(synced.camZ);
+                        if (lc::FrameHasMatrix(rfSnap.flags)) {
+                            std::memset(synced.view.m, 0, sizeof(synced.view.m));
+                            synced.view.m[0] = synced.view.m[5] = synced.view.m[10] = synced.view.m[15] = 1.0f;
+                            std::memcpy(synced.proj.m, rfSnap.viewProj, sizeof(synced.proj.m));
+                            synced.matsOk = true;
+                        }
+                        if (synced.camFound) {
+                            LockGuard lk(g_bgCamMutex);
+                            g_bgCamState = synced;
+                        }
+                    } else if (lc::IsTelemetryIntervalDue(camNowMs, s_lastCamFallbackMs, lc::kCameraFallbackIntervalMs)) {
+                        ReadCameraState(env);
+                        s_lastCamFallbackMs = camNowMs;
+                    }
+                    } else if (g_clutchModule.active()) {
+                        // This pass skips the worker that normally releases the controls.
+                        lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader,
+                                                     ReadFastPollFlags121());
+                        g_clutchModule.reset(view);
+                    }
                 }
-                // Camera validity is part of the transition readiness handshake;
-                // continue sampling it while modules remain gated so recovery is
-                // based on the new frame state instead of elapsed time.
-                ReadCameraState(env);
             }
+            if (InterlockedExchange(&g_pendingLoadingTransition121, 0) != 0) {
+                g_backtrack.reset(env, g_bridgeContext);
+                ScheduleWorldTransition(env, "loading-screen");
+            }
+        } else if (g_backtrack.active()) {
+            g_backtrack.reset(env, g_bridgeContext);
         }
         Sleep(lc::kFastPollIntervalMs);
     }
-    g_jvm->DetachCurrentThread();
+    g_backtrack.shutdown(env, g_bridgeContext);
+    JniEnv::DetachThisThread(g_jvm);
     return 0;
 }
 
+static void BaseFinderEnsureChunkBEMap121(JNIEnv* env, jobject chunkObj) {
+    EnsureChunkBEMap(env, chunkObj);
+}
+
+static void BaseFinderEnsureSection121(JNIEnv* env, jobject chunkObj, jobject worldObj) {
+    EnsureBlockEspSectionMappings(env, chunkObj, worldObj);
+}
+
+static bool BaseFinderGetBlockDesc121(JNIEnv* env, int bx, int by, int bz, std::string* outDesc) {
+    return GetBlockAt121IsNonAir(env, bx, by, bz, nullptr, outDesc);
+}
+
+static jclass BaseFinderLoadGameClass121(JNIEnv* env, const char* dottedName) {
+    if (!env || !dottedName || !g_gameClassLoader) return nullptr;
+    return LoadClassWithLoader(env, g_gameClassLoader, dottedName);
+}
+
+static void UpdateBaseFinder121Bridge(JNIEnv* env, const Config& cfg) {
+    if (!env || !cfg.baseFinder || !g_mcInstance || !g_worldField_121 || IsWorldTransitionActive()) return;
+    jobject worldObj = env->GetObjectField(g_mcInstance, g_worldField_121);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); worldObj = nullptr; }
+    if (!worldObj) return;
+    EnsureBlockEntityClass(env);
+    const bool ok = EnsureChunkAccess(env, worldObj);
+    env->DeleteLocalRef(worldObj);
+    if (!ok) return;
+    EnsureHashMapDirectFields(env);
+
+    lc::BaseFinderModernHost host;
+    host.runtime = &g_baseFinder121;
+    host.ctx = &g_bridgeContext;
+    host.logPath = &g_logPath;
+    host.mcInstance = g_mcInstance;
+    {
+        LockGuard lk(g_bgCamMutex);
+        if (!g_bgCamState.camFound) return;
+        host.camX = g_bgCamState.camX;
+        host.camY = g_bgCamState.camY;
+        host.camZ = g_bgCamState.camZ;
+    }
+    {
+        LockGuard lk(g_jniStateMtx);
+        host.screenOpen = g_jniGuiOpen;
+        host.health = g_jniHealth;
+        host.healthValid = std::isfinite(g_jniHealth);
+    }
+    host.worldField = &g_worldField_121;
+    host.playerField = &g_playerField_121;
+    host.chunkBlockEntitiesMapField = &g_chunkBlockEntitiesMapField_121;
+    host.beBlockPosField = &g_beBlockPosField_121;
+    host.javaHashMapClass = &g_javaHashMapClass;
+    host.javaHashMapTableField = &g_javaHashMapTableField;
+    host.javaHMNodeValueField = &g_javaHMNodeValueField;
+    host.javaHMNodeNextField = &g_javaHMNodeNextField;
+    host.javaHMNodeKeyField = &g_javaHMNodeKeyField;
+    host.blockPosClass = &g_blockPosClass_121;
+    host.worldGetChunkMethod = &g_worldGetChunkMethod_121;
+    host.beGetPos = &g_beGetPos_121;
+    host.beGetCachedState = &g_beGetCachedState_121;
+    host.stateGetBlock = &g_stateGetBlock_121;
+    host.blockGetTranslationKey = &g_blockGetTranslationKey_121;
+    host.clientWorldGetEntities = &g_clientWorldGetEntities_121;
+    host.iterableIterator = &g_iterableIterator_121;
+    host.iteratorHasNext = &g_iteratorHasNext_121;
+    host.iteratorNext = &g_iteratorNext_121;
+    host.getX = &g_getX_121;
+    host.getY = &g_getY_121;
+    host.getZ = &g_getZ_121;
+    host.chunkGetSectionArray = &g_chunkGetSectionArray_121;
+    host.sectionGetBlockState = &g_sectionGetBlockState_121;
+    host.sectionIsEmpty = &g_sectionIsEmpty_121;
+    host.worldGetBottomY = &g_worldGetBottomY_121;
+    host.currentMappingGen = CurrentMappingGeneration121;
+    host.isWorldTransitionActive = IsWorldTransitionActive;
+    host.getClassName = GetClassNameFromClass;
+    host.ensureChestStateCaches = EnsureChestStateDetectionCaches;
+    host.ensureChunkBEMap = BaseFinderEnsureChunkBEMap121;
+    host.ensureBlockPosCache = EnsureBlockPosCache;
+    host.readBlockPosCoords = ReadBlockPosCoords;
+    host.ensureSectionMappings = BaseFinderEnsureSection121;
+    host.getBlockAtIsNonAir = BaseFinderGetBlockDesc121;
+    host.setClientDrainHook = lc::game::SetClientDrainExtraHook121;
+    host.scheduleClientDrain = SessionHelperBridge::ScheduleClientDrain;
+    host.loadGameClass = BaseFinderLoadGameClass121;
+    host.logFn = Log;
+    lc::UpdateBaseFinder121(env, cfg, host);
+}
+
 static DWORD WINAPI ChestScanThreadProc(LPVOID) {
-    JNIEnv* env = nullptr;
-    if (!g_jvm || g_jvm->AttachCurrentThread((void**)&env, nullptr) != JNI_OK) return 1;
+    JNIEnv* env = JniEnv::Get(g_jvm);
+    if (!env) return 1;
     TRACE261_PATH("thread-start");
     DWORD lastAutoRemapRetryMs = 0;
     DWORD lastNickHiderRefreshMs = 0;
     DWORD lastChestEspScanMs = 0;
+    DWORD lastBaseFinderScanMs = 0;
     DWORD lastPlayerScanMs = 0;
     DWORD lastSpeedBridgeMs = 0;
     DWORD lastKillAuraMs = 0;
+    DWORD lastAutoMaceMs = 0;
+    bool autoMaceWasEnabled = false;
     DWORD lastReachMs = 0;
     DWORD lastVelocityMs = 0;
     DWORD lastAutoTotemMs = 0;
+    DWORD lastAutoCrystalMs = 0;
+    DWORD lastAnchorAuraMs = 0;
     DWORD lastAntiDebuffMs = 0;
+    DWORD lastFreecamMs = 0;
     DWORD lastPixelPartyMs = 0;
-    DWORD lastClosestPlayerMs = 0;
+    DWORD lastAimSensitivityMs = 0;
     DWORD lastNickHiderFallbackMs = 0;
     DWORD lastFastPlaceMs = 0;
     DWORD lastSprintMs = 0;
     DWORD lastWTapMs = 0;
-    DWORD lastNoHurtCamMs = 0;
     DWORD lastTntScanMs = 0;
+    DWORD lastVisualJumpMs = 0;
     DWORD lastTrajectoryMs = 0;
     DWORD lastMurderMysteryMs = 0;
     DWORD lastBreakProgressMs = 0;
@@ -18603,11 +16095,17 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
     // (arena teleports) that bypass the loading-screen / world-instance guards.
     double lastScanX = 0, lastScanY = 0, lastScanZ = 0;
     bool lastScanPosValid = false;
+    bool freecamWasActive = false;
+    bool freecamSuppressActive = false;
+    DWORD freecamSuppressJumpUntilMs = 0;
     jobject lastObservedPlayer = nullptr;
     bool hadLivePlayer = false;
     while (IsBridgeRunning121()) {
+        // Complete a previously deferred suspend cleanup once callbacks exit.
+        if (ka_premotion::IsSuspendCleanupPending())
+            ka_premotion::RetrySuspendCleanup(env);
         const unsigned long long scanLoopPerfStarted =
-            GetNativePerfDiagnostics().Enabled() ? NativePerfTimestamp() : 0;
+            lc::NativePerfDiagnosticsShared().Enabled() ? lc::NativePerfTimestamp() : 0;
         const DWORD nickHiderNow = GetTickCount();
         if (nickHiderNow - lastNickHiderRefreshMs >= 2000) {
             lastNickHiderRefreshMs = nickHiderNow;
@@ -18623,23 +16121,56 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
         bool forcedRemap = (InterlockedExchange(&g_forceGlobalJniRemap_121, 0) != 0);
         TRACE261_BRANCH("forcedGlobalRemapPulse", forcedRemap);
         if (forcedRemap) {
-            bool remapReady = false;
-            {
-                LockGuard remapGuard(g_jniRemapMtx);
-                TRACE261_PATH("manual-remap-cycle");
-                ReleaseSpeedBridgeSneak121(env);
-                ResetSpeedBridgeMovementTracking121();
-                ResetModernJniRuntimeCaches121(env, "manual-reload-request");
-                for (int attempt = 0; attempt < 8 && IsBridgeRunning121(); ++attempt) {
-                    if (DiscoverJniMappings(env)) {
-                        remapReady = true;
-                        break;
+            // Suspend/drain Premotion and arm the world-transition gate before
+            // taking g_jniRemapMtx. On timeout, defer the whole remap and retry
+            // after callbacks exit; no Premotion-owned globals are deleted yet.
+            const bool premotionClean =
+                ScheduleWorldTransition(env, "reload-mappings");
+            if (!premotionClean) {
+                InterlockedExchange(&g_forceGlobalJniRemap_121, 1);
+                static DWORD s_lastDeferredReloadLogMs = 0;
+                const DWORD logNowMs = GetTickCount();
+                if (logNowMs - s_lastDeferredReloadLogMs >= 1000) {
+                    s_lastDeferredReloadLogMs = logNowMs;
+                    Log("ReloadMappings: deferred; waiting for Premotion callbacks to drain.");
+                }
+            } else {
+                bool resetOk = false;
+                {
+                    LockGuard remapGuard(g_jniRemapMtx);
+                    TRACE261_PATH("manual-remap-cycle");
+                    {
+                        lc::game::RuntimeFlags flags;
+                        lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+                        g_speedBridgeModule.shutdown(g_bridgeContext, view);
                     }
-                    Sleep(500);
+                    resetOk = ResetModernJniRuntimeCaches121(env, "manual-reload-request");
+                }
+                bool remapReady = false;
+                if (resetOk) {
+                    for (int attempt = 0; attempt < 8 && IsBridgeRunning121(); ++attempt) {
+                        bool discovered = false;
+                        {
+                            // Keep the remap lock for the discovery pass itself;
+                            // release it across the 500 ms retry sleep so fast-poll,
+                            // scan and config paths are not starved.
+                            LockGuard remapGuard(g_jniRemapMtx);
+                            discovered = DiscoverJniMappings(env);
+                        }
+                        if (discovered) {
+                            remapReady = true;
+                            break;
+                        }
+                        Sleep(500);
+                    }
+                }
+                if (resetOk) {
+                    Log(std::string("ReloadMappings: full JNI remap ")
+                        + (remapReady ? "completed." : "still unresolved; auto-retry will continue."));
+                } else {
+                    InterlockedExchange(&g_forceGlobalJniRemap_121, 1);
                 }
             }
-            Log(std::string("ReloadMappings: full JNI remap ")
-                + (remapReady ? "completed." : "still unresolved; auto-retry will continue."));
         }
 
         DWORD loopNow = GetTickCount();
@@ -18648,8 +16179,20 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
         if (needAutoRetry) {
             lastAutoRemapRetryMs = loopNow;
             LockGuard remapGuard(g_jniRemapMtx);
-            TRACE261_PATH("auto-remap-retry");
-            DiscoverJniMappings(env);
+            // DiscoverJniMappings replaces g_mcInstance and mapping ids; gate it
+            // on client actions being idle so an abandoned/committed handler cannot
+            // resume against the remapped globals.
+            if (lc::game::WaitForClientActionIdle121(kClientActionIdleWaitMs121)) {
+                TRACE261_PATH("auto-remap-retry");
+                DiscoverJniMappings(env);
+            } else {
+                static DWORD s_lastDeferredAutoRemapLogMs = 0;
+                const DWORD logNowMs = GetTickCount();
+                if (logNowMs - s_lastDeferredAutoRemapLogMs >= 1000) {
+                    s_lastDeferredAutoRemapLogMs = logNowMs;
+                    Log("Auto-remap retry deferred; client action still in flight.");
+                }
+            }
         }
 
         if (g_mcInstance) {
@@ -18661,8 +16204,22 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
             } else {
                 inWorldNow = IsInWorldNow(env);
             }
+            bool wasInWorldPublished = false;
+            { LockGuard lk(g_jniStateMtx); wasInWorldPublished = g_jniInWorld; }
+            // Leaving the world: arm the transition and run AutoTotem's cleanup
+            // before publishing inWorld=false so its owned inventory can still
+            // close through the client-action context check.
+            if (!inWorldNow && wasInWorldPublished)
+                ScheduleWorldTransition(env, "left-world");
             { LockGuard lk(g_jniStateMtx); g_jniInWorld = inWorldNow; }
             inWorldForSleep = inWorldNow;
+            g_visuals.sync(inWorldNow && !IsWorldTransitionActive() ? g_renderWorldEpoch121.load() : 0,
+                cfg.hitParticles || (cfg.closestPlayer && cfg.closestPlayerMode == 1),
+                cfg.hitParticles, cfg.jumpCircles);
+            if (!inWorldNow) {
+                freecamWasActive = false;
+                freecamSuppressActive = false;
+            }
             if (g_stateJniReady && inWorldNow) {
                 // A respawn/reconnect can replace the local player while retaining
                 // the same ClientLevel. Treat that exactly like a world switch so
@@ -18697,7 +16254,22 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
                 // no loading screen and keep the same world instance, so no other guard fires.
                 // A large position jump means the destination chunks are streaming in; pause
                 // chunk/block-entity scans until the new camera/world state is stable.
-                if (IsWorldTransitionActive()) {
+                const bool freecamActiveNow = freecam_jvmti::IsActive();
+                if (freecamActiveNow) {
+                    freecamWasActive = true;
+                    freecamSuppressActive = false;
+                    lastScanPosValid = false;
+                } else if (freecamWasActive) {
+                    freecamWasActive = false;
+                    freecamSuppressActive = true;
+                    freecamSuppressJumpUntilMs = loopNow + 500u;
+                    lastScanPosValid = false;
+                } else if (freecamSuppressActive &&
+                           static_cast<int>(loopNow - freecamSuppressJumpUntilMs) >= 0) {
+                    freecamSuppressActive = false;
+                }
+                const bool freecamJumpSuppressed = freecamActiveNow || freecamSuppressActive;
+                if (IsWorldTransitionActive() || freecamJumpSuppressed) {
                     lastScanPosValid = false;
                 } else {
                     BgCamState camera;
@@ -18735,9 +16307,32 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
                             // between that thread's null check and its JNI call.
                             {
                                 LockGuard remapGuard(g_jniRemapMtx);
-                                ResetAutoRodModernCaches(env);
-                                ResetAutoTotemCaches(env);
-                                ResetAutoToolModernCaches(env);
+                                {
+                                    lc::game::RuntimeFlags flags;
+                                    flags.mapped = true;
+                                    flags.inWorld = inWorldNow;
+                                    flags.screenOpen = g_realGuiOpen;
+                                    lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+                                    g_sprintWTapModule.reset(g_bridgeContext, view);
+                                    g_velocityModule.clearState(g_bridgeContext);
+                                    g_sharedModules.resetAll(g_bridgeContext, view);
+                                    freecam_jvmti::Reset(env, g_bridgeContext, true, false);
+                                    g_antiDebuffModule.clearState(g_bridgeContext);
+                                    g_reachModule.clearState(g_bridgeContext);
+                                    g_autoToolModule.clearState(g_bridgeContext);
+                                    g_autoRodModule.clearState(g_bridgeContext);
+                                    g_throwPotModule.clearState(g_bridgeContext);
+                                    g_autoHealModule.clearState(g_bridgeContext);
+                                    g_blockInModule.reset(g_bridgeContext, view);
+                                    g_clutchModule.reset(view);
+                                }
+                                ResetAutoRodSharedMappings121(env);
+                                lc::game::ResetAutoMaceModernCaches(env);
+                                // Preserves an owned AutoTotem screen whose close
+                                // is still retrying during the active transition.
+                                lc::game::ResetAutoTotemWorldState(env);
+                                lc::game::ResetAutoCrystalCaches(env);
+                                lc::game::ResetAnchorAuraCaches(env);
                                 if (g_lastAutoTotemWorld_121) env->DeleteGlobalRef(g_lastAutoTotemWorld_121);
                                 g_lastAutoTotemWorld_121 = env->NewGlobalRef(worldObj);
                             }
@@ -18747,13 +16342,24 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
                 }
 
                     TryCompleteWorldTransition(env, inWorldNow);
+                    if (IsWorldTransitionActive() && env &&
+                        lc::game::AutoTotemNeedsTick121()) {
+                        // Retry a deferred AutoTotem screen close while the
+                        // transition gate remains active and the player is live.
+                        LockGuard remapGuard(g_jniRemapMtx);
+                        lc::game::UpdateAutoTotem(env, cfg);
+                    }
                     if (!IsWorldTransitionActive()) {
                         // Periodic diagnostic for chest esp config state
                         static DWORD s_cfgLogMs = 0;
                         DWORD nowMs = GetTickCount();
                         if (nowMs - s_cfgLogMs > 10000) {
                             s_cfgLogMs = nowMs;
-                            Log("ScanThread cfg: chestEsp=" + std::to_string(cfg.chestEsp) + " nametags=" + std::to_string(cfg.nametags) + " closestPlayer=" + std::to_string(cfg.closestPlayer) + " hideVanilla=" + std::to_string(cfg.nametagHideVanilla));
+                            Log("ScanThread cfg: chestEsp=" + std::to_string(cfg.chestEsp) + " nametags=" + std::to_string(cfg.nametags) + " closestPlayer=" + std::to_string(cfg.closestPlayer) + " fightStatus=" + std::to_string(cfg.fightStatus) + " hideVanilla=" + std::to_string(cfg.nametagHideVanilla) +
+                                " AutoCrystal=" + std::to_string(cfg.autoCrystalEnabled) + " AnchorAura=" +
+                                std::to_string(cfg.anchorAuraEnabled) + " KillAura=" + std::to_string(cfg.killAura) +
+                                " Backtrack=" + std::to_string(cfg.backtrackEnabled) +
+                                " Triggerbot=" + std::to_string(cfg.triggerbot));
                         }
 
                         if (cfg.nickHiderEnabled || g_nickHiderProfileAliasApplied_121) {
@@ -18765,51 +16371,163 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
                         }
 
                         static bool s_autoTotemWasEnabled = false;
+                        {
+                            LockGuard remapGuard(g_jniRemapMtx);
+                            DrainPendingSlotClick121(env);
+                        }
                     if (cfg.autoTotemEnabled || s_autoTotemWasEnabled) {
                         if (!cfg.autoTotemEnabled ||
                             lc::IsTelemetryIntervalDue(nowMs, lastAutoTotemMs, lc::kAutoTotemIntervalMs)) {
-                            UpdateAutoTotem(env, cfg);
+                            LockGuard remapGuard(g_jniRemapMtx);
+                            lc::game::UpdateAutoTotem(env, cfg);
                             lastAutoTotemMs = nowMs;
-                            s_autoTotemWasEnabled = cfg.autoTotemEnabled;
+                            s_autoTotemWasEnabled = cfg.autoTotemEnabled || lc::game::AutoTotemNeedsTick121();
+                        }
+                    }
+
+                    const bool freecamBlocks = freecam_jvmti::BlocksInteraction();
+                    static bool s_autoCrystalFreecamCleared = false;
+                    static bool s_anchorAuraFreecamCleared = false;
+                    static bool s_killAuraFreecamCleared = false;
+                    static bool s_autoMaceFreecamCleared = false;
+                    if (!freecamBlocks) {
+                        s_autoCrystalFreecamCleared = false;
+                        s_anchorAuraFreecamCleared = false;
+                        s_killAuraFreecamCleared = false;
+                        s_autoMaceFreecamCleared = false;
+                    }
+                    static bool s_autoCrystalWasEnabled = false;
+                    if (cfg.autoCrystalEnabled || s_autoCrystalWasEnabled) {
+                        const bool crystalNeedsFreecamTick = freecamBlocks &&
+                            (!s_autoCrystalFreecamCleared || lc::game::AutoCrystalNeedsTick121());
+                        if (!cfg.autoCrystalEnabled || crystalNeedsFreecamTick ||
+                            lc::IsTelemetryIntervalDue(nowMs, lastAutoCrystalMs, lc::kAutoCrystalIntervalMs)) {
+                            Config crystalCfg = cfg;
+                            if (freecamBlocks) {
+                                crystalCfg.autoCrystalEnabled = false;
+                                s_autoCrystalFreecamCleared = true;
+                            }
+                            LockGuard remapGuard(g_jniRemapMtx);
+                            lc::game::UpdateAutoCrystal121(env, crystalCfg);
+                            lastAutoCrystalMs = nowMs;
+                            // Keep ticking after disable while a pending select or
+                            // slot-restore cleanup still owns the hotbar.
+                            s_autoCrystalWasEnabled =
+                                cfg.autoCrystalEnabled || lc::game::AutoCrystalNeedsTick121();
+                        }
+                    }
+
+                    static bool s_anchorAuraWasEnabled = false;
+                    if (cfg.anchorAuraEnabled || s_anchorAuraWasEnabled) {
+                        const bool anchorNeedsFreecamTick = freecamBlocks &&
+                            (!s_anchorAuraFreecamCleared || lc::game::AnchorAuraBusy121());
+                        if (!cfg.anchorAuraEnabled || anchorNeedsFreecamTick ||
+                            lc::IsTelemetryIntervalDue(nowMs, lastAnchorAuraMs, lc::kAnchorAuraIntervalMs)) {
+                            Config anchorCfg = cfg;
+                            if (freecamBlocks) {
+                                anchorCfg.anchorAuraEnabled = false;
+                                s_anchorAuraFreecamCleared = true;
+                            }
+                            LockGuard remapGuard(g_jniRemapMtx);
+                            lc::game::UpdateAnchorAura121(env, anchorCfg);
+                            lastAnchorAuraMs = nowMs;
+                            // Keep ticking while a slot restore is still pending
+                            // after the module was switched off.
+                            s_anchorAuraWasEnabled = cfg.anchorAuraEnabled || lc::game::AnchorAuraBusy121();
                         }
                     }
 
                     static bool s_killAuraWasEnabled = false;
                     if (cfg.killAura || s_killAuraWasEnabled) {
-                        if (!cfg.killAura ||
+                        bool kaBlockingOrTarget = false;
+                        {
+                            LockGuard lk(g_killAuraRenderMutex_121);
+                            kaBlockingOrTarget = g_killAuraRenderSnapshot_121.blocking ||
+                                                 g_killAuraRenderSnapshot_121.hasTarget;
+                        }
+                        const bool kaNeedsFreecamTick = freecamBlocks &&
+                            (!s_killAuraFreecamCleared || kaBlockingOrTarget);
+                        if (!cfg.killAura || kaNeedsFreecamTick ||
                             lc::IsTelemetryIntervalDue(
                                 nowMs, lastKillAuraMs, lc::kKillAuraWorkerIntervalMs)) {
-                            UpdateKillAura(env, cfg);
-                            if (cfg.killAura) lastKillAuraMs = nowMs;
+                            Config kaCfg = cfg;
+                            if (freecamBlocks) {
+                                kaCfg.killAura = false;
+                                s_killAuraFreecamCleared = true;
+                            }
+                            UpdateKillAura(env, kaCfg);
+                            if (cfg.killAura && !freecamBlocks) lastKillAuraMs = nowMs;
                             s_killAuraWasEnabled = cfg.killAura;
                         }
                     }
 
-                    if (cfg.antiDebuffEnabled) {
+                    if (cfg.autoMaceEnabled || autoMaceWasEnabled) {
+                        const bool maceNeedsFreecamTick = freecamBlocks &&
+                            (!s_autoMaceFreecamCleared || lc::game::AutoMaceSmashActive121());
+                        if (!cfg.autoMaceEnabled || maceNeedsFreecamTick ||
+                            lc::IsTelemetryIntervalDue(nowMs, lastAutoMaceMs, lc::kAutoMaceIntervalMs)) {
+                            Config maceCfg = cfg;
+                            if (freecamBlocks) {
+                                maceCfg.autoMaceEnabled = false;
+                                s_autoMaceFreecamCleared = true;
+                            }
+                            lc::game::UpdateAutoMace121(env, maceCfg);
+                            lastAutoMaceMs = nowMs;
+                            autoMaceWasEnabled = cfg.autoMaceEnabled;
+                        }
+                    }
+
+                    static bool s_antiDebuffWasEnabled = false;
+                    if (cfg.antiDebuffEnabled || s_antiDebuffWasEnabled) {
                         if (lc::IsTelemetryIntervalDue(
-                                nowMs, lastAntiDebuffMs, lc::kAntiDebuffIntervalMs)) {
-                            UpdateAntiDebuff(env, cfg);
+                                nowMs, lastAntiDebuffMs, lc::kAntiDebuffIntervalMs) ||
+                            (!cfg.antiDebuffEnabled && s_antiDebuffWasEnabled)) {
+                            lc::game::RuntimeFlags flags;
+                            flags.mapped = true;
+                            flags.inWorld = inWorldNow;
+                            flags.screenOpen = g_realGuiOpen;
+                            {
+                                LockGuard lk(g_jniStateMtx);
+                                flags.holdingBlock = g_jniHoldingBlock;
+                                flags.breakingBlock = g_jniBreakingBlock;
+                                flags.lookingAtEntity = g_jniLookingAtEntity;
+                                flags.lookingAtEntityLatched = g_jniLookingAtEntityLatched;
+                            }
+                            flags.worldTransitionActive = IsWorldTransitionActive();
+                            lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+                            g_antiDebuffModule.tick(g_bridgeContext, view, cfg);
                             lastAntiDebuffMs = nowMs;
+                            s_antiDebuffWasEnabled = cfg.antiDebuffEnabled;
                         }
                     }
 
                     static bool s_speedBridgeWasEnabled = false;
-                    if (cfg.speedBridge || s_speedBridgeWasEnabled || g_speedBridgeManagingSneak_121) {
+                    if (cfg.speedBridge || s_speedBridgeWasEnabled || g_speedBridgeModule.busy()) {
                         if (lc::IsTelemetryIntervalDue(
                                 nowMs, lastSpeedBridgeMs, lc::kSpeedBridgeIntervalMs) ||
                             (!cfg.speedBridge && s_speedBridgeWasEnabled)) {
-                            UpdateSpeedBridge(env, cfg, inWorldNow);
+                            lc::game::RuntimeFlags flags;
+                            flags.mapped = true;
+                            flags.inWorld = inWorldNow;
+                            {
+                                LockGuard lk(g_jniStateMtx);
+                                flags.screenOpen = g_jniGuiOpen;
+                                flags.holdingBlock = g_jniHoldingBlock;
+                                flags.breakingBlock = g_jniBreakingBlock;
+                                flags.lookingAtEntity = g_jniLookingAtEntity;
+                                flags.lookingAtEntityLatched = g_jniLookingAtEntityLatched;
+                            }
+                            lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+                            g_speedBridgeModule.tick(g_bridgeContext, view, cfg);
                             lastSpeedBridgeMs = nowMs;
                             s_speedBridgeWasEnabled = cfg.speedBridge;
                         }
                     }
 
-                    if (cfg.closestPlayer) {
-                        if (lc::IsTelemetryIntervalDue(
-                                nowMs, lastClosestPlayerMs, lc::kClosestPlayerIntervalMs)) {
-                            UpdateClosestPlayerOverlay(env);
-                            lastClosestPlayerMs = nowMs;
-                        }
+                    if (cfg.aimAssist &&
+                        lc::IsTelemetryIntervalDue(nowMs, lastAimSensitivityMs, 250)) {
+                        RefreshSilentAuraMouseSensitivity(env);
+                        lastAimSensitivityMs = nowMs;
                     }
                     if (cfg.pixelPartyAssist) {
                         if (lc::IsTelemetryIntervalDue(
@@ -18822,42 +16540,106 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
                     static bool s_fastPlaceWasEnabled = false;
                     if (cfg.fastPlace || s_fastPlaceWasEnabled) {
                         if (!cfg.fastPlace || lc::IsTelemetryIntervalDue(nowMs, lastFastPlaceMs, lc::kFastPlaceIntervalMs)) {
-                            jclass mcCls = env->GetObjectClass(g_mcInstance);
-                            UpdateFastPlace121(env, cfg.fastPlace, g_realGuiOpen, inWorldNow, mcCls);
-                            if (mcCls) env->DeleteLocalRef(mcCls);
+                            lc::game::RuntimeFlags flags;
+                            flags.mapped = true;
+                            flags.inWorld = inWorldNow;
+                            flags.screenOpen = g_realGuiOpen;
+                            lc::game::FastPlaceBusy busy;
+                            busy.autoRod = IsAutoRodTransactionActive121();
+                            busy.throwPot = IsThrowPotTransactionActive121();
+                            busy.autoHeal = IsAutoHealTransactionActive121();
+                            busy.blockIn = g_blockInModule.active() || g_clutchModule.active() || freecamBlocks;
+                            busy.autoCrystal = lc::game::AutoCrystalPlacePending121() ||
+                                lc::game::AutoCrystalTransactionPending121();
+                            busy.autoTotem = lc::game::IsAutoTotemTransactionActive121();
+                            {
+                                LockGuard lk(g_killAuraRenderMutex_121);
+                                busy.killAura = g_killAuraRenderSnapshot_121.blocking;
+                            }
+                            busy.anchorAura = lc::game::AnchorAuraBusy121();
+                            lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+                            g_fastPlaceModule.tick(g_bridgeContext, view, cfg, busy);
                             lastFastPlaceMs = nowMs;
                             s_fastPlaceWasEnabled = cfg.fastPlace;
                         }
                     }
 
-                    static bool s_sprintWasEnabled = false;
-                    if (cfg.sprint || s_sprintWasEnabled || g_sprintManaging121) {
-                        if (lc::IsTelemetryIntervalDue(nowMs, lastSprintMs, lc::kSprintIntervalMs) ||
-                            (!cfg.sprint && s_sprintWasEnabled)) {
-                            UpdateSprint121(env, cfg.sprint, g_realGuiOpen, inWorldNow);
-                            lastSprintMs = nowMs;
-                            s_sprintWasEnabled = cfg.sprint;
+                    if (g_sharedModules.needsTick(cfg, nowMs)) {
+                        lc::game::RuntimeFlags flags;
+                        flags.mapped = true;
+                        flags.inWorld = inWorldNow;
+                        flags.screenOpen = g_realGuiOpen;
+                        lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+                        g_sharedModules.tick(g_bridgeContext, view, cfg, nowMs);
+                    }
+                    if ((cfg.freecam || freecam_jvmti::IsActive() || freecam_jvmti::IsDisarmed()) &&
+                        lc::IsTelemetryIntervalDue(nowMs, lastFreecamMs, lc::kFreecamIntervalMs)) {
+                        lc::game::RuntimeFlags flags;
+                        flags.mapped = true;
+                        flags.inWorld = inWorldNow;
+                        {
+                            LockGuard lk(g_jniStateMtx);
+                            flags.screenOpen = g_jniGuiOpen;
                         }
+                        lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+                        freecam_jvmti::Tick(env, g_mcInstance, g_gameClassLoader,
+                                            g_bridgeContext, view, cfg);
+                        lastFreecamMs = nowMs;
+                    }
+                    if (inWorldNow && !IsWorldTransitionActive()) {
+                        lc::render_frame::ArmModern(env, g_jvm, g_gameClassLoader, g_mcInstance,
+                            lc::render_frame::Config{lc::render_frame::Generation::Auto, Log});
+                        lc::render_frame::SetCaptureContext(
+                            g_renderWorldEpoch121.load(std::memory_order_acquire), true);
+                    } else {
+                        lc::render_frame::SetCaptureContext(0, false);
                     }
 
+                    // WTap runs before Sprint so Sprint sees a reset that starts
+                    // or ends in this pass when both are due, instead of one pass later.
                     static bool s_wTapWasEnabled = false;
-                    if (cfg.wTap || s_wTapWasEnabled) {
+                    int movementTick = -1;
+                    const int totemActionTick = lc::game::AutoTotemActionTick121();
+                    const bool windowAction = totemActionTick >= 0 && lastObservedPlayer &&
+                        ReadAutoRodPlayerTick121(env, lastObservedPlayer, &movementTick) &&
+                        movementTick == totemActionTick;
+                    if (!windowAction && (cfg.wTap || s_wTapWasEnabled || g_sprintWTapModule.wtapBusy())) {
                         if (!cfg.wTap || lc::IsTelemetryIntervalDue(nowMs, lastWTapMs, lc::kWTapIntervalMs)) {
-                            UpdateWTap121(env, cfg.wTap, g_realGuiOpen, inWorldNow, lastObservedPlayer);
+                            lc::game::RuntimeFlags flags = ReadFastPollFlags121();
+                            flags.mapped = true;
+                            flags.inWorld = inWorldNow;
+                            flags.screenOpen = g_realGuiOpen;
+                            {
+                                LockGuard lk(g_jniStateMtx);
+                                flags.lookingAtEntity = g_jniLookingAtEntity;
+                                flags.lookingAtEntityLatched = g_jniLookingAtEntityLatched;
+                            }
+                            lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+                            g_sprintWTapModule.tickWTap(g_bridgeContext, view, cfg);
                             lastWTapMs = nowMs;
                             s_wTapWasEnabled = cfg.wTap;
                         }
                     }
 
-                    static bool s_noHurtCamWasEnabled = false;
-                    if (cfg.noHurtCam || s_noHurtCamWasEnabled) {
-                        if (!cfg.noHurtCam || lc::IsTelemetryIntervalDue(nowMs, lastNoHurtCamMs, lc::kNoHurtCamIntervalMs)) {
-                            UpdateNoHurtCam121(env, cfg.noHurtCam, lastObservedPlayer);
-                            lastNoHurtCamMs = nowMs;
-                            s_noHurtCamWasEnabled = cfg.noHurtCam;
+                    static bool s_sprintWasEnabled = false;
+                    if (!windowAction && (cfg.sprint || s_sprintWasEnabled || g_sprintWTapModule.sprintManaging())) {
+                        if (lc::IsTelemetryIntervalDue(nowMs, lastSprintMs, lc::kSprintIntervalMs) ||
+                            (!cfg.sprint && s_sprintWasEnabled)) {
+                            lc::game::RuntimeFlags flags = ReadFastPollFlags121();
+                            flags.mapped = true;
+                            flags.inWorld = inWorldNow;
+                            flags.screenOpen = g_realGuiOpen;
+                            lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+                            g_sprintWTapModule.tickSprint(g_bridgeContext, view, cfg);
+                            lastSprintMs = nowMs;
+                            s_sprintWasEnabled = cfg.sprint;
                         }
                     }
 
+                    if (cfg.jumpCircles && lc::IsTelemetryIntervalDue(nowMs, lastVisualJumpMs, 25)) {
+                        g_visuals.jump(env, g_mcInstance, g_playerField_121, true);
+                        lastVisualJumpMs = nowMs;
+                    }
                     static bool s_tntTimerWasEnabled = false;
                     if (cfg.tntTimer || s_tntTimerWasEnabled) {
                         if (!cfg.tntTimer) {
@@ -18901,28 +16683,32 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
                         g_modernBreaks.clear();
                     }
 
-                    const bool chunkScansEnabled = cfg.chestEsp || cfg.chestStealer || cfg.clickInChests || cfg.blockEsp || cfg.bedPlates;
+                    const bool chunkScansEnabled = cfg.chestEsp || cfg.chestStealer || cfg.clickInChests || cfg.blockEsp || cfg.bedPlates || cfg.baseFinder;
                     const bool chunkScanReady = !chunkScansEnabled ||
                         (!IsWorldTransitionActive() && ProbeModernChunkObject(env));
                     static bool s_fightStatusWasEnabled = false;
                     if (!cfg.fightStatus && s_fightStatusWasEnabled) ResetFightStatusState121();
                     s_fightStatusWasEnabled = cfg.fightStatus;
                     const bool entityProducerEnabled =
-                        cfg.nametags || cfg.nickHiderEnabled || cfg.closestPlayer ||
+                        cfg.nametags || cfg.nickHiderEnabled || cfg.hitParticles || cfg.closestPlayer ||
                         cfg.fightStatus || cfg.aimAssist || cfg.triggerbot ||
                         cfg.fireballWarning || cfg.tntTimer ||
-                        cfg.nametagHideVanilla || g_nametagSuppressionActive_121;
-                    const unsigned int playerInterval = lc::PlayerOverlayIntervalMs(
-                        cfg.aimAssist || cfg.triggerbot);
+                        lc::NeedsPlayerOverlays(cfg) ||
+                        (cfg.nametags && cfg.nametagHideVanilla) ||
+                        g_nametagSuppressionActive_121 || g_nametagSuppressionScoreboard_121;
+                    // Wake on the 15 ms tick-poll beat; UpdatePlayerListOverlay itself
+                    // enforces tick-edge gating with a 50 ms fallback, decoupled from AimAssist.
+                    const unsigned int playerInterval = lc::kVisualTickPollIntervalMs;
                     if (entityProducerEnabled) {
                         if (lc::IsTelemetryIntervalDue(nowMs, lastPlayerScanMs, playerInterval)) {
-                            NativePerfScope playerScanPerf(lc::PERF_PLAYER_SCAN);
+                            lc::NativePerfScope playerScanPerf(lc::PERF_PLAYER_SCAN);
                             UpdatePlayerListOverlay(env);
                             lastPlayerScanMs = nowMs;
                         }
                     } else if (entityProducerWasEnabled) {
                         // Do not let full or newly-enabled fast state packets
                         // publish targets from the last enabled producer run.
+                        g_playerSnapSlot121.reset();
                         LockGuard playerListLock(g_playerListMutex);
                         g_playerList.clear();
                     }
@@ -18936,16 +16722,36 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
                             producerNowMs,
                             lastChestEspScanMs,
                             lc::kChestEspScanIntervalMs);
-                    if (chestEspScanEnabled && chestEspScanDue && chunkScanReady) {
-                        NativePerfScope chestScanPerf(lc::PERF_CHEST_SCAN);
-                        UpdateChestList(env);
+                    if (chestEspScanEnabled && chestEspScanDue) {
+                        lc::NativePerfScope chestScanPerf(lc::PERF_CHEST_SCAN);
+                        bool containerOpen = false;
+                        if (!chunkScanReady) {
+                            std::string sn;
+                            { LockGuard lk(g_jniStateMtx); sn = g_jniScreenName; }
+                            containerOpen = sn.find("ContainerScreen") != std::string::npos ||
+                                sn.find("AbstractContainerScreen") != std::string::npos;
+                        }
+                        if (chunkScanReady) {
+                            UpdateChestList(env);
+                        } else if (containerOpen &&
+                                   producerNowMs - g_chestStealerBlockProbeAtMs.load(std::memory_order_acquire) >= kChestStealerBlockProbeIntervalMs) {
+                            g_chestStealerBlockProbeAtMs.store(producerNowMs, std::memory_order_release);
+                            UpdateChestStealerPhysicalProbe(env);
+                        }
                         lastChestEspScanMs = producerNowMs;
                     }
                     chestEspScanWasEnabled = chestEspScanEnabled;
 
                     if (cfg.blockEsp || cfg.bedPlates) {
-                        NativePerfScope sectionScanPerf(lc::PERF_BLOCK_SCAN);
+                        lc::NativePerfScope sectionScanPerf(lc::PERF_BLOCK_SCAN);
                         UpdateSectionChunkScans(env);
+                    }
+                    if (cfg.baseFinder &&
+                        lc::IsTelemetryIntervalDue(producerNowMs, lastBaseFinderScanMs, lc::kBaseFinderScanIntervalMs)) {
+                        if (chunkScanReady) {
+                            UpdateBaseFinder121Bridge(env, cfg);
+                        }
+                        lastBaseFinderScanMs = producerNowMs;
                     }
                 }
             } else if (g_stateJniReady && !inWorldNow) {
@@ -18953,9 +16759,29 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
                     ScheduleWorldTransition(env, "left-world");
                 {
                     LockGuard remapGuard(g_jniRemapMtx);
-                    ResetAutoRodModernCaches(env);
+                    {
+                        lc::game::RuntimeFlags flags;
+                        flags.mapped = true;
+                        lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+                        g_sprintWTapModule.reset(g_bridgeContext, view);
+                        g_velocityModule.reset(g_bridgeContext, view);
+                        g_sharedModules.resetAll(g_bridgeContext, view);
+                        freecam_jvmti::Reset(env, g_bridgeContext, true, false);
+                        g_antiDebuffModule.reset();
+                        g_reachModule.reset();
+                        g_autoToolModule.reset(g_bridgeContext, view);
+                        g_autoRodModule.reset(g_bridgeContext, view);
+                        g_throwPotModule.reset(g_bridgeContext, view);
+                        g_autoHealModule.reset(g_bridgeContext, view);
+                        g_blockInModule.reset(g_bridgeContext, view);
+                        g_clutchModule.reset(view);
+                    }
+                    ResetAutoRodSharedMappings121(env);
+                    lc::game::ResetAutoMaceModernCaches(env);
+                    lc::game::ResetAutoCrystalCaches(env);
+                    lc::game::ResetAnchorAuraCaches(env);
                 }
-                // Left world — reset caches so next world gets fresh JNI lookups
+                // Left world - reset caches so next world gets fresh JNI lookups
                 lastScanPosValid = false;
                 hadLivePlayer = false;
                 if (lastObservedPlayer) {
@@ -18964,15 +16790,23 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
                 }
                 {
                     LockGuard remapGuard(g_jniRemapMtx);
-                    ResetAutoTotemCaches(env);
+                    lc::game::ResetAutoTotemWorldState(env);
                 }
                 DeleteGlobalRefSafe(env, g_lastAutoTotemWorld_121);
-                if (g_nametagSuppressionActive_121 || !g_modifiedTeamVisibility_121.empty() || !g_lcHideTagsMembers_121.empty()) {
+                lc::ResetBaseFinder121(env, g_baseFinder121, true, g_logPath,
+                          lc::game::SetClientDrainExtraHook121);
+                if (g_nametagSuppressionActive_121 || g_nametagSuppressionScoreboard_121 ||
+                    !g_modifiedTeamVisibility_121.empty() || !g_lcHideTagsMembers_121.empty()) {
                     ResetNametagSuppressionCaches121(env, "left-world");
                 }
-                ReleaseSpeedBridgeSneak121(env);
-                ResetSpeedBridgeMovementTracking121();
-                { LockGuard lk(g_playerListMutex); g_playerList.clear(); }
+                {
+                    lc::game::RuntimeFlags flags;
+                    flags.mapped = true;
+                    lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+                    g_speedBridgeModule.shutdown(g_bridgeContext, view);
+                    g_jumpResetModule.reset(g_bridgeContext, view);
+                }
+                { g_playerSnapSlot121.reset(); LockGuard lk(g_playerListMutex); g_playerList.clear(); }
                 ResetFightStatusState121();
                 { LockGuard lk2(g_chestListMutex); g_chestList.clear(); }
                 ClearChestChunkCache121();
@@ -18989,19 +16823,51 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
         } else {
             if (hadLivePlayer)
                 ScheduleWorldTransition(env, "jni-not-ready");
-            ResetAutoRodModernCaches(env);
+            {
+                LockGuard remapGuard(g_jniRemapMtx);
+                {
+                    lc::game::RuntimeFlags flags;
+                    flags.mapped = true;
+                    lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+                    g_sprintWTapModule.reset(g_bridgeContext, view);
+                    g_velocityModule.clearState(g_bridgeContext);
+                    g_antiDebuffModule.clearState(g_bridgeContext);
+                    g_reachModule.clearState(g_bridgeContext);
+                    g_autoToolModule.clearState(g_bridgeContext);
+                    g_autoRodModule.clearState(g_bridgeContext);
+                    g_throwPotModule.clearState(g_bridgeContext);
+                    g_autoHealModule.clearState(g_bridgeContext);
+                    // This branch runs only when g_mcInstance is null, so a
+                    // GameView restore cannot reach a player. Drop ownership and
+                    // cached mappings without pretending a slot/look restore exists.
+                    g_blockInModule.clearState(g_bridgeContext);
+                    g_clutchModule.clearState();
+                    g_blockInModule.resetMappings(view);
+                }
+                ResetAutoRodSharedMappings121(env);
+                lc::game::ResetAutoMaceModernCaches(env);
+                lc::game::ResetAutoCrystalCaches(env);
+                lc::game::ResetAnchorAuraCaches(env);
+            }
+            freecam_jvmti::Reset(env, g_bridgeContext, true, false);
             lastScanPosValid = false;
             hadLivePlayer = false;
             if (lastObservedPlayer) {
                 env->DeleteGlobalRef(lastObservedPlayer);
                 lastObservedPlayer = nullptr;
             }
-            if (g_nametagSuppressionActive_121 || !g_modifiedTeamVisibility_121.empty() || !g_lcHideTagsMembers_121.empty()) {
+            if (g_nametagSuppressionActive_121 || g_nametagSuppressionScoreboard_121 ||
+                !g_modifiedTeamVisibility_121.empty() || !g_lcHideTagsMembers_121.empty()) {
                 ResetNametagSuppressionCaches121(env, "jni-not-ready");
             }
-            ReleaseSpeedBridgeSneak121(env);
-            ResetSpeedBridgeMovementTracking121();
-            { LockGuard lk(g_playerListMutex); g_playerList.clear(); }
+            {
+                lc::game::RuntimeFlags flags;
+                flags.mapped = true;
+                lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+                g_speedBridgeModule.shutdown(g_bridgeContext, view);
+                g_jumpResetModule.reset(g_bridgeContext, view);
+            }
+            { g_playerSnapSlot121.reset(); LockGuard lk(g_playerListMutex); g_playerList.clear(); }
             ResetFightStatusState121();
             { LockGuard lk2(g_chestListMutex); g_chestList.clear(); }
             ClearChestChunkCache121();
@@ -19011,15 +16877,17 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
             { LockGuard lkTnt(g_modernTntMutex); g_modernTntRecords.clear(); }
             ClearModernBetaOverlays(env);
         }
-        RecordNativePerfSince(lc::PERF_SCAN_LOOP, scanLoopPerfStarted);
+        lc::RecordNativePerfSince(lc::PERF_SCAN_LOOP, scanLoopPerfStarted);
         MaybeLogNativePerfDiagnostics();
-        if (inWorldForSleep) {
+        if (inWorldForSleep && !IsWorldTransitionActive()) {
             const DWORD sleepNow = GetTickCount();
             lc::ConsiderJobSleep(
                 &sleepMs, sleepNow, lastSpeedBridgeMs, lc::kSpeedBridgeIntervalMs,
-                cfg.speedBridge || g_speedBridgeManagingSneak_121);
+                cfg.speedBridge || g_speedBridgeModule.busy());
             lc::ConsiderJobSleep(
                 &sleepMs, sleepNow, lastKillAuraMs, lc::kKillAuraWorkerIntervalMs, cfg.killAura);
+            lc::ConsiderJobSleep(
+                &sleepMs, sleepNow, lastAutoMaceMs, lc::kAutoMaceIntervalMs, cfg.autoMaceEnabled);
             lc::ConsiderJobSleep(
                 &sleepMs, sleepNow, lastReachMs, lc::kReachIntervalMs, cfg.reachEnabled);
             lc::ConsiderJobSleep(
@@ -19027,11 +16895,13 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
             lc::ConsiderJobSleep(
                 &sleepMs, sleepNow, lastAutoTotemMs, lc::kAutoTotemIntervalMs, cfg.autoTotemEnabled);
             lc::ConsiderJobSleep(
+                &sleepMs, sleepNow, lastAutoCrystalMs, lc::kAutoCrystalIntervalMs, cfg.autoCrystalEnabled);
+            lc::ConsiderJobSleep(
+                &sleepMs, sleepNow, lastAnchorAuraMs, lc::kAnchorAuraIntervalMs, cfg.anchorAuraEnabled);
+            lc::ConsiderJobSleep(
                 &sleepMs, sleepNow, lastAntiDebuffMs, lc::kAntiDebuffIntervalMs, cfg.antiDebuffEnabled);
             lc::ConsiderJobSleep(
                 &sleepMs, sleepNow, lastPixelPartyMs, lc::kPixelPartyIntervalMs, cfg.pixelPartyAssist);
-            lc::ConsiderJobSleep(
-                &sleepMs, sleepNow, lastClosestPlayerMs, lc::kClosestPlayerIntervalMs, cfg.closestPlayer);
             lc::ConsiderJobSleep(
                 &sleepMs, sleepNow, lastTrajectoryMs, lc::kTrajectoryIntervalMs, cfg.trajectories);
             lc::ConsiderJobSleep(
@@ -19040,28 +16910,37 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
                 &sleepMs, sleepNow, lastBreakProgressMs, lc::kBreakProgressIntervalMs, cfg.breakProgress);
             lc::ConsiderJobSleep(
                 &sleepMs, sleepNow, lastPlayerScanMs,
-                lc::PlayerOverlayIntervalMs(cfg.aimAssist || cfg.triggerbot),
-                cfg.nametags || cfg.nickHiderEnabled || cfg.closestPlayer ||
+                lc::kVisualTickPollIntervalMs,
+                cfg.nametags || cfg.nickHiderEnabled || cfg.hitParticles || cfg.closestPlayer ||
                 cfg.fireballWarning || cfg.tntTimer ||
-                cfg.fightStatus || cfg.aimAssist || cfg.triggerbot || cfg.nametagHideVanilla);
+                lc::NeedsPlayerOverlays(cfg) ||
+                cfg.fightStatus || cfg.aimAssist || cfg.triggerbot ||
+                (cfg.nametags && cfg.nametagHideVanilla) ||
+                g_nametagSuppressionActive_121 || g_nametagSuppressionScoreboard_121);
             lc::ConsiderJobSleep(
                 &sleepMs, sleepNow, lastChestEspScanMs, lc::kChestEspScanIntervalMs,
                 cfg.chestEsp || cfg.chestStealer || cfg.clickInChests);
+            lc::ConsiderJobSleep(
+                &sleepMs, sleepNow, lastBaseFinderScanMs, lc::kBaseFinderScanIntervalMs,
+                cfg.baseFinder);
             lc::ConsiderJobSleep(
                 &sleepMs, sleepNow, lastNickHiderFallbackMs, lc::kStateReadIntervalMs,
                 cfg.nickHiderEnabled);
             lc::ConsiderJobSleep(
                 &sleepMs, sleepNow, lastFastPlaceMs, lc::kFastPlaceIntervalMs,
                 cfg.fastPlace);
+            g_sharedModules.considerSleep(&sleepMs, sleepNow, cfg);
+            lc::ConsiderJobSleep(
+                &sleepMs, sleepNow, lastFreecamMs, lc::kFreecamIntervalMs,
+                cfg.freecam || freecam_jvmti::IsActive() || freecam_jvmti::IsDisarmed());
             lc::ConsiderJobSleep(
                 &sleepMs, sleepNow, lastSprintMs, lc::kSprintIntervalMs,
-                cfg.sprint || g_sprintManaging121);
+                cfg.sprint || g_sprintWTapModule.sprintManaging());
             lc::ConsiderJobSleep(
                 &sleepMs, sleepNow, lastWTapMs, lc::kWTapIntervalMs,
-                cfg.wTap);
+                cfg.wTap || g_sprintWTapModule.wtapBusy());
             lc::ConsiderJobSleep(
-                &sleepMs, sleepNow, lastNoHurtCamMs, lc::kNoHurtCamIntervalMs,
-                cfg.noHurtCam);
+                &sleepMs, sleepNow, lastVisualJumpMs, 25, cfg.jumpCircles);
             lc::ConsiderJobSleep(
                 &sleepMs, sleepNow, lastTntScanMs, 50,
                 cfg.tntTimer);
@@ -19069,181 +16948,252 @@ static DWORD WINAPI ChestScanThreadProc(LPVOID) {
         if (sleepMs > 0) Sleep(sleepMs);
     }
     if (lastObservedPlayer) env->DeleteGlobalRef(lastObservedPlayer);
-    ReleaseSpeedBridgeSneak121(env);
-    ResetSpeedBridgeMovementTracking121();
-    const bool antiDebuffSafeToUnload = anti_debuff_jvmti::Shutdown(env);
-    if (antiDebuffSafeToUnload) {
-        lc::ShutdownNickHiderJvmti(env);
-        ka_premotion::Shutdown(env);
-    } else {
-        Log("AntiDebuff teardown incomplete; shared JVMTI host remains loaded for a safe detach retry.");
+    {
+        lc::game::RuntimeFlags flags;
+        flags.mapped = true;
+        lc::game::Mc121GameView view(env, g_mcInstance, g_gameClassLoader, flags);
+        g_speedBridgeModule.shutdown(g_bridgeContext, view);
+        g_jumpResetModule.reset(g_bridgeContext, view);
+        g_jumpResetModule.clearState(g_bridgeContext);
     }
-    g_jvm->DetachCurrentThread();
+    const bool premotionShutdown = ka_premotion::Shutdown(env);
+    const bool antiDebuffSafeToUnload =
+        premotionShutdown && anti_debuff_jvmti::Shutdown(env);
+    const bool freecamSafeToUnload =
+        antiDebuffSafeToUnload && freecam_jvmti::Shutdown(env);
+    const bool renderFrameSafeToUnload =
+        freecamSafeToUnload && lc::render_frame::Shutdown(env);
+    if (renderFrameSafeToUnload) {
+        lc::ShutdownNickHiderJvmti(env);
+    } else if (!premotionShutdown) {
+        Log("Premotion teardown incomplete; shared JVMTI host remains loaded for a safe detach retry.");
+    } else if (!antiDebuffSafeToUnload) {
+        Log("AntiDebuff teardown incomplete; shared JVMTI host remains loaded for a safe detach retry.");
+    } else if (!freecamSafeToUnload) {
+        Log("Freecam teardown incomplete; shared JVMTI host remains loaded for a safe detach retry.");
+    } else {
+        Log("RenderFrame teardown incomplete; shared JVMTI host remains loaded for a safe detach retry.");
+    }
+    JniEnv::DetachThisThread(g_jvm);
     return 0;
 }
 
 // ===================== HUD EDITOR =====================
-static void UpdateHudEditor(int winW, int winH) {
-    struct EditorElem { std::string id; ImVec2 tl; float w, h; };
-    static thread_local std::vector<EditorElem> elems;
-    lc::HudLayout layoutDraw;
-    std::string grabbedIdForDraw;
-
-    {
-    LockGuard hudLock(g_hudEditorMutex);
-    if (!g_hudEditor.active) return;
-    if (winW <= 0 || winH <= 0) return;
-
-    // Dragging only works when the OS/GLFW cursor is available (any GUI or chat open).
+static bool IsCursorAvailable121() {
+    // Dragging only works while the game has let go of the cursor, which is exactly what an
+    // open screen (chat included) means to the game. The JNI screen chain is the one probe
+    // that answers it on every renderer: 26.3 runs the SDL3 input backend, which grabs the
+    // cursor through SDL relative-mouse mode, so glfwGetInputMode has no window to read and
+    // the Win32 cursor stays hidden for the whole session — both probes below read
+    // "captured" with a screen up, and dragging never started. UpdateRealGuiState asks the
+    // same state the same way. The two probes stay for a session whose JNI state the poller
+    // has not published yet.
     bool cursorAvailable = false;
-    if (glfwGetCurrentContext_fn && glfwGetInputMode_fn) {
+    { LockGuard lk(g_jniStateMtx); cursorAvailable = g_jniGuiOpen; }
+    if (!cursorAvailable && glfwGetCurrentContext_fn && glfwGetInputMode_fn) {
         void* win = glfwGetCurrentContext_fn();
         if (win) cursorAvailable = (glfwGetInputMode_fn(win, GLFW_CURSOR) == GLFW_CURSOR_NORMAL);
     }
     if (!cursorAvailable) {
-        // Under Vulkan there is no current GL context (glfwGetCurrentContext() == NULL), so
-        // the GLFW query above yields nothing. Fall back to the OS cursor visibility, which
-        // tracks whether the game has released the cursor (a GUI/chat is open) on either
-        // renderer. Harmless for OpenGL: a truly captured cursor is also not "showing".
         cursorAvailable = IsOsCursorVisible();
     }
+    return cursorAvailable;
+}
 
+static void UpdateHudEditor(int winW, int winH) {
+    static thread_local std::vector<aoko::ui::HudEditorElement> elems;
+    static thread_local std::vector<aoko::ui::HudEditorElement> hoverElems;
+    lc::HudLayout layoutDraw;
+    std::string grabbedIdForDraw;
+    bool active = false;
+    bool cursorForHover = false;
+    ImVec2 mouseForHover(0, 0);
+    hoverElems.clear();
+    ImU32 accentColor = IM_COL32(127, 158, 255, 255);
+
+    Config cfgSnapshot;
+    { LockGuard lk(g_configMutex); cfgSnapshot = g_config; }
+    accentColor = ResolveOverlayTheme(cfgSnapshot.guiTheme).accentPrimary;
+
+    bool inWorld = false;
+    bool guiOpen = false;
+    std::string screenName;
+    {
+        LockGuard lk(g_jniStateMtx);
+        inWorld = g_jniInWorld;
+        guiOpen = g_jniGuiOpen;
+        screenName = g_jniScreenName;
+    }
+    const bool inWorldReady = inWorld && !IsWorldTransitionActive();
+    const bool hideWorldPanels = guiOpen && !ScreenChainContainsClass121(screenName, "ChatScreen");
+    const bool chatOpen = guiOpen && !hideWorldPanels;
+    const bool focused = (!g_hwnd || GetForegroundWindow() == g_hwnd);
+
+    {
+        LockGuard hudLock(g_hudEditorMutex);
+        if (winW <= 0 || winH <= 0) return;
+        active = g_hudEditor.active;
+
+        const bool cursorAvailable = IsCursorAvailable121();
+        const bool directCursorOpen = cursorAvailable && !hideWorldPanels;
+        cursorForHover = directCursorOpen;
+
+        ImGuiIO& io = ImGui::GetIO();
+
+        // The 26.1 bridge has no WndProc hook, so ImGui never receives mouse-button
+        // messages (io.MouseDown stays false). Poll the physical button and cursor
+        // position directly, and feed them to ImGui so MousePos is also correct.
+        ImVec2 mouse = io.MousePos;
+        if (g_hwnd) {
+            POINT p;
+            if (GetCursorPos(&p) && ScreenToClient(g_hwnd, &p)) {
+                mouse = ImVec2((float)p.x, (float)p.y);
+                io.MousePos = mouse;
+            }
+        }
+        mouseForHover = mouse;
+
+        const bool physDown = focused && ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
+        static bool s_prevDown = false;
+        const bool physClicked = physDown && !s_prevDown;
+        const bool physReleased = !physDown && s_prevDown;
+        s_prevDown = physDown;
+
+        aoko::ui::HudEditorInput input;
+        input.winW = winW;
+        input.winH = winH;
+        input.moduleListBaseWidth = g_moduleListBaseWidth121;
+        input.moduleListBaseHeight = g_moduleListBaseHeight121;
+        input.mascotSize = cfgSnapshot.mascotSize;
+        input.mouse = mouse;
+        input.mouseReleased = physReleased;
+
+        if (active) {
+            input.mouseDown = cursorAvailable && physDown;
+            input.mouseClicked = cursorAvailable && physClicked;
+            LockGuard lk(g_configMutex);
+            aoko::ui::UpdateHudEditorState(input, g_hudEditor, g_hudLayout, elems);
+            layoutDraw = g_hudLayout;
+            grabbedIdForDraw = g_hudEditor.grabbedId;
+        } else {
+            input.mouseDown = directCursorOpen && physDown;
+            input.mouseClicked = directCursorOpen && physClicked;
+            aoko::ui::DirectDragVisibility vis;
+            if (inWorldReady && !hideWorldPanels) {
+                vis.moduleList = cfgSnapshot.showModuleList;
+                vis.closestPlayer = cfgSnapshot.closestPlayer;
+                vis.pixelParty = cfgSnapshot.pixelPartyAssist;
+                vis.gtbHint = cfgSnapshot.gtbHelper;
+                vis.radar = cfgSnapshot.radar;
+                vis.baseFinder = cfgSnapshot.baseFinder && cfgSnapshot.baseFinderHud;
+                vis.mascotAoko = cfgSnapshot.mascots && cfgSnapshot.mascotAoko;
+                vis.mascotAlice = cfgSnapshot.mascots && cfgSnapshot.mascotAlice;
+            }
+            vis.mascotSize = cfgSnapshot.mascotSize;
+            vis.moduleListBaseWidth = g_moduleListBaseWidth121;
+            vis.moduleListBaseHeight = g_moduleListBaseHeight121;
+            aoko::ui::CollectDirectDragElements(vis, g_hudLayout, winW, winH, g_directDragElements121);
+            LockGuard lk(g_configMutex);
+            aoko::ui::UpdateDirectHudDrag(input, directCursorOpen, g_directDragElements121, g_hudEditor, g_hudLayout);
+            layoutDraw = g_hudLayout;
+            grabbedIdForDraw = g_hudEditor.grabbedId;
+            if (chatOpen || directCursorOpen) hoverElems = g_directDragElements121;
+        }
+    }
+    if (active) {
+        aoko::ui::DrawHudEditorOutlines(ImGui::GetForegroundDrawList(), elems, layoutDraw,
+                                        grabbedIdForDraw, winW, winH);
+    } else if (cursorForHover && !hoverElems.empty()) {
+        aoko::ui::DrawDirectDragHoverOutline(ImGui::GetForegroundDrawList(), hoverElems,
+                                             layoutDraw, mouseForHover, grabbedIdForDraw, accentColor);
+    }
+}
+
+static void RenderMascots121(int winW, int winH, const Config& cfg,
+                             const OverlayTheme& overlayTheme,
+                             const lc::HudLayout& hudLayout) {
+    static bool s_prevEnabled = false;
+    static bool s_prevAoko = false;
+    static bool s_prevAlice = false;
+
+    BgCamState cam;
+    { LockGuard lk(g_bgCamMutex); cam = g_bgCamState; }
+    bool inWorld = false, guiOpen = false, breakingBlock = false, holdingBlock = false, onGround = true;
+    float health = 20.0f, fallDist = 0.0f;
+    int lookHurt = 0;
+    std::string screenName;
+    {
+        LockGuard lk(g_jniStateMtx);
+        inWorld = g_jniInWorld;
+        guiOpen = g_jniGuiOpen;
+        screenName = g_jniScreenName;
+        breakingBlock = g_jniBreakingBlock;
+        holdingBlock = g_jniHoldingBlock;
+        health = g_jniHealth;
+        fallDist = g_jniFallDistance;
+        onGround = g_jniOnGround;
+        lookHurt = g_jniLookingAtEntityHurtTime;
+    }
+
+    const bool active = cfg.mascots && inWorld && !IsWorldTransitionActive() && winW > 0 && winH > 0;
+    if (!active) {
+        if (s_prevEnabled) {
+            g_mascotAoko121.Reset();
+            g_mascotAlice121.Reset();
+        }
+        s_prevEnabled = false;
+        s_prevAoko = false;
+        s_prevAlice = false;
+        return;
+    }
+    if (!s_prevEnabled || (!s_prevAoko && cfg.mascotAoko)) g_mascotAoko121.Reset();
+    if (!s_prevEnabled || (!s_prevAlice && cfg.mascotAlice)) g_mascotAlice121.Reset();
+    s_prevEnabled = true;
+    s_prevAoko = cfg.mascotAoko;
+    s_prevAlice = cfg.mascotAlice;
+
+    aoko::ui::MascotRenderConfig mc;
+    mc.enabled = cfg.mascots;
+    mc.showAoko = cfg.mascotAoko;
+    mc.showAlice = cfg.mascotAlice;
+    mc.size = cfg.mascotSize;
+
+    bool kaTarget = false;
+    { LockGuard lk(g_killAuraRenderMutex_121); kaTarget = g_killAuraRenderSnapshot_121.hasTarget; }
+
+    const bool focused = (!g_hwnd || GetForegroundWindow() == g_hwnd);
+    const bool hideWorldPanels = guiOpen && !ScreenChainContainsClass121(screenName, "ChatScreen");
+    const bool directCursorOpen = IsCursorAvailable121() && !hideWorldPanels;
     ImGuiIO& io = ImGui::GetIO();
+    aoko::ui::MascotGameplayInput in;
+    in.timeSec = ImGui::GetTime();
+    in.dt = io.DeltaTime;
+    // Skip camera-derived velocity while Freecam is detached so mascots stay grounded.
+    in.hasPos = inWorld && cam.camFound && !cfg.freecam;
+    in.posX = cam.camX;
+    in.posY = cam.camY;
+    in.posZ = cam.camZ;
+    in.hasHealth = inWorld && std::isfinite(health);
+    in.health = health;
+    in.hasFallDistance = inWorld && std::isfinite(fallDist);
+    in.fallDistance = fallDist;
+    in.hasOnGround = inWorld;
+    in.onGround = onGround;
+    in.breakingBlock = breakingBlock;
+    in.holdingBlock = holdingBlock;
+    in.sneaking = focused && (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+    in.attacking = focused && !guiOpen && (
+        kaTarget ||
+        lookHurt > 0 ||
+        ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0));
+    in.guiOpen = guiOpen;
 
-    // The 26.1 bridge has no WndProc hook, so ImGui never receives mouse-button
-    // messages (io.MouseDown stays false). Poll the physical button and cursor
-    // position directly, and feed them to ImGui so MousePos is also correct.
-    ImVec2 mouse = io.MousePos;
-    if (g_hwnd) {
-        POINT p;
-        if (GetCursorPos(&p) && ScreenToClient(g_hwnd, &p)) {
-            mouse = ImVec2((float)p.x, (float)p.y);
-            io.MousePos = mouse;
-        }
-    }
-
-    bool physDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
-    static bool s_prevDown = false;
-    bool rawDown     = cursorAvailable && physDown;
-    bool mouseDown     = rawDown;
-    bool mouseClicked  = cursorAvailable && physDown && !s_prevDown;
-    bool mouseReleased = !physDown && s_prevDown;
-    s_prevDown = physDown;
-
-    // Struct for editor-visible elements
-    elems.clear();
-
-    lc::HudLayout layoutSnap;
-    { LockGuard lk(g_configMutex); layoutSnap = g_hudLayout; }
-
-    // Only screen-anchored panels are editable. Nametags and chest ESP boxes
-    // stay attached to the player/chest in the world and are NOT listed here.
-    struct BaseSize { const char* id; float w, h; };
-    static const BaseSize baseSizes[] = {
-        { lc::ELEM_MODULELIST,    120.0f, 200.0f },
-        { lc::ELEM_CLOSESTPLAYER, 220.0f,  80.0f },
-        { lc::ELEM_PIXELPARTY,    200.0f,  70.0f },
-        { lc::ELEM_GTBHINT,       200.0f,  80.0f },
-        { nullptr, 0, 0 }
-    };
-    for (int i = 0; baseSizes[i].id; ++i) {
-        lc::HudElementLayout el = layoutSnap.Resolve(baseSizes[i].id);
-        float sw = baseSizes[i].w * el.scale;
-        float sh = baseSizes[i].h * el.scale;
-        if (std::strcmp(baseSizes[i].id, lc::ELEM_MODULELIST) == 0) {
-            sw = g_moduleListBaseWidth121 * el.scale;
-            sh = g_moduleListBaseHeight121 * el.scale;
-        }
-        ImVec2 tl = lc::HudElementPixelPos(el, sw, sh, winW, winH);
-        elems.push_back({ baseSizes[i].id, tl, sw, sh });
-    }
-
-    // 1. Begin gesture: hit-test on click
-    if (mouseClicked && g_hudEditor.grabbedId.empty()) {
-        const float gripSize = 14.0f;
-        for (const auto& e : elems) {
-            lc::HudElementLayout el = layoutSnap.Resolve(e.id);
-            if (!el.movable && !el.resizable) continue;
-
-            ImVec2 gripTL(e.tl.x + e.w - gripSize, e.tl.y + e.h - gripSize);
-            ImVec2 gripBR(e.tl.x + e.w, e.tl.y + e.h);
-            bool inGrip = el.resizable &&
-                mouse.x >= gripTL.x && mouse.x <= gripBR.x &&
-                mouse.y >= gripTL.y && mouse.y <= gripBR.y;
-            bool inBody = el.movable &&
-                mouse.x >= e.tl.x && mouse.x <= e.tl.x + e.w &&
-                mouse.y >= e.tl.y && mouse.y <= e.tl.y + e.h;
-
-            if (inGrip) {
-                g_hudEditor.grabbedId = e.id;
-                g_hudEditor.mode = lc::HudEditorState::Mode::Resize;
-                g_hudEditor.resizeStartMouseX = mouse.x;
-                g_hudEditor.resizeStartW = e.w;
-                break;
-            } else if (inBody) {
-                g_hudEditor.grabbedId = e.id;
-                g_hudEditor.mode = lc::HudEditorState::Mode::Move;
-                g_hudEditor.grabOffset = ImVec2(mouse.x - e.tl.x, mouse.y - e.tl.y);
-                break;
-            }
-        }
-    }
-
-    // 2. Apply gesture while held
-    if (!g_hudEditor.grabbedId.empty() && mouseDown) {
-        LockGuard lk(g_configMutex);
-        lc::HudElementLayout& el = g_hudLayout.elements[g_hudEditor.grabbedId];
-        if (g_hudEditor.mode == lc::HudEditorState::Mode::Move) {
-            el.x = lc::ClampHudCoord((mouse.x - g_hudEditor.grabOffset.x) / (float)winW);
-            el.y = lc::ClampHudCoord((mouse.y - g_hudEditor.grabOffset.y) / (float)winH);
-        } else if (g_hudEditor.mode == lc::HudEditorState::Mode::Resize) {
-            float baseW = 120.0f;
-            static const BaseSize bs[] = {
-                { lc::ELEM_MODULELIST, 120, 200 }, { lc::ELEM_CLOSESTPLAYER, 220, 80 },
-                { lc::ELEM_PIXELPARTY, 200, 70 }, { lc::ELEM_GTBHINT, 200, 80 }, { nullptr, 0, 0 }
-            };
-            for (int i = 0; bs[i].id; ++i) {
-                if (g_hudEditor.grabbedId == bs[i].id) { baseW = bs[i].w; break; }
-            }
-            if (g_hudEditor.grabbedId == lc::ELEM_MODULELIST && g_moduleListBaseWidth121 > 1.0f) {
-                baseW = g_moduleListBaseWidth121;
-            }
-            const bool rightAnchored = (g_hudEditor.grabbedId == lc::ELEM_MODULELIST);
-            const float deltaX = mouse.x - g_hudEditor.resizeStartMouseX;
-            const float desiredW = rightAnchored
-                ? g_hudEditor.resizeStartW - deltaX
-                : g_hudEditor.resizeStartW + deltaX;
-            el.scale = lc::ClampHudScale(desiredW / baseW);
-            // Do not rewrite el.x here. It is a normalized left anchor and the
-            // default right-aligned list relies on HudElementPixelPos clamping to
-            // keep its right edge steady as the content width changes.
-        }
-    }
-
-    // 3. End gesture: mark dirty
-    if (mouseReleased && !g_hudEditor.grabbedId.empty()) {
-        g_hudEditor.grabbedId.clear();
-        g_hudEditor.mode = lc::HudEditorState::Mode::None;
-        g_hudEditor.layoutDirty = true;
-    }
-
-    // Snapshot the final layout and editor selection before releasing the
-    // editor mutex; ImGui draw calls must not hold it.
-    { LockGuard lk(g_configMutex); layoutDraw = g_hudLayout; }
-    grabbedIdForDraw = g_hudEditor.grabbedId;
-    }
-    ImDrawList* fg = ImGui::GetForegroundDrawList();
-    const float editorScale = (std::max)(0.75f, ImGui::GetFontSize() / 16.0f);
-    for (const auto& e : elems) {
-        lc::HudElementLayout el = layoutDraw.Resolve(e.id);
-        const float sw = e.w; // already scaled
-        const float sh = e.h;
-        ImVec2 tl = lc::HudElementPixelPos(el, sw, sh, winW, winH);
-        ImVec2 br(tl.x + sw, tl.y + sh);
-        const bool grabbed = (grabbedIdForDraw == e.id);
-        aoko::ui::EditorOutline(fg, tl, br, IM_COL32(127, 158, 255, 255),
-                                aoko::ui::PrettyElementId(e.id.c_str()), grabbed, editorScale);
-    }
+    std::string grabbedId;
+    { LockGuard hudLock(g_hudEditorMutex); grabbedId = g_hudEditor.grabbedId; }
+    aoko::ui::RenderMascots(
+        ImGui::GetForegroundDrawList(), mc, hudLayout, winW, winH, in,
+        directCursorOpen, io.MousePos, grabbedId.c_str(), overlayTheme.accentPrimary,
+        g_mascotAoko121, g_mascotAlice121);
 }
 
 static void RenderOverlayPanels(
@@ -19254,209 +17204,154 @@ static void RenderOverlayPanels(
     int winW,
     int winH) {
     if (!inWorld || IsWorldTransitionActive()) return;
-    NativePerfScope overlayPerf(lc::PERF_OVERLAY_RENDER);
+    lc::NativePerfScope overlayPerf(lc::PERF_OVERLAY_RENDER);
     TRACE261_PATH("overlay-render-active");
             ImDrawList* fg = ImGui::GetForegroundDrawList();
             ImGuiIO& io = ImGui::GetIO();
             BgCamState cpCamState;
-            { LockGuard lk(g_bgCamMutex); cpCamState = g_bgCamState; }
+            lc::RenderFrameSnapshot rfSnap;
+            const uint64_t rfEpoch = g_renderWorldEpoch121.load(std::memory_order_acquire);
+            const bool hasRfSnap = lc::render_frame::ReadLatest(rfSnap) &&
+                (rfSnap.worldId == 0 || rfSnap.worldId == rfEpoch);
+            if (hasRfSnap) {
+                cpCamState.camX = rfSnap.camX;
+                cpCamState.camY = rfSnap.camY;
+                cpCamState.camZ = rfSnap.camZ;
+                cpCamState.yaw = rfSnap.yaw;
+                cpCamState.pitch = rfSnap.pitch;
+                cpCamState.fov = rfSnap.fov > 1.0f ? rfSnap.fov : 70.0f;
+                cpCamState.camFound = true;
+                if (lc::FrameHasMatrix(rfSnap.flags)) {
+                    std::memset(cpCamState.view.m, 0, sizeof(cpCamState.view.m));
+                    cpCamState.view.m[0] = cpCamState.view.m[5] = cpCamState.view.m[10] = cpCamState.view.m[15] = 1.0f;
+                    std::memcpy(cpCamState.proj.m, rfSnap.viewProj, sizeof(cpCamState.proj.m));
+                    cpCamState.matsOk = true;
+                }
+            } else {
+                LockGuard lk(g_bgCamMutex);
+                cpCamState = g_bgCamState;
+            }
 
-            // Snapshot player list under lock (background thread updates it concurrently).
-            static thread_local std::vector<PlayerData121> playerSnap;
-            { LockGuard lk(g_playerListMutex); playerSnap = g_playerList; }
+            // Load the immutable player snapshot by reference (zero lock, zero string/vector copy).
+            static const std::vector<PlayerData121> kEmptyPlayerSnap121;
+            const auto playerSnapPtr = g_playerSnapSlot121.load();
+            const std::vector<PlayerData121>& playerSnap = playerSnapPtr ? *playerSnapPtr : kEmptyPlayerSnap121;
+
+            const DWORD overlayNowMs = GetTickCount();
+            const bool hasHookFrame = hasRfSnap && lc::FrameSource(rfSnap.flags) != lc::WorkerFallback;
+            const bool frameHasTick = hasHookFrame && lc::FrameHasTickId(rfSnap.flags);
+            auto interpolatePos = [&](double ex, double ey, double ez,
+                                      double prevX, double prevY, double prevZ,
+                                      bool hasPrevPos, DWORD sampleMs,
+                                      bool hasSampleTick, int32_t sampleTick) -> LegoVec3 {
+                if (!hasPrevPos) return { ex, ey, ez };
+                const double dx = ex - prevX;
+                const double dy = ey - prevY;
+                const double dz = ez - prevZ;
+                if (dx * dx + dy * dy + dz * dz > 64.0) return { ex, ey, ez };
+                const double t = lc::ResolveInterpPartialTicks(
+                    hasHookFrame, frameHasTick, rfSnap.tickId, rfSnap.partialTicks,
+                    hasSampleTick, sampleTick,
+                    static_cast<uint32_t>(overlayNowMs), static_cast<uint32_t>(sampleMs));
+                return { prevX + dx * t, prevY + dy * t, prevZ + dz * t };
+            };
+            auto interpolatePlayerPos = [&](const PlayerData121& p) -> LegoVec3 {
+                return interpolatePos(p.ex, p.ey, p.ez, p.prevX, p.prevY, p.prevZ,
+                                      p.hasPrevPos, p.sampleMs,
+                                      p.hasWorldTick, p.worldTick);
+            };
+
+            // A menu owns the screen: the module list, the HUD cards and the ESP all belong to
+            // the world layer, so they step aside with nametags instead of drawing over the
+            // pause screen. g_realGuiOpen carries the same answer for the elements below that
+            // already test it.
+            const bool screenCoversWorld = ShouldHideWorldRenderModules121();
+
+            if (cfg.autoCrystalEnabled && winW > 1 && winH > 1 && !screenCoversWorld && cpCamState.camFound &&
+                g_hwnd && GetForegroundWindow() == g_hwnd) {
+                autocrystal::PlacementPreview plan;
+                lc::game::AutoCrystalReadPreview121(&plan);
+                bool guiOpen;
+                { LockGuard lk(g_jniStateMtx); guiOpen = g_jniGuiOpen; }
+                if (!guiOpen && plan.Visible(GetTickCount64())) {
+                    const LegoVec3 cam = {cpCamState.camX, cpCamState.camY, cpCamState.camZ};
+                    auto project = [&](autocrystal::Position pos, ImVec2* out) {
+                        const LegoVec3 p = {pos.x, pos.y, pos.z};
+                        return cpCamState.matsOk
+                            ? WorldToScreen(p, cam, cpCamState.view, cpCamState.proj,
+                                winW, winH, &out->x, &out->y)
+                            : WorldToScreen_Angles(p, cam, cpCamState.yaw, cpCamState.pitch,
+                                cpCamState.fov, winW, winH, &out->x, &out->y);
+                    };
+                    autocrystal::DrawPlacement(fg, BuildOverlayUiTheme(overlayTheme), plan, project);
+                }
+            }
 
             // ── Closest Player: styled HUD box above hotbar ───
-            bool renderClosestPlayer = TRACE261_IF("renderClosestPlayer", (cfg.closestPlayer && !playerSnap.empty()));
-            if (renderClosestPlayer) {
-                const auto& cp = playerSnap[0];
-                const float fontSz   = ImGui::GetFontSize();
-                const float smallSz  = std::floor(fontSz * 0.82f);
-                const float padX     = 10.0f;
-                const float padY     = 6.0f;
-                const float boxW     = 220.0f;
-                const float hpBarH   = 4.0f;
-                const float gapRow   = 3.0f;
+            const PlayerData121* target = nullptr;
+            if (!screenCoversWorld && cfg.closestPlayer && !playerSnap.empty()) {
+                if (!cfg.closestPlayerMode) target = &playerSnap.front();
+                else for (const auto& p : playerSnap) {
+                    if (p.targetMode == cfg.closestPlayerMode) { target = &p; break; }
+                }
+            }
+            if (TRACE261_IF("renderClosestPlayer", target != nullptr)) {
+                const auto& cp = *target;
+                const double shownHp = cp.displayHealthValid && std::isfinite(cp.displayHp)
+                    ? cp.displayHp : cp.hp;
 
-                // Build text rows
-                char nameRow[64];
                 char dirArrow = '^';
-
                 bool dirResolved = false;
                 if (cpCamState.camFound) {
+                    const LegoVec3 cpPos = interpolatePlayerPos(cp);
                     LegoVec3 camPos = { cpCamState.camX, cpCamState.camY, cpCamState.camZ };
-                    LegoVec3 targetPos = { cp.ex, cp.ey + 1.2, cp.ez };
+                    LegoVec3 targetPos = { cpPos.x, cpPos.y + 1.2, cpPos.z };
                     float sx = 0.0f, sy = 0.0f;
                     bool projected = cpCamState.matsOk
                         ? WorldToScreen(targetPos, camPos, cpCamState.view, cpCamState.proj,
                                         (int)io.DisplaySize.x, (int)io.DisplaySize.y, &sx, &sy)
                         : WorldToScreen_Angles(targetPos, camPos, cpCamState.yaw, cpCamState.pitch, cpCamState.fov,
                                                (int)io.DisplaySize.x, (int)io.DisplaySize.y, &sx, &sy);
-
                     if (projected) {
-                        float dxScreen = sx - (io.DisplaySize.x * 0.5f);
-                        float dyScreen = sy - (io.DisplaySize.y * 0.5f);
-                        if (std::fabs(dxScreen) > std::fabs(dyScreen))
-                            dirArrow = (dxScreen >= 0.0f) ? '>' : '<';
-                        else
-                            dirArrow = (dyScreen >= 0.0f) ? 'v' : '^';
+                        dirArrow = aoko::ui::ArrowFromScreenDelta(
+                            sx - (io.DisplaySize.x * 0.5f),
+                            sy - (io.DisplaySize.y * 0.5f));
                         dirResolved = true;
                     }
                 }
-
                 if (!dirResolved) {
-                    const float radToDeg = 57.29577951308232f;
-                    double toX = cp.ex - cpCamState.camX;
-                    double toZ = cp.ez - cpCamState.camZ;
-                    float targetYaw = (float)(std::atan2(-toX, toZ) * radToDeg);
-                    float delta = targetYaw - cpCamState.yaw;
-                    while (delta > 180.0f) delta -= 360.0f;
-                    while (delta < -180.0f) delta += 360.0f;
-                    float ad = std::fabs(delta);
-                    if (ad <= 32.0f) dirArrow = '^';
-                    else if (ad >= 148.0f) dirArrow = 'v';
-                    else dirArrow = (delta < 0.0f) ? '<' : '>';
-                }
-                snprintf(nameRow, sizeof(nameRow), "%c %s  %.0fm", dirArrow, cp.name.c_str(), cp.dist);
-
-                // Stats row
-                std::string statsRow;
-                if (cfg.nametagHealth) {
-                    char hb[24]; snprintf(hb, sizeof(hb), "HP %.0f/20", cp.hp);
-                    statsRow += hb;
-                }
-                if (cfg.nametagArmor && cp.armor > 0) {
-                    if (!statsRow.empty()) statsRow += "  |  ";
-                    char ab[16]; snprintf(ab, sizeof(ab), "ARM %d", cp.armor);
-                    statsRow += ab;
-                }
-                if (cfg.nametagShowHeldItem && !cp.heldItem.empty()) {
-                    if (!statsRow.empty()) statsRow += "  ";
-                    statsRow += cp.heldItem;
+                    const LegoVec3 cpPos = interpolatePlayerPos(cp);
+                    dirArrow = aoko::ui::ArrowFromYaw(cpCamState.yaw,
+                                                      cpPos.x - cpCamState.camX,
+                                                      cpPos.z - cpCamState.camZ);
                 }
 
-                lc::HudElementLayout cpLayout = hudLayout.Resolve(lc::ELEM_CLOSESTPLAYER);
-                const float cpScale = cpLayout.scale;
-                const float cpFont = fontSz * cpScale;
-                const float cpSmall = cpFont * 0.80f;
-                const float cpMicro = cpFont * 0.50f;
-                const float cpPadX = 9.0f * cpScale;
-                const float cpPadY = 7.0f * cpScale;
-                const float cpHpBarH = 5.0f * cpScale;
-                const float cpGap = 3.0f * cpScale;
-
-                ImVec2 nameSz = ImGui::CalcTextSize(cp.name.c_str());
-                nameSz.x *= cpScale;
-                ImVec2 statsSz = statsRow.empty() ? ImVec2(0, 0) : ImGui::CalcTextSize(statsRow.c_str());
-                statsSz.x *= cpScale;
-                statsSz.y *= cpScale;
-
-                float contentW = (std::max)(220.0f * cpScale,
-                    nameSz.x + 28.0f * cpScale + cpPadX * 2.0f);
-                contentW = (std::max)(contentW, statsSz.x + cpPadX * 2.0f);
-                float contentH = cpPadY + cpMicro + cpGap + cpFont + cpGap * 1.5f +
-                    cpHpBarH + cpGap;
-                if (!statsRow.empty()) contentH += statsSz.y + cpGap;
-                contentH += cpPadY;
-
-                ImVec2 cpTL = lc::HudElementPixelPos(cpLayout, contentW, contentH, winW, winH);
-                const float rx = cpTL.x;
-                const float ry = cpTL.y;
-                const float rxe = rx + contentW;
-                const float rye = ry + contentH;
-
-                const aoko::ui::Theme cpUi = BuildOverlayUiTheme(overlayTheme);
-                const float cpHealth = std::isfinite(cp.hp) ? (float)cp.hp : 20.0f;
-                const float hpPct = std::max(0.0f, std::min(cpHealth / 20.0f, 1.0f));
-                const float lowPulse = cpHealth <= 6.0f
-                    ? 0.55f + 0.45f * (0.5f + 0.5f * std::sin((float)ImGui::GetTime() * 6.2f))
-                    : 0.0f;
-                aoko::ui::Panel(fg, cpUi, ImVec2(rx, ry), ImVec2(rxe, rye), 7.0f * cpScale,
-                                2.0f + lowPulse * 7.0f, true);
-                fg->AddRectFilled(ImVec2(rx + 1.0f, ry + 6.0f * cpScale),
-                                  ImVec2(rx + 3.2f * cpScale, rye - 6.0f * cpScale),
-                                  aoko::ui::WithAlpha(cpUi.accent, (int)(170 + lowPulse * 60.0f)),
-                                  1.0f * cpScale);
-
-                float curY = ry + cpPadY;
-
-                aoko::ui::TrackedText(fg, ImVec2(rx + cpPadX, curY), "CLOSEST", cpMicro,
-                                      cpUi.accent, 1.3f * cpScale);
-                char distBuf[24];
-                snprintf(distBuf, sizeof(distBuf), "%.0fm", cp.dist);
-                const float distW = aoko::ui::TextWidth(distBuf, cpSmall * 0.92f);
-                const float chipW = 7.0f * cpScale + 3.5f * cpScale + 4.0f * cpScale +
-                    distW + 7.0f * cpScale;
-                const float chipH = cpMicro + 6.0f * cpScale;
-                ImVec2 chipA(rxe - cpPadX - chipW, curY - 1.0f * cpScale);
-                ImVec2 chipB(rxe - cpPadX, chipA.y + chipH);
-                fg->AddRectFilled(chipA, chipB, aoko::ui::WithAlpha(cpUi.accent, 24), 2.0f * cpScale);
-                fg->AddRect(chipA, chipB, aoko::ui::WithAlpha(cpUi.accent, 62),
-                            2.0f * cpScale, 0, 1.0f);
-                aoko::ui::Chevron(fg, ImVec2(chipA.x + 6.5f * cpScale,
-                                             (chipA.y + chipB.y) * 0.5f),
-                                  dirArrow, 3.0f * cpScale, cpUi.accent);
-                aoko::ui::Text(fg, ImVec2(chipA.x + 12.0f * cpScale, chipA.y + 2.5f * cpScale),
-                               distBuf, cpSmall * 0.92f, cpUi.textDim);
-
-                curY += cpMicro + cpGap;
-
-                const float avatarR = 7.0f * cpScale;
-                ImVec2 avatarC(rx + cpPadX + avatarR, curY + cpFont * 0.5f);
-                fg->AddCircleFilled(avatarC, avatarR, aoko::ui::WithAlpha(cpUi.accent, 30), 18);
-                fg->AddCircle(avatarC, avatarR, aoko::ui::WithAlpha(cpUi.accent, 95), 18, 1.0f);
-                char initial[2] = { 0, 0 };
-                for (size_t i = 0; i < cp.name.size(); ++i) {
-                    if (std::isalnum((unsigned char)cp.name[i])) {
-                        initial[0] = (char)std::toupper((unsigned char)cp.name[i]);
-                        break;
-                    }
-                }
-                if (!initial[0]) initial[0] = '?';
-                aoko::ui::TextCentered(fg, avatarC.x, avatarC.y - cpSmall * 0.5f, initial,
-                                       cpSmall * 0.92f, cpUi.text);
-
-                aoko::ui::TextShadowed(fg, ImVec2(avatarC.x + avatarR + 6.0f * cpScale, curY),
-                                       cp.name.c_str(), cpFont, cpUi.text,
-                                       aoko::ui::WithAlpha(cpUi.shadow, 120),
-                                       (std::max)(1.0f, cpScale));
-                curY += cpFont + cpGap * 1.5f;
-
-                const float barX0 = rx + cpPadX;
-                const float barX1 = rxe - cpPadX;
-                const float barFill = barX0 + (barX1 - barX0) * hpPct;
-                fg->AddRectFilled(ImVec2(barX0, curY), ImVec2(barX1, curY + cpHpBarH),
-                                  IM_COL32(8, 14, 22, 190), 2.0f * cpScale);
-                if (hpPct > 0.0f) {
-                    const ImU32 hpCol = aoko::ui::HealthColor(hpPct);
-                    fg->AddRectFilledMultiColor(
-                        ImVec2(barX0, curY), ImVec2(barFill, curY + cpHpBarH),
-                        aoko::ui::WithAlpha(hpCol, 235), aoko::ui::WithAlpha(hpCol, 235),
-                        aoko::ui::WithAlpha(aoko::ui::Mix(hpCol, IM_COL32(0, 0, 0, 255), 0.24f), 235),
-                        aoko::ui::WithAlpha(aoko::ui::Mix(hpCol, IM_COL32(0, 0, 0, 255), 0.24f), 235));
-                    fg->AddRectFilled(ImVec2(barX0, curY + 0.5f * cpScale),
-                                      ImVec2(barFill, curY + 1.2f * cpScale),
-                                      IM_COL32(255, 255, 255, 70), 1.0f * cpScale);
-                }
-                fg->AddLine(ImVec2(barX0 + (barX1 - barX0) * 0.5f, curY + 0.5f * cpScale),
-                            ImVec2(barX0 + (barX1 - barX0) * 0.5f, curY + cpHpBarH - 0.5f * cpScale),
-                            IM_COL32(0, 0, 0, 55), 1.0f);
-                curY += cpHpBarH + cpGap;
-
-                if (!statsRow.empty()) {
-                    aoko::ui::TextShadowed(fg, ImVec2(rx + cpPadX, curY), statsRow.c_str(),
-                                           cpSmall,
-                                           cpHealth <= 6.0f ? aoko::ui::SemanticBad() : cpUi.textDim,
-                                           aoko::ui::WithAlpha(cpUi.shadow, 110), 1.0f);
-                }
+                aoko::ui::ClosestPlayerHudInput input;
+                input.id = lc::StableFightStatusId(cp.stableName);
+                input.portrait = cfg.closestPlayerPortrait;
+                input.name = cp.name.c_str();
+                input.heldText = cp.heldItem.c_str();
+                input.health = shownHp;
+                input.healthKnown = (cp.displayHealthValid && std::isfinite(cp.displayHp)) ||
+                                    (cp.healthAvailable && !cp.rawSpoofed && std::isfinite(cp.hp));
+                input.armor = cp.armor;
+                input.showHealth = cfg.nametagHealth;
+                input.showArmor = cfg.nametagArmor;
+                input.showHeldItem = cfg.nametagShowHeldItem;
+                input.distance = cp.dist;
+                input.dirArrow = dirArrow;
+                aoko::ui::DrawClosestPlayerHud(fg, BuildOverlayUiTheme(overlayTheme),
+                                               hudLayout, winW, winH, input,
+                                               (float)ImGui::GetTime());
             }
 
             // ── Pixel Party Assist HUD ─────────────────────────────
-            bool renderPixelParty = TRACE261_IF("renderPixelParty", cfg.pixelPartyAssist);
+            bool renderPixelParty = TRACE261_IF("renderPixelParty",
+                (!screenCoversWorld && cfg.pixelPartyAssist));
             if (renderPixelParty) {
                 PixelPartySnap121 ppSnap;
                 { LockGuard lk(g_pixelPartyMutex); ppSnap = g_pixelPartySnap; }
 
-                const float baseFont = ImGui::GetFontSize();
                 char dirArrow = '^';
                 bool dirResolved = false;
                 const ImU32 partyCol = ppSnap.targetFound
@@ -19472,14 +17367,10 @@ static void RenderOverlayPanels(
                         : WorldToScreen_Angles(targetPos, camPos, cpCamState.yaw, cpCamState.pitch, cpCamState.fov,
                                                (int)io.DisplaySize.x, (int)io.DisplaySize.y, &sx, &sy);
                     if (projected) {
-                        float dxScreen = sx - (io.DisplaySize.x * 0.5f);
-                        float dyScreen = sy - (io.DisplaySize.y * 0.5f);
-                        if (std::fabs(dxScreen) > std::fabs(dyScreen))
-                            dirArrow = (dxScreen >= 0.0f) ? '>' : '<';
-                        else
-                            dirArrow = (dyScreen >= 0.0f) ? 'v' : '^';
+                        dirArrow = aoko::ui::ArrowFromScreenDelta(
+                            sx - (io.DisplaySize.x * 0.5f),
+                            sy - (io.DisplaySize.y * 0.5f));
                         dirResolved = true;
-
                         fg->AddLine(
                             ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
                             ImVec2(sx, sy),
@@ -19488,13 +17379,7 @@ static void RenderOverlayPanels(
                 }
 
                 if (!dirResolved && ppSnap.targetFound) {
-                    float delta = ppSnap.targetYaw - cpCamState.yaw;
-                    while (delta > 180.0f) delta -= 360.0f;
-                    while (delta < -180.0f) delta += 360.0f;
-                    float ad = std::fabs(delta);
-                    if (ad <= 32.0f) dirArrow = '^';
-                    else if (ad >= 148.0f) dirArrow = 'v';
-                    else dirArrow = (delta < 0.0f) ? '<' : '>';
+                    dirArrow = aoko::ui::ArrowFromYawDelta(ppSnap.targetYaw - cpCamState.yaw);
                 }
 
                 std::string mainText;
@@ -19512,128 +17397,42 @@ static void RenderOverlayPanels(
 
                 lc::HudElementLayout ppLayout = hudLayout.Resolve(lc::ELEM_PIXELPARTY);
                 const float ppScale = ppLayout.scale;
-                const float fontSz = baseFont * ppScale;
-                const float smallSz = fontSz * 0.80f;
-                const float microSz = fontSz * 0.50f;
-                const float padX = 10.0f * ppScale;
-                const float padY = 7.0f * ppScale;
-                const float gapRow = 3.5f * ppScale;
-                const float minW = 216.0f * ppScale;
+                const aoko::ui::PixelPartyCardMetrics metrics =
+                    aoko::ui::MeasurePixelPartyCard(
+                        ppScale, mainText.c_str(),
+                        statusText.empty() ? nullptr : statusText.c_str());
+                ImVec2 ppTL = lc::HudElementPixelPos(
+                    ppLayout, metrics.width, metrics.height, winW, winH);
 
-                const ImVec2 mainSz = ImGui::CalcTextSize(mainText.c_str());
-                const ImVec2 statusSz = statusText.empty() ? ImVec2(0, 0)
-                    : ImGui::CalcTextSize(statusText.c_str());
-                float contentW = (std::max)(minW, (mainSz.x + 42.0f) * ppScale);
-                if (!statusText.empty())
-                    contentW = (std::max)(contentW, statusSz.x * ppScale + padX * 2.0f);
-                float contentH = padY + microSz + gapRow + fontSz + gapRow;
-                if (!statusText.empty()) contentH += smallSz + gapRow;
-                contentH += padY;
-
-                ImVec2 ppTL = lc::HudElementPixelPos(ppLayout, contentW, contentH, winW, winH);
-                const float rx = ppTL.x;
-                const float ry = ppTL.y;
-                const float rxe = rx + contentW;
-                const float rye = ry + contentH;
-
-                const float pulse = ppSnap.targetFound
-                    ? 0.60f + 0.40f * (0.5f + 0.5f * std::sin((float)ImGui::GetTime() * 4.4f))
-                    : 0.0f;
-                const aoko::ui::Theme ppUi = BuildOverlayUiTheme(overlayTheme);
-                aoko::ui::Panel(fg, ppUi, ImVec2(rx, ry), ImVec2(rxe, rye), 7.0f * ppScale,
-                                2.0f + pulse * 8.0f, true);
-                fg->AddRectFilled(ImVec2(rx + 1.0f, ry + 6.0f * ppScale),
-                                  ImVec2(rx + 3.2f * ppScale, rye - 6.0f * ppScale),
-                                  aoko::ui::WithAlpha(partyCol, (int)(160 + pulse * 70.0f)),
-                                  1.0f * ppScale);
-
-                float curY = ry + padY;
-
-                aoko::ui::TrackedText(fg, ImVec2(rx + padX, curY), "PIXEL PARTY", microSz,
-                                      ppUi.accent, 1.3f * ppScale);
-                char stateBuf[24];
-                if (ppSnap.targetFound) snprintf(stateBuf, sizeof(stateBuf), "LOCK");
-                else if (ppSnap.holdingValid) snprintf(stateBuf, sizeof(stateBuf), "SEARCH");
-                else snprintf(stateBuf, sizeof(stateBuf), "IDLE");
-                const float stateW = aoko::ui::TextWidth(stateBuf, microSz * 0.96f) + 10.0f * ppScale;
-                ImVec2 chipA(rxe - padX - stateW, curY - 1.0f * ppScale);
-                ImVec2 chipB(rxe - padX, chipA.y + microSz + 5.0f * ppScale);
-                fg->AddRectFilled(chipA, chipB,
-                                  aoko::ui::WithAlpha(partyCol, ppSnap.targetFound ? 34 : 18),
-                                  2.0f * ppScale);
-                fg->AddRect(chipA, chipB, aoko::ui::WithAlpha(partyCol, 70),
-                            2.0f * ppScale, 0, 1.0f);
-                aoko::ui::TextCentered(fg, (chipA.x + chipB.x) * 0.5f, chipA.y + 2.0f * ppScale,
-                                       stateBuf, microSz * 0.96f,
-                                       ppSnap.targetFound ? partyCol : ppUi.textDim);
-
-                curY += microSz + gapRow;
-
-                const float dotR = 4.0f * ppScale;
-                ImVec2 dotC(rx + padX + dotR + 0.5f * ppScale, curY + fontSz * 0.5f);
-                fg->AddCircleFilled(dotC, dotR + 1.6f * ppScale,
-                                    aoko::ui::WithAlpha(partyCol, 32), 16);
-                fg->AddCircleFilled(dotC, dotR, partyCol, 16);
-                aoko::ui::TextShadowed(fg, ImVec2(dotC.x + dotR + 7.0f * ppScale, curY),
-                                       mainText.c_str(), fontSz, ppUi.text,
-                                       aoko::ui::WithAlpha(ppUi.shadow, 120),
-                                       (std::max)(1.0f, ppScale));
-
-                if (ppSnap.targetFound) {
-                    char distBuf[24];
-                    snprintf(distBuf, sizeof(distBuf), "%.0fm", (float)ppSnap.dist);
-                    const float distW = aoko::ui::TextWidth(distBuf, fontSz * 0.92f);
-                    aoko::ui::Chevron(fg, ImVec2(rxe - padX - distW - 9.0f * ppScale,
-                                                 curY + fontSz * 0.5f),
-                                      dirArrow, 3.6f * ppScale, partyCol);
-                    aoko::ui::TextRight(fg, ImVec2(rxe - padX, curY + 1.0f * ppScale), distBuf,
-                                        fontSz * 0.92f,
-                                        aoko::ui::Mix(partyCol, ppUi.text, 0.35f));
-                }
-                curY += fontSz + gapRow;
-
-                if (!statusText.empty()) {
-                    aoko::ui::TextShadowed(fg, ImVec2(rx + padX, curY), statusText.c_str(),
-                                           smallSz, ppUi.textDim,
-                                           aoko::ui::WithAlpha(ppUi.shadow, 105), 1.0f);
-                }
+                aoko::ui::PixelPartyCardSpec card;
+                card.rx = ppTL.x;
+                card.ry = ppTL.y;
+                card.width = metrics.width;
+                card.height = metrics.height;
+                card.scale = ppScale;
+                card.targetFound = ppSnap.targetFound;
+                card.holdingValid = ppSnap.holdingValid;
+                card.partyColor = partyCol;
+                card.mainText = mainText.c_str();
+                card.statusText = statusText.empty() ? nullptr : statusText.c_str();
+                card.dirArrow = dirArrow;
+                card.distance = (float)ppSnap.dist;
+                card.time = (float)ImGui::GetTime();
+                aoko::ui::DrawPixelPartyCard(fg, BuildOverlayUiTheme(overlayTheme), card);
             }
 
-            // ── Shared camera state — populated by background thread, ZERO JNI here ──
-            LegoVec3 sharedCam = {0,0,0};
-            float sharedYaw = 0.0f, sharedPitch = 0.0f;
-            bool sharedCamFound = false;
-            Matrix4x4 sharedProj = {}, sharedView = {};
-            bool sharedMatsOk = false;
-
-            if (cfg.nametags || cfg.chestEsp || cfg.blockEsp || cfg.fightStatus || cfg.bedPlates || cfg.fireballWarning ||
-                cfg.tntTimer || cfg.trajectories || cfg.murderMystery || cfg.breakProgress) {
-                BgCamState cs;
-                { LockGuard lk(g_bgCamMutex); cs = g_bgCamState; }
-                sharedCam      = { cs.camX, cs.camY, cs.camZ };
-                sharedYaw      = cs.yaw;
-                sharedPitch    = cs.pitch;
-                sharedCamFound = cs.camFound;
-                sharedProj     = cs.proj;
-                sharedView     = cs.view;
-                sharedMatsOk   = cs.matsOk;
-            }
-
-            const DWORD overlayNowMs = GetTickCount();
-            // World-space overlays must follow the current camera exactly.
-            // Temporal smoothing makes boxes and nametags trail during turns.
-            const float overlaySmoothAlpha = 1.0f;
-            struct SmoothedPoint { std::string key; float sx, sy; DWORD lastSeenMs; };
-            struct SmoothedRect  { std::string key; float minSX, minSY, maxSX, maxSY; DWORD lastSeenMs; };
-            static std::vector<SmoothedPoint> s_nametagSmooth;
-            static std::vector<SmoothedRect>  s_chestSmooth;
-            s_nametagSmooth.erase(std::remove_if(s_nametagSmooth.begin(), s_nametagSmooth.end(),
-                [&](const SmoothedPoint& p) { return (overlayNowMs - p.lastSeenMs) > 1200; }), s_nametagSmooth.end());
-            s_chestSmooth.erase(std::remove_if(s_chestSmooth.begin(), s_chestSmooth.end(),
-                [&](const SmoothedRect& r) { return (overlayNowMs - r.lastSeenMs) > 1200; }), s_chestSmooth.end());
+            // Single camera snapshot per frame so every overlay projects against the same view.
+            const LegoVec3 sharedCam = { cpCamState.camX, cpCamState.camY, cpCamState.camZ };
+            const float sharedYaw = cpCamState.yaw;
+            const float sharedPitch = cpCamState.pitch;
+            const bool sharedCamFound = cpCamState.camFound;
+            const Matrix4x4 sharedProj = cpCamState.proj;
+            const Matrix4x4 sharedView = cpCamState.view;
+            const bool sharedMatsOk = cpCamState.matsOk;
 
             int drawnTags = -1;
 
+            // ── Fight Status: immutable off-thread telemetry, renderer-neutral draw ──
             // ── Fight Status: immutable off-thread telemetry, renderer-neutral draw ──
             if (!g_realGuiOpen && cfg.fightStatus && sharedCamFound) {
                 FightStatusDrawSnapshot121 snap;
@@ -19649,77 +17448,29 @@ static void RenderOverlayPanels(
                                 cpCamState.fov, viewportW, viewportH, x, y);
                     };
 
+                    const LegoVec3 fsPos = interpolatePos(
+                        snap.x, snap.y, snap.z, snap.prevX, snap.prevY, snap.prevZ,
+                        snap.hasPrevPos, snap.sampleMs,
+                        snap.hasWorldTick, snap.worldTick);
                     float feetX = 0.0f, feetY = 0.0f, headX = 0.0f, headY = 0.0f;
-                    const bool projected = projectFight({snap.x, snap.y, snap.z}, &feetX, &feetY) &&
-                        projectFight({snap.x, snap.y + 1.8, snap.z}, &headX, &headY);
-                    const bool onScreen = projected && feetX >= 0.0f && feetX <= viewportW &&
-                        headX >= 0.0f && headX <= viewportW && feetY >= 0.0f &&
-                        feetY <= viewportH && headY >= 0.0f && headY <= viewportH;
-                    if (onScreen) {
-                        const float rawHeight = std::fabs(feetY - headY);
-                        const float barHeight = (std::max)(48.0f, (std::min)(110.0f, rawHeight));
-                        const float centerY = (feetY + headY) * 0.5f;
-                        const float topY = centerY - barHeight * 0.5f;
-                        const float bottomY = centerY + barHeight * 0.5f;
-                        const float bodyX = (feetX + headX) * 0.5f;
-                        const float bodyHalfWidth = (std::max)(10.0f,
-                            rawHeight * (0.6f / 1.8f) * 0.5f);
-                        const float barWidth = 8.0f;
-                        const float gap = 7.0f;
-                        const bool drawRight = bodyX + bodyHalfWidth + gap + barWidth + 221.0f <= viewportW;
-                        const float barX0 = drawRight
-                            ? bodyX + bodyHalfWidth + gap
-                            : bodyX - bodyHalfWidth - gap - barWidth;
-                        const float barX1 = barX0 + barWidth;
-                        const float midY = (topY + bottomY) * 0.5f;
-                        const float advantage = fightstatus::Clamp(
-                            snap.normalizedAdvantage, -1.0f, 1.0f);
-
-                        fg->AddRectFilled(ImVec2(barX0, topY), ImVec2(barX1, bottomY),
-                            IM_COL32(16, 18, 24, 210), 2.0f);
-                        if (advantage > 0.0f) {
-                            fg->AddRectFilled(
-                                ImVec2(barX0, midY - barHeight * 0.5f * advantage),
-                                ImVec2(barX1, midY), IM_COL32(70, 220, 105, 245), 2.0f);
-                        } else if (advantage < 0.0f) {
-                            fg->AddRectFilled(ImVec2(barX0, midY),
-                                ImVec2(barX1, midY + barHeight * 0.5f * -advantage),
-                                IM_COL32(235, 75, 75, 245), 2.0f);
-                        }
-                        fg->AddLine(ImVec2(barX0 - 1.0f, midY),
-                            ImVec2(barX1 + 1.0f, midY), IM_COL32(235, 235, 240, 225), 1.0f);
-                        fg->AddRect(ImVec2(barX0, topY), ImVec2(barX1, bottomY),
-                            IM_COL32(225, 225, 235, 210), 2.0f, 0, 1.0f);
-
-                        const char* stateText = snap.result.state == fightstatus::FIGHT_WINNING
-                            ? "WINNING" : snap.result.state == fightstatus::FIGHT_LOSING
-                            ? "LOSING" : "EVEN";
-                        char prediction[96];
-                        if (!snap.result.ready) {
-                            snprintf(prediction, sizeof(prediction), "Gathering data...");
-                        } else {
-                            snprintf(prediction, sizeof(prediction),
-                                "Predicted winner: %s (%d%%)",
-                                snap.result.winner == fightstatus::WINNER_SELF ? "You" : "Opponent",
-                                snap.result.confidence);
-                        }
-                        const ImU32 stateColor = snap.result.state == fightstatus::FIGHT_WINNING
-                            ? IM_COL32(90, 235, 120, 250)
-                            : snap.result.state == fightstatus::FIGHT_LOSING
-                            ? IM_COL32(245, 90, 90, 250) : IM_COL32(235, 220, 120, 250);
-                        const float smallFont = (std::max)(11.0f, ImGui::GetFontSize() * 0.82f);
-                        auto drawText = [&](const char* value, float y, ImU32 color, float size) {
-                            ImVec2 textSize = ImGui::CalcTextSize(value);
-                            textSize.x *= size / ImGui::GetFontSize();
-                            const float x = drawRight ? barX1 + 5.0f : barX0 - 5.0f - textSize.x;
-                            fg->AddText(ImGui::GetFont(), size, ImVec2(x + 1.0f, y + 1.0f),
-                                IM_COL32(0, 0, 0, 220), value);
-                            fg->AddText(ImGui::GetFont(), size, ImVec2(x, y), color, value);
-                        };
-                        drawText(stateText, midY - ImGui::GetFontSize() - 2.0f,
-                            stateColor, ImGui::GetFontSize());
-                        drawText(prediction, midY + 3.0f,
-                            IM_COL32(235, 238, 245, 240), smallFont);
+                    const bool projected = projectFight({fsPos.x, fsPos.y, fsPos.z}, &feetX, &feetY) &&
+                        projectFight({fsPos.x, fsPos.y + 1.8, fsPos.z}, &headX, &headY);
+                    if (projected) {
+                        aoko::ui::FightStatusColors colors;
+                        colors.barBg = IM_COL32(16, 18, 24, 210);
+                        colors.advantageFill = IM_COL32(70, 220, 105, 245);
+                        colors.disadvantageFill = IM_COL32(235, 75, 75, 245);
+                        colors.midLine = IM_COL32(235, 235, 240, 225);
+                        colors.border = IM_COL32(225, 225, 235, 210);
+                        colors.stateWin = IM_COL32(90, 235, 120, 250);
+                        colors.stateLose = IM_COL32(245, 90, 90, 250);
+                        colors.stateEven = IM_COL32(235, 220, 120, 250);
+                        colors.textShadow = IM_COL32(0, 0, 0, 220);
+                        colors.predictionText = IM_COL32(235, 238, 245, 240);
+                        aoko::ui::DrawFightStatusCard(fg, viewportW, viewportH,
+                                                      feetX, feetY, headX, headY,
+                                                      snap.result, snap.normalizedAdvantage,
+                                                      colors);
                     }
                 }
             }
@@ -19729,6 +17480,7 @@ static void RenderOverlayPanels(
             if (renderNametags) {
                 drawnTags = 0;
                 const int nametagRange = lc::ClampOverlayChunkRange(cfg.nametagRange);
+                const aoko::ui::Theme nametagTheme = BuildOverlayUiTheme(overlayTheme);
                 const float nametagLayoutScale =
                     hudLayout.Resolve(lc::ELEM_NAMETAGS).scale;
 
@@ -19745,11 +17497,12 @@ static void RenderOverlayPanels(
 
                     for (const auto& it : playerSnap) {
                         if (LooksLikeFakePlayerLine(it.name)) continue;
-                        if (!lc::InChunkRange((int)std::floor(it.ex), (int)std::floor(it.ez),
+                        const LegoVec3 interpPos = interpolatePlayerPos(it);
+                        if (!lc::InChunkRange((int)std::floor(interpPos.x), (int)std::floor(interpPos.z),
                                 cam.x, cam.z, nametagRange)) continue;
 
                         // Centre of player's head
-                        const LegoVec3 headPos = { it.ex, it.ey + 1.9, it.ez };
+                        const LegoVec3 headPos = { interpPos.x, interpPos.y + 1.9, interpPos.z };
 
                         float sx = 0, sy = 0;
 
@@ -19768,116 +17521,39 @@ static void RenderOverlayPanels(
 
                         if (!projected) continue;
 
-                        // Overlay-only smoothing for visual nametags.
-                        // Keep telemetry JSON coordinates raw (server loop path) so Aim Assist behavior is unchanged.
-                        std::string nametagKey = it.name;
-                        if (nametagKey.empty()) {
-                            char fallbackKey[96];
-                            snprintf(fallbackKey, sizeof(fallbackKey), "p_%.1f_%.1f_%.1f", it.ex, it.ey, it.ez);
-                            nametagKey = fallbackKey;
-                        }
-                        bool tagSmoothFound = false;
-                        for (auto& sm : s_nametagSmooth) {
-                            if (sm.key == nametagKey) {
-                                sm.sx += (sx - sm.sx) * overlaySmoothAlpha;
-                                sm.sy += (sy - sm.sy) * overlaySmoothAlpha;
-                                sm.lastSeenMs = overlayNowMs;
-                                sx = sm.sx;
-                                sy = sm.sy;
-                                tagSmoothFound = true;
-                                break;
-                            }
-                        }
-                        if (!tagSmoothFound) {
-                            s_nametagSmooth.push_back({ nametagKey, sx, sy, overlayNowMs });
-                        }
-
                         // Scale text down with distance, keep readable minimum
                         float val       = 1.0f - (float)(it.dist / 64.0f);
                         float nameScale = std::max(0.65f, std::min(val, 1.0f));
 
-                        std::string nameText = it.name;
-                        std::string statsText = "";
-                                    if (cfg.nametagHealth) {
-                                        char hpBuf[32]; snprintf(hpBuf, sizeof(hpBuf), "%.0f HP", it.hp);
-                                        statsText += hpBuf;
-                                    }
-                                    if (cfg.nametagArmor && it.armor > 0) {
-                                        char armBuf[32]; snprintf(armBuf, sizeof(armBuf), "%s%d ARM", statsText.empty() ? "" : " | ", it.armor);
-                                        statsText += armBuf;
-                                    }
-
-                        const float nameFontSize = std::floor(ImGui::GetFontSize() * nameScale * nametagLayoutScale);
-                        const float infoFontSize = std::floor(nameFontSize * 0.85f);
-                                    
-                                    ImVec2 nameSz = ImGui::CalcTextSize(nameText.c_str());
-                                    nameSz.x *= nameScale * nametagLayoutScale; nameSz.y *= nameScale * nametagLayoutScale;
-                                    
-                                    ImVec2 statsSz = {0,0};
-                                    if (!statsText.empty()) {
-                                        statsSz = ImGui::CalcTextSize(statsText.c_str());
-                                        statsSz.x *= (infoFontSize / ImGui::GetFontSize());
-                                        statsSz.y *= (infoFontSize / ImGui::GetFontSize());
-                                    }
-                                    
-                                    ImVec2 itemSz = {0,0};
-                                    if (cfg.nametagShowHeldItem && !it.heldItem.empty()) {
-                                        itemSz = ImGui::CalcTextSize(it.heldItem.c_str());
-                                        itemSz.x *= (infoFontSize / ImGui::GetFontSize());
-                                        itemSz.y *= (infoFontSize / ImGui::GetFontSize());
-                                    }
-
-                                    float maxW = std::max({nameSz.x, statsSz.x, itemSz.x});
-                                    float totalH = nameSz.y;
-                                    if (statsSz.y > 0) totalH += statsSz.y + 2.0f;
-                                    if (itemSz.y > 0) totalH += itemSz.y + 2.0f;
-
-                                    float pad = std::floor(4.0f * nameScale * nametagLayoutScale);
-                                    float rx = std::floor(sx - maxW / 2.0f);
-                                    float ry = std::floor(sy - totalH - pad * 2.0f);
-                                    ImVec2 pMin = ImVec2(rx - pad, ry);
-                                    ImVec2 pMax = ImVec2(rx + maxW + pad, ry + totalH + pad * 2.0f + 2.0f);
-
-                                    fg->AddRectFilled(pMin, pMax, overlayTheme.moduleBg, 4.0f);
-                                    fg->AddRect(pMin, pMax, overlayTheme.moduleGlassBorder, 4.0f, 0, 1.0f);
-
-                                    float curY = ry + pad;
-                                    
-                                    // Name
-                                    float nx = std::floor(sx - nameSz.x / 2.0f);
-                                    fg->AddText(ImGui::GetFont(), nameFontSize, ImVec2(nx + 1, curY + 1), overlayTheme.moduleTextShadow, nameText.c_str());
-                                    fg->AddText(ImGui::GetFont(), nameFontSize, ImVec2(nx, curY), overlayTheme.moduleText, nameText.c_str());
-                                    curY += nameSz.y + 2.0f;
-                                    
-                                    // Stats
-                                    if (!statsText.empty()) {
-                                        float stx = std::floor(sx - statsSz.x / 2.0f);
-                                        ImU32 statCol = it.hp <= 8.0 ? IM_COL32(255, 100, 100, 245) : overlayTheme.moduleTagText;
-                                        fg->AddText(ImGui::GetFont(), infoFontSize, ImVec2(stx + 1, curY + 1), overlayTheme.moduleTextShadow, statsText.c_str());
-                                        fg->AddText(ImGui::GetFont(), infoFontSize, ImVec2(stx, curY), statCol, statsText.c_str());
-                                        curY += statsSz.y + 2.0f;
-                                    }
-                                    
-                                    // Item
-                                    if (cfg.nametagShowHeldItem && !it.heldItem.empty()) {
-                                        float itx = std::floor(sx - itemSz.x / 2.0f);
-                                        fg->AddText(ImGui::GetFont(), infoFontSize, ImVec2(itx + 1, curY + 1), overlayTheme.moduleTextShadow, it.heldItem.c_str());
-                                        fg->AddText(ImGui::GetFont(), infoFontSize, ImVec2(itx, curY), overlayTheme.accentSecondary, it.heldItem.c_str());
-                                    }
-
-                                    if (cfg.nametagHealth) {
-                                        float hpPct = std::max(0.0f, std::min((float)it.hp / 20.0f, 1.0f));
-                                        float barW  = (pMax.x - pMin.x) * hpPct;
-                                        ImU32 col   = IM_COL32((int)(255 * (1.0f - hpPct)), (int)(220 * hpPct + 35), 60, 255);
-                                        fg->AddRectFilled(ImVec2(pMin.x, pMax.y),
-                                                          ImVec2(pMax.x, pMax.y + std::floor(3.0f * nameScale)), IM_COL32(20, 24, 32, 180), 1.5f);
-                                        fg->AddRectFilled(ImVec2(pMin.x, pMax.y),
-                                                          ImVec2(pMin.x + barW, pMax.y + std::floor(3.0f * nameScale)), col, 1.5f);
-                                    }
-                                    drawnTags++;
-                                }
+                        const double shownHp = it.displayHealthValid && std::isfinite(it.displayHp)
+                            ? it.displayHp : it.hp;
+                        const bool showHp = cfg.nametagHealth &&
+                            ((it.displayHealthValid && std::isfinite(it.displayHp)) ||
+                             (it.healthAvailable && !it.rawSpoofed && std::isfinite(it.hp)));
+                        aoko::ui::DrawNametag(fg, nametagTheme, ImVec2(sx, sy),
+                                              nameScale * nametagLayoutScale, it.name.c_str(),
+                                              cfg.nametagArmor && it.armor > 0 ? it.armor : -1,
+                                              showHp, (float)shownHp,
+                                              cfg.nametagShowHeldItem ? it.heldItem.c_str() : nullptr,
+                                              cfg.nametagOpacity);
+                        drawnTags++;
+                    }
                         } // sharedCamFound && playerSnap
             } // cfg.nametags
+
+            lc::game::BacktrackMarker marker;
+            if (!screenCoversWorld && cfg.backtrackEnabled && cfg.backtrackShowPosition &&
+                sharedCamFound && g_backtrack.marker(marker)) {
+                const int w = (int)io.DisplaySize.x, h = (int)io.DisplaySize.y;
+                aoko::ui::DrawBox3D(fg, marker.x, marker.y + 0.9, marker.z,
+                    0.3, 0.9, 0.3, w, h, overlayTheme.accentPrimary, 0.08f, 1.5f, 4,
+                    [&](double x, double y, double z, float* sx, float* sy) {
+                        const LegoVec3 pos = {x, y, z};
+                        return sharedMatsOk
+                            ? WorldToScreen(pos, sharedCam, sharedView, sharedProj, w, h, sx, sy)
+                            : WorldToScreen_Angles(pos, sharedCam, sharedYaw, sharedPitch, cpCamState.fov, w, h, sx, sy);
+                    });
+            }
 
             // ── Chest ESP: draw bounding rect over each nearby chest ──
             bool renderChestEsp = TRACE261_IF("renderChestEsp", (!g_realGuiOpen && cfg.chestEsp && sharedCamFound));
@@ -19895,6 +17571,14 @@ static void RenderOverlayPanels(
                 const bool       espMatsOk = sharedMatsOk;
                 const Matrix4x4  espProj  = sharedProj;
                 const Matrix4x4  espView  = sharedView;
+                auto project = [&](double x, double y, double z, float* sx, float* sy) {
+                    LegoVec3 corner = { x, y, z };
+                    return espMatsOk
+                        ? WorldToScreen(corner, espCam, espView, espProj,
+                                        (int)io.DisplaySize.x, (int)io.DisplaySize.y, sx, sy)
+                        : WorldToScreen_Angles(corner, espCam, espYaw, espPitch, cpCamState.fov,
+                                               (int)io.DisplaySize.x, (int)io.DisplaySize.y, sx, sy);
+                };
 
                 // One-time diagnostic: log projection state on first ESP frame
                 static bool s_espDiagLogged = false;
@@ -19904,12 +17588,7 @@ static void RenderOverlayPanels(
                     float csx = ch0.hasScreenRect ? (ch0.minScreenX + ch0.maxScreenX) * 0.5f : 0.0f;
                     float csy = ch0.hasScreenRect ? (ch0.minScreenY + ch0.maxScreenY) * 0.5f : 0.0f;
                     bool ok = ch0.hasScreenRect;
-                    if (!ok) {
-                        LegoVec3 center = { ch0.x, ch0.y + 0.5, ch0.z };
-                        ok = espMatsOk
-                            ? WorldToScreen(center, espCam, espView, espProj, (int)io.DisplaySize.x, (int)io.DisplaySize.y, &csx, &csy)
-                            : WorldToScreen_Angles(center, espCam, espYaw, espPitch, cpCamState.fov, (int)io.DisplaySize.x, (int)io.DisplaySize.y, &csx, &csy);
-                    }
+                    if (!ok) ok = project(ch0.x, ch0.y + 0.5, ch0.z, &csx, &csy);
                     Log(std::string("ChestESP diag: matsOk=") + (espMatsOk?"1":"0")
                         + " rendererProjection=" + (ch0.hasScreenRect ? "1" : "0")
                         + " yaw=" + std::to_string(espYaw) + " pitch=" + std::to_string(espPitch)
@@ -19920,8 +17599,6 @@ static void RenderOverlayPanels(
                 {
                     const int winW = (int)io.DisplaySize.x;
                     const int winH = (int)io.DisplaySize.y;
-                    const float fov = cpCamState.fov;
-                    const float lineThick   = 1.5f;
 
                     const int chestEspRange = lc::ClampChestEspRange(cfg.chestEspRange);
                     struct RenderChestCandidate { const ChestData121* chest; double dist; };
@@ -19946,75 +17623,24 @@ static void RenderOverlayPanels(
                             return a.dist < b.dist;
                         });
 
+                    OverlayTheme chestTheme = ResolveOverlayTheme(cfg.guiTheme);
                     for (const auto& candidate : renderChests) {
                         const auto& ch = *candidate.chest;
                         const double chestDist = candidate.dist;
-                        // A chest occupies one block: x±0.5 (from center), y to y+1, z±0.5
-                        // We project 8 corners and find screen AABB
-                        const double offsets[8][3] = {
-                            {-0.5, 0.0, -0.5}, {0.5, 0.0, -0.5}, {-0.5, 0.0, 0.5}, {0.5, 0.0, 0.5},
-                            {-0.5, 1.0, -0.5}, {0.5, 1.0, -0.5}, {-0.5, 1.0, 0.5}, {0.5, 1.0, 0.5}
-                        };
-
-                        float minSX = ch.minScreenX, minSY = ch.minScreenY;
-                        float maxSX = ch.maxScreenX, maxSY = ch.maxScreenY;
-                        int projectedCorners = ch.hasScreenRect ? 8 : 0;
-                        if (!ch.hasScreenRect) {
-                            minSX = minSY = 999999.0f;
-                            maxSX = maxSY = -999999.0f;
-                            for (int c = 0; c < 8; c++) {
-                                LegoVec3 corner = { ch.x + offsets[c][0], ch.y + offsets[c][1], ch.z + offsets[c][2] };
-                                float csx = 0, csy = 0;
-                                bool useMatrices = TRACE261_IF("chestEspUseMatrices", espMatsOk);
-                                bool ok = useMatrices
-                                    ? WorldToScreen(corner, espCam, espView, espProj, winW, winH, &csx, &csy)
-                                    : WorldToScreen_Angles(corner, espCam, espYaw, espPitch, fov, winW, winH, &csx, &csy);
-                                if (!ok) continue;
-                                if (csx < minSX) minSX = csx;
-                                if (csy < minSY) minSY = csy;
-                                if (csx > maxSX) maxSX = csx;
-                                if (csy > maxSY) maxSY = csy;
-                                projectedCorners++;
-                            }
+                        if (cfg.chestEsp3d) {
+                            aoko::ui::DrawChestEspBox3D(
+                                fg, chestTheme, ch.x, ch.y + 0.5, ch.z, 0.5,
+                                winW, winH, 4, chestDist, true, project);
+                            continue;
                         }
-                        if (projectedCorners < 4) continue; // skip if mostly off-screen
-
-                        // Clamp to viewport
-                        minSX = std::max(minSX, 0.0f); minSY = std::max(minSY, 0.0f);
-                        maxSX = std::min(maxSX, (float)winW); maxSY = std::min(maxSY, (float)winH);
-                        if (maxSX <= minSX || maxSY <= minSY) continue;
-
-                        char chestKeyBuf[64];
-                        snprintf(chestKeyBuf, sizeof(chestKeyBuf), "%d,%d,%d",
-                                 (int)std::floor(ch.x), (int)std::floor(ch.y), (int)std::floor(ch.z));
-                        std::string chestKey(chestKeyBuf);
-                        bool chestSmoothFound = false;
-                        for (auto& sm : s_chestSmooth) {
-                            if (sm.key == chestKey) {
-                                sm.minSX += (minSX - sm.minSX) * overlaySmoothAlpha;
-                                sm.minSY += (minSY - sm.minSY) * overlaySmoothAlpha;
-                                sm.maxSX += (maxSX - sm.maxSX) * overlaySmoothAlpha;
-                                sm.maxSY += (maxSY - sm.maxSY) * overlaySmoothAlpha;
-                                sm.lastSeenMs = overlayNowMs;
-                                minSX = sm.minSX; minSY = sm.minSY;
-                                maxSX = sm.maxSX; maxSY = sm.maxSY;
-                                chestSmoothFound = true;
-                                break;
-                            }
-                        }
-                        if (!chestSmoothFound) s_chestSmooth.push_back({ chestKey, minSX, minSY, maxSX, maxSY, overlayNowMs });
-
-                        // Color fades with distance
-                        float t = std::min((float)(chestDist / 40.0f), 1.0f);
-                        ImU32 boxColor = overlayTheme.isGradient
-                            ? LerpImU32(overlayTheme.accentPrimary, overlayTheme.accentSecondary, t)
-                            : overlayTheme.accentPrimary;
-                        ImU32 espBg = WithAlpha(overlayTheme.accentPrimary, 30);
-
-                        // Background
-                        fg->AddRectFilled(ImVec2(minSX, minSY), ImVec2(maxSX, maxSY), espBg);
-                        // Outline
-                        fg->AddRect(ImVec2(minSX, minSY), ImVec2(maxSX, maxSY), boxColor, 0.0f, 0, lineThick);
+                        aoko::ui::EspBoxRect rect = aoko::ui::ComputeEspBoxRect(
+                            ch.x, ch.y + 0.5, ch.z, 0.5,
+                            ch.hasScreenRect,
+                            ch.minScreenX, ch.minScreenY, ch.maxScreenX, ch.maxScreenY,
+                            winW, winH, 4, project);
+                        if (!rect.valid) continue;
+                        aoko::ui::DrawChestEspBox(fg, chestTheme, rect.minX, rect.minY, rect.maxX, rect.maxY,
+                                                  chestDist, true);
                     }
                 }
             } // cfg.chestEsp
@@ -20038,7 +17664,7 @@ static void RenderOverlayPanels(
                         float height = std::abs(fy - hy);
                         float halfWidth = height * (0.6f / 1.8f) * 0.5f;
                         ImU32 color = overlayTheme.accentPrimary;
-                        fg->AddRectFilled(ImVec2(hx - halfWidth, hy), ImVec2(hx + halfWidth, fy), WithAlpha(overlayTheme.accentPrimary, 30));
+                        fg->AddRectFilled(ImVec2(hx - halfWidth, hy), ImVec2(hx + halfWidth, fy), aoko::ui::WithAlpha(overlayTheme.accentPrimary, 30));
                         fg->AddRect(ImVec2(hx - halfWidth, hy), ImVec2(hx + halfWidth, fy), color, 0, 0, 2.0f);
                         if (cfg.killAuraDebugHealth) {
                             char hp[48]; snprintf(hp, sizeof(hp), "Health %.1f", snap.health);
@@ -20073,140 +17699,20 @@ static void RenderOverlayPanels(
                 const bool       espMatsOk = sharedMatsOk;
                 const Matrix4x4  espProj  = sharedProj;
                 const Matrix4x4  espView  = sharedView;
-                const ImU32 espBg = IM_COL32(0, 0, 0, 75);
-
-                // Track nearest projected center per color for tracers + HUD.
-                struct ColorAgg { unsigned int color; int count; double nearest; float nsx, nsy; bool hasScreen; };
-                std::vector<ColorAgg> aggs;
-                auto findAgg = [&](unsigned int col) -> ColorAgg& {
-                    for (auto& a : aggs) if (a.color == col) return a;
-                    aggs.push_back({ col, 0, 1e9, 0, 0, false });
-                    return aggs.back();
+                auto project = [&](double x, double y, double z, float* sx, float* sy) {
+                    LegoVec3 p = { x, y, z };
+                    return espMatsOk
+                        ? WorldToScreen(p, espCam, espView, espProj, winW, winH, sx, sy)
+                        : WorldToScreen_Angles(p, espCam, espYaw, espPitch, fov, winW, winH, sx, sy);
                 };
-
-                for (const auto& b : blocks) {
-                    ColorAgg& agg = findAgg(b.color);
-                    agg.count++;
-
-                    // Project center for tracer/nearest bookkeeping.
-                    float csx = 0, csy = 0;
-                    LegoVec3 center = { b.x, b.y, b.z };
-                    bool ok = espMatsOk
-                        ? WorldToScreen(center, espCam, espView, espProj, winW, winH, &csx, &csy)
-                        : WorldToScreen_Angles(center, espCam, espYaw, espPitch, fov, winW, winH, &csx, &csy);
-                    if (ok && b.dist < agg.nearest) {
-                        agg.nearest = b.dist;
-                        agg.nsx = csx; agg.nsy = csy; agg.hasScreen = true;
-                    }
-
-                    if (cfg.blockEspBoxes) {
-                        const double offsets[8][3] = {
-                            {-0.5, -0.5, -0.5}, {0.5, -0.5, -0.5}, {-0.5, -0.5, 0.5}, {0.5, -0.5, 0.5},
-                            {-0.5,  0.5, -0.5}, {0.5,  0.5, -0.5}, {-0.5,  0.5, 0.5}, {0.5,  0.5, 0.5}
-                        };
-                        float minSX = 999999, minSY = 999999, maxSX = -999999, maxSY = -999999;
-                        int projectedCorners = 0;
-                        for (int c = 0; c < 8; c++) {
-                            LegoVec3 corner = { b.x + offsets[c][0], b.y + offsets[c][1], b.z + offsets[c][2] };
-                            float qx = 0, qy = 0;
-                            bool cok = espMatsOk
-                                ? WorldToScreen(corner, espCam, espView, espProj, winW, winH, &qx, &qy)
-                                : WorldToScreen_Angles(corner, espCam, espYaw, espPitch, fov, winW, winH, &qx, &qy);
-                            if (!cok) continue;
-                            if (qx < minSX) minSX = qx;
-                            if (qy < minSY) minSY = qy;
-                            if (qx > maxSX) maxSX = qx;
-                            if (qy > maxSY) maxSY = qy;
-                            projectedCorners++;
-                        }
-                        if (projectedCorners >= 4) {
-                            minSX = std::max(minSX, 0.0f); minSY = std::max(minSY, 0.0f);
-                            maxSX = std::min(maxSX, (float)winW); maxSY = std::min(maxSY, (float)winH);
-                            if (maxSX > minSX && maxSY > minSY) {
-                                fg->AddRectFilled(ImVec2(minSX, minSY), ImVec2(maxSX, maxSY), espBg);
-                                fg->AddRect(ImVec2(minSX, minSY), ImVec2(maxSX, maxSY), b.color, 0.0f, 0, 1.5f);
-                            }
-                        }
-                    }
-                }
-
-                // Tracers: one line from screen-bottom-center to the nearest block of each color.
-                if (cfg.blockEspTracers) {
-                    ImVec2 origin(io.DisplaySize.x * 0.5f, io.DisplaySize.y);
-                    for (const auto& a : aggs) {
-                        if (!a.hasScreen) continue;
-                        fg->AddLine(origin, ImVec2(a.nsx, a.nsy), a.color, 1.4f);
-                    }
-                }
-
-                // HUD list: one row per color group (swatch + label + count + nearest distance).
-                if (cfg.blockEspHud && !aggs.empty()) {
-                    auto prettyId = [&](unsigned int col) -> std::string {
-                        for (const auto& t : targets) if (t.color == col) {
-                            std::string s = t.id;
-                            for (char& ch : s) if (ch == '_') ch = ' ';
-                            if (!s.empty()) s[0] = (char)std::toupper((unsigned char)s[0]);
-                            return s;
-                        }
-                        return "Block";
-                    };
-
-                    const float padX = 8.0f, padY = 6.0f, rowH = ImGui::GetFontSize() + 4.0f, sw = 10.0f;
-                    std::vector<std::string> rows;
-                    std::vector<unsigned int> rowColors;
-                    rows.reserve(aggs.size());
-                    float maxTextW = 0.0f;
-                    for (const auto& a : aggs) {
-                        char buf[96];
-                        snprintf(buf, sizeof(buf), "%s  x%d  %.0fm", prettyId(a.color).c_str(), a.count, a.nearest);
-                        std::string row = buf;
-                        maxTextW = std::max(maxTextW, ImGui::CalcTextSize(row.c_str()).x);
-                        rows.push_back(row);
-                        rowColors.push_back(a.color);
-                    }
-
-                    std::string title = "Block ESP";
-                    float titleW = ImGui::CalcTextSize(title.c_str()).x;
-                    float contentW = std::max(titleW, sw + 6.0f + maxTextW) + padX * 2;
-                    float contentH = padY + rowH /*title*/ + rowH * (float)rows.size() + padY;
-
-                    lc::HudElementLayout beLayout;
-                    beLayout = hudLayout.Resolve(lc::ELEM_BLOCKESPLIST);
-                    contentW *= beLayout.scale;
-                    contentH *= beLayout.scale;
-
-                    ImVec2 beTL = lc::HudElementPixelPos(beLayout, contentW, contentH, winW, winH);
-                    ImVec2 pMin(beTL.x, beTL.y);
-                    ImVec2 pMax(beTL.x + contentW, beTL.y + contentH);
-                    const aoko::ui::Theme beUi = BuildOverlayUiTheme(overlayTheme);
-                    aoko::ui::Panel(fg, beUi, pMin, pMax, 6.0f, 5.0f, true);
-                    fg->AddRectFilled(ImVec2(beTL.x + 1.0f, beTL.y + 6.0f),
-                                      ImVec2(beTL.x + 3.2f, pMax.y - 6.0f),
-                                      aoko::ui::WithAlpha(beUi.accent, 175), 1.0f);
-
-                    float curY = beTL.y + padY;
-                    aoko::ui::TrackedText(fg, ImVec2(beTL.x + padX, curY),
-                                          "BLOCK ESP", ImGui::GetFontSize() * 0.52f,
-                                          beUi.accent, 1.25f);
-                    char beCount[16];
-                    snprintf(beCount, sizeof(beCount), "%d", (int)rows.size());
-                    aoko::ui::TextRight(fg, ImVec2(pMax.x - padX, curY),
-                                        beCount, ImGui::GetFontSize() * 0.58f,
-                                        beUi.textFaint);
-                    curY += rowH;
-
-                    for (size_t i = 0; i < rows.size(); i++) {
-                        float swY = curY + (rowH - sw) * 0.5f;
-                        fg->AddRectFilled(ImVec2(beTL.x + padX, swY),
-                                          ImVec2(beTL.x + padX + sw, swY + sw),
-                                          rowColors[i], 2.0f);
-                        aoko::ui::TextShadowed(
-                            fg, ImVec2(beTL.x + padX + sw + 6.0f, curY),
-                            rows[i].c_str(), ImGui::GetFontSize() * 0.94f, beUi.text,
-                            aoko::ui::WithAlpha(beUi.shadow, 150), 1.0f);
-                        curY += rowH;
-                    }
-                }
+                aoko::ui::EspBlockEspOptions options;
+                options.boxes = cfg.blockEspBoxes;
+                options.mode3d = cfg.blockEsp3d;
+                options.tracers = cfg.blockEspTracers;
+                options.hud = cfg.blockEspHud;
+                options.minBoxCorners = 4;
+                aoko::ui::DrawBlockEsp(fg, winW, winH, blocks, targets, options,
+                                       hudLayout, BuildOverlayUiTheme(overlayTheme), project);
             } // cfg.blockEsp
 
             // ── BedPlates: Vape-style distance + block icons above beds ──
@@ -20217,162 +17723,163 @@ static void RenderOverlayPanels(
 
                 const int winWBed = (int)io.DisplaySize.x;
                 const int winHBed = (int)io.DisplaySize.y;
-                const bool showDist = cfg.bedPlatesShowDistance;
-                const ImU32 bedBg = overlayTheme.moduleBg;
-                const ImU32 bedBorder = overlayTheme.moduleGlassBorder;
+                auto project = [&](double x, double y, double z, float* sx, float* sy) {
+                    LegoVec3 target = { x, y, z };
+                    return sharedMatsOk
+                        ? WorldToScreen(target, sharedCam, sharedView, sharedProj, winWBed, winHBed, sx, sy)
+                        : WorldToScreen_Angles(target, sharedCam, sharedYaw, sharedPitch,
+                                               cpCamState.fov, winWBed, winHBed, sx, sy);
+                };
+                aoko::ui::DrawBedPlates(fg, winWBed, winHBed, plates,
+                                        cfg.bedPlatesShowDistance, overlayTheme, project);
+            } // cfg.bedPlates
 
-                for (const auto& plate : plates) {
-                    LegoVec3 target = { (double)plate.x + 0.5, (double)plate.y + 1.2, (double)plate.z + 0.5 };
-                    float psx = 0, psy = 0;
-                    bool ok = sharedMatsOk
-                        ? WorldToScreen(target, sharedCam, sharedView, sharedProj, winWBed, winHBed, &psx, &psy)
-                        : WorldToScreen_Angles(target, sharedCam, sharedYaw, sharedPitch, cpCamState.fov, winWBed, winHBed, &psx, &psy);
-                    if (!ok) continue;
-
-                    std::string distLine;
-                    if (showDist) {
-                        char db[32];
-                        snprintf(db, sizeof(db), "%.0fm", plate.dist);
-                        distLine = db;
+            // ── Base Finder: cluster bounds, beacon columns, tracers, HUD panel, inspect card ──
+            if (!g_realGuiOpen && cfg.baseFinder && sharedCamFound) {
+                static thread_local std::vector<lc::BaseSite> baseSites;
+                static thread_local std::vector<lc::BaseLiveMarker> baseLiveMarkers;
+                g_baseFinder121.snapshotRenderSites(sharedCam.x, sharedCam.y, sharedCam.z, baseSites);
+                bool baseLiveLimited = false;
+                if (cfg.baseFinderInspectCard) {
+                    g_baseFinder121.snapshotLiveMarkers(baseLiveMarkers, baseLiveLimited);
+                } else {
+                    baseLiveMarkers.clear();
+                }
+                if (!baseSites.empty() || !baseLiveMarkers.empty()) {
+                    const int winW = (int)io.DisplaySize.x;
+                    const int winH = (int)io.DisplaySize.y;
+                    auto project = [&](double x, double y, double z, float* sx, float* sy) {
+                        LegoVec3 p = { x, y, z };
+                        return sharedMatsOk
+                            ? WorldToScreen(p, sharedCam, sharedView, sharedProj, winW, winH, sx, sy)
+                            : WorldToScreen_Angles(p, sharedCam, sharedYaw, sharedPitch,
+                                                   cpCamState.fov, winW, winH, sx, sy);
+                    };
+                    const aoko::ui::Theme bfTheme = BuildOverlayUiTheme(overlayTheme);
+                    if (!baseSites.empty()) {
+                        aoko::ui::EspBaseFinderOptions opts;
+                        opts.columns = cfg.baseFinderColumns;
+                        opts.tracers = cfg.baseFinderTracers;
+                        opts.hud = cfg.baseFinderHud;
+                        aoko::ui::DrawBaseFinder(fg, winW, winH, baseSites,
+                                                 sharedCam.x, sharedCam.y, sharedCam.z, sharedYaw,
+                                                 opts, hudLayout, bfTheme, project);
                     }
-                    ImVec2 distSz = distLine.empty() ? ImVec2(0, 0) : ImGui::CalcTextSize(distLine.c_str());
-
-                    int iconCount = (int)plate.blocks.size();
-                    float panelW = 0, panelH = 0, iconsY = 0;
-                    lc::BedPlateComputePanelSize(iconCount, showDist, distSz.x, &panelW, &panelH, &iconsY);
-
-                    float bx0 = std::floor(psx - panelW * 0.5f);
-                    float by0 = std::floor(psy - panelH);
-                    ImVec2 pMin(bx0, by0);
-                    ImVec2 pMax(bx0 + panelW, by0 + panelH);
-                    fg->AddRectFilled(pMin, pMax, bedBg, 6.0f);
-                    fg->AddRect(pMin, pMax, bedBorder, 6.0f, 0, 1.0f);
-
-                    if (!distLine.empty()) {
-                        float dtx = std::floor(bx0 + (panelW - distSz.x) * 0.5f);
-                        fg->AddText(ImVec2(dtx + 1, by0 + 2 + 1), overlayTheme.moduleTextShadow, distLine.c_str());
-                        fg->AddText(ImVec2(dtx, by0 + 2), overlayTheme.accentPrimary, distLine.c_str());
-                    }
-
-                    if (iconCount == 0) {
-                        float ix = bx0 + (panelW - lc::kBedPlateIconW) * 0.5f;
-                        float iy = by0 + iconsY;
-                        lc::BedPlateDrawIcon(fg, ix, iy, "red_bed");
-                    } else {
-                        float iconsW = (float)iconCount * lc::kBedPlateIconW
-                            + (float)(iconCount - 1) * lc::kBedPlateIconPad;
-                        float ix = bx0 + (panelW - iconsW) * 0.5f;
-                        float iy = by0 + iconsY;
-                        for (int i = 0; i < iconCount; i++) {
-                            lc::BedPlateDrawIcon(fg, ix, iy, plate.blocks[i]);
-                            ix += lc::kBedPlateIconW + lc::kBedPlateIconPad;
-                        }
+                    if (!baseLiveMarkers.empty()) {
+                        aoko::ui::DrawBaseFinderLiveAndInspect(
+                            fg, winW, winH, baseLiveMarkers, baseLiveLimited,
+                            sharedCam.x, sharedCam.y, sharedCam.z, sharedYaw, sharedPitch,
+                            cfg.baseFinderInspectCard, bfTheme, project);
                     }
                 }
-            } // cfg.bedPlates
+            }
 
             // ── Fireball Warning: box + arrow + sound for holders ──
             bool renderFireball = TRACE261_IF("renderFireballWarning", (!g_realGuiOpen && cfg.fireballWarning && sharedCamFound));
             if (renderFireball) {
                 const int winW = (int)io.DisplaySize.x;
                 const int winH = (int)io.DisplaySize.y;
-                const ImU32 warnBox = IM_COL32(255, 80, 60, 255);
-                const ImU32 warnFill = IM_COL32(255, 80, 60, 28);
-                const ImU32 warnText = IM_COL32(255, 120, 90, 255);
-                const float cx = (float)winW * 0.5f;
-                const float cy = (float)winH * 0.5f;
-                const float edgeRadius = (std::min)(winW, winH) * 0.38f;
-                const float radToDeg = 57.29577951308232f;
+                auto project = [&](double x, double y, double z, float* sx, float* sy) {
+                    LegoVec3 p = { x, y, z };
+                    return sharedMatsOk
+                        ? WorldToScreen(p, sharedCam, sharedView, sharedProj, winW, winH, sx, sy)
+                        : WorldToScreen_Angles(p, sharedCam, sharedYaw, sharedPitch,
+                                               cpCamState.fov, winW, winH, sx, sy);
+                };
+                std::vector<aoko::ui::FireballTarget> targets;
                 for (const auto& p : playerSnap) {
                     if (p.stableName.empty() || LooksLikeFakePlayerLine(p.stableName)) continue;
                     if (!lc::IsFireballHolderText(p.heldItem)) continue;
+                    const LegoVec3 interpPos = interpolatePlayerPos(p);
+                    aoko::ui::FireballTarget t;
+                    t.x = interpPos.x; t.y = interpPos.y; t.z = interpPos.z;
+                    t.name = p.name.c_str();
+                    t.dist = p.dist;
+                    targets.push_back(t);
+                }
+                aoko::ui::DrawFireballWarning(fg, winW, winH, overlayTheme,
+                                              cfg.fireballWarningBox, cfg.fireballWarningArrow,
+                                              targets, sharedCam.x, sharedCam.z, sharedYaw,
+                                              project, cfg.fireballWarning3d);
+            }
 
-                    LegoVec3 feet = { p.ex, p.ey, p.ez };
-                    LegoVec3 head = { p.ex, p.ey + 1.8, p.ez };
-                    float feetX = 0, feetY = 0, headX = 0, headY = 0;
-                    bool projected = sharedMatsOk
-                        ? (WorldToScreen(feet, sharedCam, sharedView, sharedProj, winW, winH, &feetX, &feetY) &&
-                           WorldToScreen(head, sharedCam, sharedView, sharedProj, winW, winH, &headX, &headY))
-                        : (WorldToScreen_Angles(feet, sharedCam, sharedYaw, sharedPitch, cpCamState.fov, winW, winH, &feetX, &feetY) &&
-                           WorldToScreen_Angles(head, sharedCam, sharedYaw, sharedPitch, cpCamState.fov, winW, winH, &headX, &headY));
-                    const bool onScreen = projected && feetX >= -50.0f && feetX <= (float)winW + 50.0f &&
-                        feetY >= -50.0f && feetY <= (float)winH + 50.0f;
+            if (!screenCoversWorld && lc::NeedsPlayerOverlays(cfg) && sharedCamFound) {
+                const int winW = (int)io.DisplaySize.x;
+                const int winH = (int)io.DisplaySize.y;
+                static thread_local std::vector<aoko::ui::EspPlayerRenderData> espPlayers;
+                espPlayers.clear();
+                espPlayers.reserve(playerSnap.size());
+                for (const auto& p : playerSnap) {
+                    if (p.stableName.empty() || LooksLikeFakePlayerLine(p.stableName)) continue;
+                    const LegoVec3 interpPos = interpolatePlayerPos(p);
+                    aoko::ui::EspPlayerRenderData rec;
+                    rec.x = interpPos.x;
+                    rec.y = interpPos.y;
+                    rec.z = interpPos.z;
+                    rec.dist = p.dist;
+                    rec.health = (float)(p.displayHealthValid ? p.displayHp : p.hp);
+                    rec.healthValid = p.displayHealthValid || (p.healthAvailable && !p.rawSpoofed);
+                    espPlayers.push_back(rec);
+                }
+                const aoko::ui::Theme uiTheme = BuildOverlayUiTheme(overlayTheme);
+                aoko::ui::EspProjectFn project = [&](double x, double y, double z, float* sx, float* sy) {
+                    LegoVec3 p = { x, y, z };
+                    return sharedMatsOk
+                        ? WorldToScreen(p, sharedCam, sharedView, sharedProj, winW, winH, sx, sy)
+                        : WorldToScreen_Angles(p, sharedCam, sharedYaw, sharedPitch,
+                                               cpCamState.fov, winW, winH, sx, sy);
+                };
+                aoko::ui::DrawPlayerOverlays(fg, winW, winH, espPlayers,
+                                             sharedCam.x, sharedCam.z, sharedYaw,
+                                             hudLayout, uiTheme, cfg, project);
+            }
 
-                    if (cfg.fireballWarningBox && onScreen) {
-                        float rawH = std::fabs(feetY - headY);
-                        float boxH = (std::max)(48.0f, (std::min)(160.0f, rawH));
-                        float boxW = (std::max)(22.0f, boxH * 0.45f);
-                        float bodyX = (feetX + headX) * 0.5f;
-                        float centerY = (feetY + headY) * 0.5f;
-                        ImVec2 bMin(bodyX - boxW * 0.5f, centerY - boxH * 0.5f);
-                        ImVec2 bMax(bodyX + boxW * 0.5f, centerY + boxH * 0.5f);
-                        fg->AddRectFilled(bMin, bMax, warnFill, 0.0f);
-                        fg->AddRect(bMin, bMax, warnBox, 0.0f, 0, 2.0f);
-                        char label[96];
-                        snprintf(label, sizeof(label), "%s  %.0fm FIREBALL!", p.name.c_str(), p.dist);
-                        ImVec2 labelSz = ImGui::CalcTextSize(label);
-                        float lx = (std::max)(4.0f, (std::min)(bodyX - labelSz.x * 0.5f, (float)winW - labelSz.x - 4.0f));
-                        float ly = (std::max)(4.0f, bMin.y - labelSz.y - 6.0f);
-                        fg->AddText(ImVec2(lx + 1, ly + 1), overlayTheme.moduleTextShadow, label);
-                        fg->AddText(ImVec2(lx, ly), warnText, label);
-                    }
-
-                    if (cfg.fireballWarningArrow) {
-                        if (onScreen) {
-                            fg->AddLine(ImVec2(cx, (float)winH - 12.0f), ImVec2((feetX + headX) * 0.5f, (feetY + headY) * 0.5f),
-                                IM_COL32(255, 110, 80, 170), 1.5f);
-                        }
-                        double toX = p.ex - sharedCam.x;
-                        double toZ = p.ez - sharedCam.z;
-                        float targetYaw = (float)(std::atan2(-toX, toZ) * radToDeg);
-                        float delta = targetYaw - sharedYaw;
-                        while (delta > 180.0f) delta -= 360.0f;
-                        while (delta < -180.0f) delta += 360.0f;
-                        float ang = delta * 3.14159265358979f / 180.0f;
-                        float ax = cx + std::sin(ang) * edgeRadius;
-                        float ay = cy - std::cos(ang) * edgeRadius;
-                        // Triangle pointing outward.
-                        float sz = 10.0f;
-                        float dx = std::sin(ang), dy = -std::cos(ang);
-                        float px = -dy, py = dx;
-                        ImVec2 tip(ax + dx * sz, ay + dy * sz);
-                        ImVec2 left(ax - dx * sz * 0.6f + px * sz * 0.7f, ay - dy * sz * 0.6f + py * sz * 0.7f);
-                        ImVec2 right(ax - dx * sz * 0.6f - px * sz * 0.7f, ay - dy * sz * 0.6f - py * sz * 0.7f);
-                        fg->AddTriangleFilled(tip, left, right, IM_COL32(255, 90, 65, 235));
-                        fg->AddTriangle(tip, left, right, IM_COL32(255, 200, 180, 255), 1.5f);
-                    }
+            {
+                lc::freecam::FreecamPose fcPose;
+                if (!screenCoversWorld && sharedCamFound &&
+                    freecam_jvmti::GetPose(fcPose) && fcPose.showBody &&
+                    fcPose.distanceFromBody >= lc::freecam::FreecamCore::kShowBodyMinDistance) {
+                    const int winW = (int)io.DisplaySize.x;
+                    const int winH = (int)io.DisplaySize.y;
+                    const aoko::ui::Theme uiTheme = BuildOverlayUiTheme(overlayTheme);
+                    aoko::ui::EspProjectFn project = [&](double x, double y, double z, float* sx, float* sy) {
+                        LegoVec3 p = { x, y, z };
+                        return sharedMatsOk
+                            ? WorldToScreen(p, sharedCam, sharedView, sharedProj, winW, winH, sx, sy)
+                            : WorldToScreen_Angles(p, sharedCam, sharedYaw, sharedPitch,
+                                                   cpCamState.fov, winW, winH, sx, sy);
+                    };
+                    aoko::ui::DrawFreecamBodyMarker(fg, winW, winH,
+                                                    fcPose.bodyX, fcPose.bodyY, fcPose.bodyZ,
+                                                    fcPose.distanceFromBody, uiTheme, project);
                 }
             }
 
-            if (!g_realGuiOpen && cfg.tntTimer && sharedCamFound) {
+            if (!g_realGuiOpen && (cfg.tntTimer || cfg.jumpCircles || cfg.hitParticles) && sharedCamFound) {
                 const int winW = (int)io.DisplaySize.x;
                 const int winH = (int)io.DisplaySize.y;
                 std::vector<ModernTntRecord> tntSnap;
-                {
+                if (cfg.tntTimer) {
                     LockGuard lk(g_modernTntMutex);
                     tntSnap = g_modernTntRecords;
                 }
-                ImDrawList* dl = ImGui::GetBackgroundDrawList();
-                for (const auto& t : tntSnap) {
-                    LegoVec3 pos = { (float)t.x, (float)t.y, (float)t.z };
-                    float sx = 0, sy = 0;
-                    bool projected = sharedMatsOk
-                        ? WorldToScreen(pos, sharedCam, sharedView, sharedProj, winW, winH, &sx, &sy)
-                        : WorldToScreen_Angles(pos, sharedCam, sharedYaw, sharedPitch, cpCamState.fov, winW, winH, &sx, &sy);
-                    if (projected && sx >= -50.0f && sx <= (float)winW + 50.0f && sy >= -50.0f && sy <= (float)winH + 50.0f) {
-                        char buf[32];
-                        snprintf(buf, sizeof(buf), "%.1fs", t.fuseSeconds);
-                        ImVec2 tsz = ImGui::CalcTextSize(buf);
-                        ImVec2 pMin(sx - tsz.x * 0.5f - 5.0f, sy - tsz.y * 0.5f - 3.0f);
-                        ImVec2 pMax(sx + tsz.x * 0.5f + 5.0f, sy + tsz.y * 0.5f + 3.0f);
-                        dl->AddRectFilled(pMin, pMax, IM_COL32(10, 15, 24, 210), 4.0f);
-                        dl->AddRect(pMin, pMax, IM_COL32(50, 180, 240, 180), 4.0f);
-                        ImU32 col = t.fuseSeconds > 2.0f ? IM_COL32(80, 255, 120, 255)
-                                  : t.fuseSeconds > 1.0f ? IM_COL32(255, 200, 60, 255)
-                                  : IM_COL32(255, 70, 70, 255);
-                        dl->AddText(ImVec2(sx - tsz.x * 0.5f, sy - tsz.y * 0.5f), col, buf);
-                    }
-                }
+                auto project = [&](double x, double y, double z, float* sx, float* sy) {
+                    LegoVec3 pos = { x, y, z };
+                    return sharedMatsOk
+                        ? WorldToScreen(pos, sharedCam, sharedView, sharedProj, winW, winH, sx, sy)
+                        : WorldToScreen_Angles(pos, sharedCam, sharedYaw, sharedPitch, cpCamState.fov, winW, winH, sx, sy);
+                };
+                aoko::ui::TntTimerOptions options;
+                options.cullToViewport = true;
+                options.theme = BuildOverlayUiTheme(overlayTheme);
+                options.now = GetTickCount64();
+                options.pulse = cfg.tntTimerPulse;
+                if (cfg.hitParticles || cfg.jumpCircles)
+                    aoko::ui::DrawWorldEffects(ImGui::GetBackgroundDrawList(), options.theme, g_visuals.snapshot(),
+                        options.now, cfg.hitParticles ? cfg.hitParticleCount : 0, cfg.hitParticleShape,
+                        cfg.jumpCircles ? (float)cfg.jumpCircleRadius : 0.0f, project);
+                aoko::ui::DrawTntTimer(ImGui::GetBackgroundDrawList(), winW, winH,
+                                       tntSnap, options, project);
             }
 
             // ── Beta overlays: Trajectories, Murder Mystery, Break Progress (draw-only) ──
@@ -20385,241 +17892,84 @@ static void RenderOverlayPanels(
                         ? WorldToScreen(p, sharedCam, sharedView, sharedProj, vw, vh, sx, sy)
                         : WorldToScreen_Angles(p, sharedCam, sharedYaw, sharedPitch, cpCamState.fov, vw, vh, sx, sy);
                 };
+                static thread_local ModernTrajectorySnap trajSnap;
+                static thread_local std::vector<aoko::ui::MurderTag> murderSnap;
+                static thread_local std::vector<aoko::ui::BreakTag> breakSnap;
+                aoko::ui::BetaOverlayInput input;
                 if (cfg.trajectories) {
-                    static thread_local ModernTrajectorySnap trajSnap;
                     { LockGuard lk(g_modernTrajMutex); trajSnap = g_modernTraj; }
                     if (trajSnap.active) {
-                        aoko::ui::DrawTrajectory(ImGui::GetBackgroundDrawList(), BuildOverlayUiTheme(overlayTheme),
-                            trajSnap.points, trajSnap.hitBlock, trajSnap.impact, project);
+                        input.trajectoryPoints = &trajSnap.points;
+                        input.trajectoryGlow = cfg.trajectoryGlow;
+                        input.trajectoryActive = true;
+                        input.trajectoryHitBlock = trajSnap.hitBlock;
+                        input.trajectoryImpact = trajSnap.impact;
                     }
                 }
                 if (cfg.murderMystery) {
-                    static thread_local std::vector<aoko::ui::MurderTag> murderSnap;
                     { LockGuard lk(g_modernMurderMutex); murderSnap = g_modernMurder; }
-                    if (!murderSnap.empty()) aoko::ui::DrawMurderTags(fg, vw, murderSnap, project);
+                    input.murderTags = &murderSnap;
                 }
                 if (cfg.breakProgress) {
-                    static thread_local std::vector<aoko::ui::BreakTag> breakSnap;
                     { LockGuard lk(g_modernBreaksMutex); breakSnap = g_modernBreaks; }
-                    if (!breakSnap.empty()) aoko::ui::DrawBreakTags(fg, breakSnap, project);
+                    input.breakTags = &breakSnap;
                 }
+                aoko::ui::DrawBetaOverlays(fg, ImGui::GetBackgroundDrawList(), vw, vh,
+                                           BuildOverlayUiTheme(overlayTheme), input, project);
             }
 
-            bool renderGtbHelper = TRACE261_IF("renderGtbHelper", cfg.gtbHelper);
-            if (renderGtbHelper) {
-                std::string hint = cfg.gtbHint;
-                std::string preview = cfg.gtbPreview;
-                if (hint.empty() || hint == "-") hint = "waiting for hint...";
-                if (preview == "-") preview.clear();
+            bool renderGtbHelper = TRACE261_IF("renderGtbHelper",
+                (!screenCoversWorld && cfg.gtbHelper));
+            bool renderModuleList = TRACE261_IF("renderModuleList",
+                (!screenCoversWorld && cfg.showModuleList));
+            if (renderGtbHelper || renderModuleList) {
+                std::string cpsTag;
+                if (cfg.armed) cpsTag = aoko::ui::CpsTag(cfg.minCPS, cfg.maxCPS);
 
-                std::vector<std::string> lines;
-                if (!preview.empty()) {
-                    std::stringstream ss(preview);
-                    std::string part;
-                    while (std::getline(ss, part, ',')) {
-                        size_t b = part.find_first_not_of(' ');
-                        size_t e = part.find_last_not_of(' ');
-                        if (b == std::string::npos || e == std::string::npos) continue;
-                        std::string clean = part.substr(b, e - b + 1);
-                        if (clean.size() > 56) clean = clean.substr(0, 56) + "...";
-                        lines.push_back(clean);
-                    }
-                    if (lines.empty()) lines.push_back(preview);
-                }
+                static thread_local std::vector<aoko::ui::ModuleEntryState> mods;
+                aoko::ui::ModuleListBridgeFlags listFlags;
+                listFlags.closestPlayer = cfg.closestPlayer;
+                listFlags.jitter = cfg.jitter;
+                listFlags.reachMax = cfg.reachMax;
+                listFlags.includeModernOnly = true;
+                listFlags.triggerbot = cfg.triggerbot;
+                listFlags.autoMace = cfg.autoMaceEnabled;
+                listFlags.autoCrystal = cfg.autoCrystalEnabled;
+                listFlags.anchorAura = cfg.anchorAuraEnabled;
+                listFlags.autoTotem = cfg.autoTotemEnabled;
+                listFlags.baseFinderCount = (int)g_baseFinder121.siteCount;
+                aoko::ui::BuildSharedModuleEntries(cfg, cpsTag.c_str(), listFlags, mods);
 
-                const float lineH = ImGui::GetFontSize() + 2.0f;
-                const float headerH = 18.0f + lineH;
-                const float maxPanelH = io.DisplaySize.y - 20.0f;
-                const float availableH = maxPanelH - headerH - 16.0f;
-                size_t maxLinesPerCol = (size_t)(availableH / lineH);
-                if (maxLinesPerCol < 1) maxLinesPerCol = 1;
-
-                size_t totalLines = lines.size();
-                size_t numCols = (totalLines + maxLinesPerCol - 1) / maxLinesPerCol;
-                if (numCols < 1) numCols = 1;
-                if (numCols > 6) numCols = 6;
-                size_t linesPerCol = (totalLines + numCols - 1) / numCols;
-                if (linesPerCol > maxLinesPerCol) linesPerCol = maxLinesPerCol;
-
-                const float colPad = 8.0f;
-                float colW = 200.0f;
-                const float padX = 10.0f;
-                float panelW = padX * 2.0f + colW * (float)numCols + colPad * (float)(numCols > 0 ? numCols - 1 : 0);
-                const float maxPanelW = io.DisplaySize.x - 20.0f;
-                if (panelW > maxPanelW) {
-                    panelW = maxPanelW;
-                    float availW = panelW - padX * 2.0f - colPad * (float)(numCols - 1);
-                    if (availW < colW * (float)numCols && numCols > 0)
-                        colW = availW / (float)numCols;
-                    if (colW < 80.0f) colW = 80.0f;
-                }
-                if (panelW < 180.0f) panelW = 180.0f;
-
-                float panelH = headerH + lineH * (float)linesPerCol + 16.0f;
-                if (panelH > maxPanelH) panelH = maxPanelH;
-
-                const float x1 = io.DisplaySize.x - 10.0f;
-                const float y1 = io.DisplaySize.y - 10.0f;
-                const float x0 = (std::max)(10.0f, x1 - panelW);
-                const float y0 = (std::max)(10.0f, y1 - panelH);
-
-                aoko::ui::Theme gtbUi = BuildOverlayUiTheme(overlayTheme);
-                aoko::ui::Panel(fg, gtbUi, ImVec2(x0, y0), ImVec2(x1, y1), 6.0f, 8.0f);
-                const float gtbHeadH = 25.0f;
-                fg->AddRectFilledMultiColor(
-                    ImVec2(x0 + 1.0f, y0 + 1.0f), ImVec2(x1 - 1.0f, y0 + gtbHeadH),
-                    WithAlpha(gtbUi.accent, 30), WithAlpha(gtbUi.accent, 12),
-                    WithAlpha(gtbUi.panel, 0), WithAlpha(gtbUi.panel, 0));
-                fg->AddLine(ImVec2(x0 + 6.0f, y0 + gtbHeadH), ImVec2(x1 - 6.0f, y0 + gtbHeadH),
-                            gtbUi.border, 1.0f);
-                fg->AddRectFilled(ImVec2(x0 + 1.0f, y0 + 7.0f), ImVec2(x0 + 3.5f, y1 - 7.0f),
-                                  gtbUi.accent, 1.0f);
-
-                const float gtbPad = 9.0f;
-                char countBuf[24];
-                snprintf(countBuf, sizeof(countBuf), "%d", (std::max)(0, cfg.gtbCount));
-                const float countW = aoko::ui::TextWidth(countBuf, 10.0f) + 12.0f;
-                ImVec2 chipA(x1 - gtbPad - countW, y0 + 5.0f);
-                ImVec2 chipB(x1 - gtbPad, y0 + gtbHeadH - 4.0f);
-                fg->AddRectFilled(chipA, chipB, WithAlpha(gtbUi.accent, 30), 2.0f);
-                fg->AddRect(chipA, chipB, WithAlpha(gtbUi.accent, 90), 2.0f, 0, 1.0f);
-                aoko::ui::TextCentered(fg, (chipA.x + chipB.x) * 0.5f, chipA.y + 2.0f,
-                                       countBuf, 10.0f, gtbUi.text);
-
-                aoko::ui::TrackedText(fg, ImVec2(x0 + gtbPad, y0 + 8.0f), "GTB", 9.0f,
-                                      gtbUi.accent, 1.5f);
-                const float gtbTitleW = aoko::ui::TrackedWidth("GTB", 9.0f, 1.5f);
-                float hintMax = (chipA.x - 7.0f) - (x0 + gtbPad + gtbTitleW + 8.0f);
-                std::string hintShown = hint;
-                while (!hintShown.empty() && aoko::ui::TextWidth(hintShown.c_str(), 10.0f) > hintMax)
-                    hintShown.erase(hintShown.size() - 1);
-                if (hintShown.size() < hint.size() && hintShown.size() > 2) {
-                    hintShown.erase(hintShown.size() - 2);
-                    hintShown += "..";
-                }
-                aoko::ui::TextShadowed(fg, ImVec2(x0 + gtbPad + gtbTitleW + 8.0f, y0 + 8.0f),
-                                       hintShown.c_str(), 10.0f, gtbUi.textDim,
-                                       WithAlpha(gtbUi.shadow, 150), 1.0f);
-
-                for (size_t col = 1; col < numCols; col++) {
-                    const float vx = x0 + padX + (colW + colPad) * (float)col - colPad * 0.5f;
-                    aoko::ui::VerticalRule(fg, vx, y0 + gtbHeadH + 6.0f, y1 - 8.0f,
-                                           WithAlpha(gtbUi.text, 18));
-                }
-                size_t visiblePerCol = linesPerCol;
-                if (visiblePerCol < 1) visiblePerCol = 1;
-                for (size_t col = 0; col < numCols; col++) {
-                    size_t startIdx = col * linesPerCol;
-                    size_t endIdx = (std::min)(startIdx + linesPerCol, totalLines);
-                    if (startIdx >= totalLines) break;
-
-                    float cx = x0 + padX + (colW + colPad) * (float)col;
-                    float yy = y0 + 8.0f + lineH + 6.0f;
-
-                    for (size_t i = startIdx; i < endIdx; i++) {
-                        aoko::ui::Diamond(fg, ImVec2(cx + 1.0f, yy + lineH * 0.5f), 1.4f,
-                                          WithAlpha(gtbUi.accent, 170));
-                        aoko::ui::TextShadowed(fg, ImVec2(cx + 8.0f, yy), lines[i].c_str(),
-                                               ImGui::GetFontSize() * 0.94f, gtbUi.text,
-                                               WithAlpha(gtbUi.shadow, 150), 1.0f);
-                        yy += lineH;
-                    }
-                }
-            }
-
-            bool renderModuleList = TRACE261_IF("renderModuleList", cfg.showModuleList);
-            if (renderModuleList) {
-                static thread_local std::vector<aoko::ui::ModuleEntry> modEntries;
-                modEntries.clear();
-                if (modEntries.capacity() < 32) modEntries.reserve(32);
-
-                auto pushMod = [&](const std::string& name, const std::string& tag = "") {
-                    if (name.empty()) return;
-                    modEntries.push_back(aoko::ui::ModuleEntry(name, tag, 0));
-                    aoko::ui::ModuleEntry& e = modEntries.back();
-                    e.nameW = ImGui::CalcTextSize(name.c_str()).x;
-                    e.tagW = tag.empty() ? 0.0f : ImGui::CalcTextSize(tag.c_str()).x;
-                    e.sortW = e.nameW + (tag.empty() ? 0.0f : e.tagW * 0.82f + 14.0f);
-                };
-
-                if (cfg.armed) {
-                    int lo = (int)cfg.minCPS;
-                    int hi = (int)cfg.maxCPS;
-                    if (hi < lo) std::swap(hi, lo);
-                    char tagBuf[32];
-                    snprintf(tagBuf, sizeof(tagBuf), "%d-%d", lo, hi);
-                    pushMod("Autoclicker", tagBuf);
-                }
-                if (cfg.clickInChests) pushMod("Click in Chests");
-                if (cfg.closestPlayer) pushMod("Closest Player");
-                if (cfg.fightStatus)   pushMod("Fight Status");
-                if (cfg.rightClick)    pushMod("Rightclick");
-                if (cfg.aimAssist)     pushMod("Aim Assist");
-                if (cfg.triggerbot)    pushMod("Triggerbot");
-                if (cfg.killAura)      pushMod("Kill Aura");
-                if (cfg.speedBridge)   pushMod("SpeedBridge");
-                if (cfg.autoRodEnabled) pushMod("Auto Rod");
-                if (cfg.throwpotEnabled) pushMod("Throwpot");
-                if (cfg.autoHealEnabled) pushMod("AutoHeal");
-                if (cfg.autoToolEnabled) pushMod("AutoTool");
-                if (cfg.chestStealer)  pushMod("Chest Stealer");
-                if (cfg.refill)        pushMod("Refill");
-                if (cfg.chestEsp)      pushMod("Chest ESP");
-                if (cfg.blockEsp)      pushMod("Block ESP");
-                if (cfg.nametags)      pushMod("Nametags");
-                if (cfg.nickHiderEnabled) pushMod("Nick Hider");
-                if (cfg.gtbHelper)     pushMod("GTB Helper");
-                if (cfg.pixelPartyAssist) pushMod("Pixel Party");
-                if (cfg.jitter)        pushMod("Jitter");
-                if (cfg.breakBlocks)   pushMod("Break Blocks");
-                if (cfg.reachEnabled)  pushMod("Reach");
-                if (cfg.velocityEnabled) pushMod("Velocity");
-                if (cfg.autoTotemEnabled) pushMod("AutoTotem");
-                if (cfg.antiDebuffEnabled) pushMod("AntiDebuff");
-                if (cfg.bedPlates)     pushMod("BedPlates");
-                if (cfg.fireballWarning) pushMod("Fireball Warning");
-                if (cfg.fastPlace)     pushMod("Fast Place");
-                if (cfg.noHurtCam)     pushMod("No Hurt Cam");
-                if (cfg.sprint)        pushMod("Sprint");
-                if (cfg.tntTimer)      pushMod("TNT Timer");
-                if (cfg.wTap)          pushMod("WTap");
-                if (cfg.jumpReset)     pushMod("Jump Reset");
-                if (cfg.hitSelect)     pushMod("Hit Select");
-                if (cfg.trajectories)  pushMod("Trajectories");
-                if (cfg.murderMystery) pushMod("Murder Mystery");
-                if (cfg.breakProgress) pushMod("Break Progress");
-                if (cfg.hitDelayFixEnabled) pushMod("Hit Delay Fix");
-
-                std::sort(modEntries.begin(), modEntries.end(),
-                    [](const aoko::ui::ModuleEntry& a, const aoko::ui::ModuleEntry& b) {
-                        if (a.sortW != b.sortW) return a.sortW > b.sortW;
-                        return a.name < b.name;
-                    });
-                aoko::ui::Theme accentTheme = BuildOverlayUiTheme(overlayTheme);
-                for (size_t i = 0; i < modEntries.size(); ++i) {
-                    const float t = modEntries.size() > 1
-                        ? (float)i / (float)(modEntries.size() - 1) : 0.0f;
-                    modEntries[i].accent = accentTheme.AccentAt(t);
-                }
-
-                lc::HudElementLayout mlLayout = hudLayout.Resolve(lc::ELEM_MODULELIST);
-                const int style = (std::max)(0, (std::min)(6, cfg.moduleListStyle));
+                aoko::ui::Theme uiTheme = BuildOverlayUiTheme(overlayTheme);
+                aoko::ui::HudFrameInput frame;
+                frame.renderModuleList = renderModuleList;
+                frame.renderGtb = renderGtbHelper;
+                frame.moduleListGatesGtb = false;
+                frame.order = aoko::ui::kGtbThenModuleList;
+                frame.theme = &uiTheme;
+                frame.moduleList.states = mods.data();
+                frame.moduleList.stateCount = mods.size();
+                frame.moduleList.effects = cfg.moduleListEffects;
+                frame.moduleList.showLogo = cfg.showLogo;
+                frame.moduleList.style = cfg.moduleListStyle;
+                frame.moduleList.layout = hudLayout.Resolve(lc::ELEM_MODULELIST);
+                frame.moduleList.winW = winW;
+                frame.moduleList.winH = winH;
+                frame.moduleList.dt = io.DeltaTime;
+                frame.moduleList.telemetry.pingMs = g_overlayPingMs;
+                frame.moduleList.telemetry.fps = (int)(io.Framerate + 0.5f);
+                frame.gtb.hint = cfg.gtbHint.c_str();
+                frame.gtb.preview = cfg.gtbPreview.c_str();
+                frame.gtb.count = cfg.gtbCount;
+                frame.gtb.winW = (int)io.DisplaySize.x;
+                frame.gtb.winH = (int)io.DisplaySize.y;
 
                 static thread_local aoko::ui::ModuleList moduleList;
-                ImVec2 blockSize = moduleList.Update(
-                    modEntries, mlLayout.scale, cfg.showLogo, style, io.DeltaTime);
-                if (blockSize.x > 0.0f && blockSize.y > 0.0f) {
-                    g_moduleListBaseWidth121 = blockSize.x /
-                        (mlLayout.scale > 0.001f ? mlLayout.scale : 1.0f);
-                    g_moduleListBaseHeight121 = blockSize.y /
-                        (mlLayout.scale > 0.001f ? mlLayout.scale : 1.0f);
-                    ImVec2 tl = lc::HudElementPixelPos(
-                        mlLayout, blockSize.x, blockSize.y, winW, winH);
-                    aoko::ui::Theme uiTheme = BuildOverlayUiTheme(overlayTheme);
-                    aoko::ui::Telemetry telemetry;
-                    telemetry.pingMs = g_overlayPingMs;
-                    telemetry.fps = (int)(io.Framerate + 0.5f);
-                    moduleList.Draw(fg, tl, uiTheme, telemetry, (float)ImGui::GetTime());
+                aoko::ui::HudModuleListResult result;
+                aoko::ui::DrawHudFrame(fg, frame, moduleList, &result);
+                if (result.updated) {
+                    g_moduleListBaseWidth121 = result.baseWidth;
+                    g_moduleListBaseHeight121 = result.baseHeight;
                 }
             }
 
@@ -20638,66 +17988,9 @@ static bool EnsureImGuiContextNeutral(HWND hwnd, bool forOpenGL) {
     g_hwnd = hwnd;
 
     ImGui::CreateContext();
-    ImGuiIO& io = ImGui::GetIO();
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    io.IniFilename = nullptr;
-
-    // DPI-aware font config (no GL – just configures atlas data).
-    float dpiScale = 1.0f;
-    {
-        UINT dpi = 96;
-        HMODULE hUser32 = GetModuleHandleA("user32.dll");
-        if (hUser32) {
-            typedef UINT (WINAPI* FnGetDpiForWindow)(HWND);
-            auto fn = (FnGetDpiForWindow)GetProcAddress(hUser32, "GetDpiForWindow");
-            if (fn) dpi = fn(g_hwnd);
-        }
-        dpiScale = (dpi > 0) ? ((float)dpi / 96.0f) : 1.0f;
-        if (dpiScale < 0.75f) dpiScale = 0.75f;
-        if (dpiScale > 2.5f) dpiScale = 2.5f;
-    }
-    io.Fonts->Clear();
-    ImFontConfig fontCfg;
-    fontCfg.RasterizerDensity = 1.0f;
-    fontCfg.SizePixels = 16.0f * dpiScale;
-    fontCfg.OversampleH = 3;
-    fontCfg.OversampleV = 2;
-    fontCfg.PixelSnapH = true;
-    ImFont* loadedFont = nullptr;
-    std::string bridgeDir = GetBridgeDir();
-    // Prefer the Aoko overlay face (Manrope Medium, OFL); Minecraftia remains
-    // the compatibility fallback for older installs that do not ship Data\.
-    std::vector<std::string> fontCandidates = {
-        bridgeDir + "\\Manrope-Medium.ttf",
-        bridgeDir + "\\manrope-medium.ttf",
-        bridgeDir + "\\Data\\Manrope-Medium.ttf",
-        bridgeDir + "\\Data\\manrope-medium.ttf",
-        bridgeDir + "\\minecraftia.ttf",
-        bridgeDir + "\\Minecraftia.ttf",
-        bridgeDir + "\\Data\\minecraftia.ttf",
-        bridgeDir + "\\Data\\Minecraftia.ttf",
-        "C:\\Windows\\Fonts\\minecraftia.ttf",
-        "C:\\Windows\\Fonts\\Minecraftia.ttf"
-    };
-    for (const auto& fontPath : fontCandidates) {
-        if (!FileExistsA(fontPath)) continue;
-        if (!IsLikelyFontBinary(fontPath)) {
-            Log("Skipping invalid font file (not binary TTF/OTF): " + fontPath);
-            continue;
-        }
-        loadedFont = io.Fonts->AddFontFromFileTTF(fontPath.c_str(), fontCfg.SizePixels, &fontCfg);
-        if (loadedFont) {
-            Log("Loaded ImGui font: " + fontPath);
-            break;
-        }
-    }
-    if (!loadedFont) {
-        io.Fonts->AddFontDefault(&fontCfg);
-        Log("No overlay font found (Manrope/Minecraftia), using default ImGui font.");
-    }
-    io.FontGlobalScale = 1.0f;
-    ImGuiStyle& st = ImGui::GetStyle();
-    st.ScaleAllSizes(dpiScale);
+    aoko::ui::ConfigureOverlayImGuiFontAndStyle(
+        g_hwnd, GetBridgeDir(), true, false,
+        [](const std::string& msg) { Log(msg); });
 
     if (forOpenGL) ImGui_ImplWin32_InitForOpenGL(g_hwnd);
     else           ImGui_ImplWin32_Init(g_hwnd);
@@ -20722,10 +18015,6 @@ bool Bridge_EnsureImGuiPlatform(HWND hwnd) {
     return EnsureImGuiContextNeutral(hwnd, /*forOpenGL=*/false);
 }
 
-bool Bridge_IsImGuiPlatformReady() {
-    return g_imguiPhase1Done;
-}
-
 // Build one overlay frame. MUST be called after the active renderer backend's NewFrame().
 // Runs platform NewFrame + ImGui::NewFrame + game-state update + panel draw + ImGui::Render().
 // Returns the finalized draw data, or nullptr when the frame should be skipped.
@@ -20739,10 +18028,14 @@ ImDrawData* Bridge_BuildOverlayDrawData(int winW, int winH) {
 
     PublishOverlayViewport121(winW, winH);
     ImGui_ImplWin32_NewFrame();
+    ImGuiIO& io = ImGui::GetIO();
+    // The renderer's target extent is authoritative. On Linux/Vulkan the platform
+    // backend's window query can lag or read a non-pixel size; a zero/small
+    // DisplaySize would silently drop every ImGui draw call.
+    if (winW > 1 && winH > 1) io.DisplaySize = ImVec2((float)winW, (float)winH);
     ImGui::NewFrame();
     UpdateHudEditor(winW, winH);
 
-    ImGuiIO& io = ImGui::GetIO();
     int w = (int)io.DisplaySize.x;
     int h = (int)io.DisplaySize.y;
 
@@ -20758,10 +18051,50 @@ ImDrawData* Bridge_BuildOverlayDrawData(int winW, int winH) {
     bool inWorld = false;
     { LockGuard lk(g_jniStateMtx); inWorld = g_jniInWorld; }
     RenderOverlayPanels(inWorld, cfg, overlayTheme, hudLayout, w, h);
+    if (inWorld && !IsWorldTransitionActive()) {
+        RenderMascots121(winW, winH, cfg, overlayTheme, hudLayout);
+    }
+    {
+        static thread_local std::vector<lc::NotificationItem> notifItems;
+        static thread_local std::vector<aoko::ui::NotificationToast> notifToasts;
+        g_bridgeContext.snapshotNotifications(notifItems);
+        if (!notifItems.empty()) {
+            const float nowSec = g_bridgeContext.notificationClockSec();
+            notifToasts.clear();
+            notifToasts.reserve(notifItems.size());
+            for (size_t ni = 0; ni < notifItems.size(); ++ni) {
+                const lc::NotificationItem& it = notifItems[ni];
+                aoko::ui::NotificationToast toast;
+                toast.level = static_cast<int>(it.level);
+                toast.tag = lc::NotifyLevelTag(it.level);
+                toast.title = it.title;
+                toast.message = it.message;
+                toast.ageSec = nowSec - it.createdAtSec;
+                toast.durationSec = it.durationSec;
+                notifToasts.push_back(toast);
+            }
+            const aoko::ui::Theme notifTheme = BuildOverlayUiTheme(overlayTheme);
+            aoko::ui::DrawNotifications(ImGui::GetForegroundDrawList(), notifTheme, w, h, notifToasts);
+        }
+    }
 
     ImGui::Render();
+    ImDrawData* out = ImGui::GetDrawData();
+    {
+        static bool s_diagNonZero = false, s_diagZero = false;
+        const bool hasVerts = out && out->TotalVtxCount > 0;
+        if ((hasVerts && !s_diagNonZero) || (!hasVerts && !s_diagZero)) {
+            if (hasVerts) s_diagNonZero = true; else s_diagZero = true;
+            Log(std::string("Overlay draw data: window=") + std::to_string(winW) + "x" + std::to_string(winH)
+                + " display=" + std::to_string((int)io.DisplaySize.x) + "x" + std::to_string((int)io.DisplaySize.y)
+                + " inWorld=" + (inWorld ? "1" : "0")
+                + " showModuleList=" + (cfg.showModuleList ? "1" : "0")
+                + " vtx=" + std::to_string(out ? out->TotalVtxCount : 0)
+                + " idx=" + std::to_string(out ? out->TotalIdxCount : 0));
+        }
+    }
     if (io.DisplaySize.x <= 1.0f || io.DisplaySize.y <= 1.0f) return nullptr;
-    return ImGui::GetDrawData();
+    return out;
 }
 
 void Bridge_BeginOverlayImGuiFrame(int winW, int winH) {
@@ -20771,21 +18104,6 @@ void Bridge_BeginOverlayImGuiFrame(int winW, int winH) {
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
     UpdateHudEditor(winW, winH);
-}
-
-void Bridge_RenderOverlayPanels(bool inWorld) {
-    Config cfg;
-    lc::HudLayout hudLayout;
-    {
-        LockGuard hudLock(g_hudEditorMutex);
-        LockGuard lk(g_configMutex);
-        cfg = g_config;
-        hudLayout = g_hudLayout;
-    }
-    OverlayTheme overlayTheme = ResolveOverlayTheme(cfg.guiTheme);
-    int winW = (int)ImGui::GetIO().DisplaySize.x;
-    int winH = (int)ImGui::GetIO().DisplaySize.y;
-    RenderOverlayPanels(inWorld, cfg, overlayTheme, hudLayout, winW, winH);
 }
 
 void Bridge_EndOverlayImGuiFrame_OpenGL() {
@@ -20815,6 +18133,14 @@ BOOL WINAPI hwglSwapBuffers(HDC hDc) {
         if (!logged) {
             logged = true;
             Log("AOKO_BRIDGE261_NO_OVERLAY set; overlay rendering disabled.");
+        }
+        // The overlay is off, so nothing below runs - but the viewport the state
+        // line publishes is this window, and the panel is the only place it comes
+        // from. Without this the published viewport stays at the 1920x1080 fallback
+        // and aim assist projects into the wrong space for the whole session.
+        if (hDc) {
+            HWND viewportWindow = WindowFromDC(hDc);
+            if (viewportWindow && IsWindow(viewportWindow)) g_hwnd = viewportWindow;
         }
         return o_wglSwapBuffers(hDc);
     }
@@ -20856,7 +18182,7 @@ BOOL WINAPI hwglSwapBuffers(HDC hDc) {
         if (!s_loggedVkActive) { s_loggedVkActive = true; Log("wglSwapBuffers: Vulkan backend owns the session; OpenGL overlay disabled."); }
         return o_wglSwapBuffers(hDc);
     }
-    RenderBackend_NotifyOpenGlFrame(window);
+    if (!RenderBackend_NotifyOpenGlFrame(window)) return o_wglSwapBuffers(hDc);
 
     // ── Phase 1: ImGui context + Win32 backend (NO OpenGL calls at all) ──
     // Runs on the very first GLFW swap call.  We must not touch GL here so the
@@ -20985,7 +18311,6 @@ BOOL WINAPI hwglSwapBuffers(HDC hDc) {
 
     // Update inventory detection
     UpdateRealGuiState();
-    RenderBackend_NotifyOpenGlFrame(window);
 
     int winW = (int)ImGui::GetIO().DisplaySize.x;
     int winH = (int)ImGui::GetIO().DisplaySize.y;
@@ -21012,6 +18337,32 @@ BOOL WINAPI hwglSwapBuffers(HDC hDc) {
         }
 
         RenderOverlayPanels(inWorld, cfg, overlayTheme, hudLayout, winW, winH);
+        if (inWorld && !IsWorldTransitionActive()) {
+            RenderMascots121(winW, winH, cfg, overlayTheme, hudLayout);
+        }
+        {
+            static thread_local std::vector<lc::NotificationItem> notifItems;
+            static thread_local std::vector<aoko::ui::NotificationToast> notifToasts;
+            g_bridgeContext.snapshotNotifications(notifItems);
+            if (!notifItems.empty()) {
+                const float nowSec = g_bridgeContext.notificationClockSec();
+                notifToasts.clear();
+                notifToasts.reserve(notifItems.size());
+                for (size_t ni = 0; ni < notifItems.size(); ++ni) {
+                    const lc::NotificationItem& it = notifItems[ni];
+                    aoko::ui::NotificationToast toast;
+                    toast.level = static_cast<int>(it.level);
+                    toast.tag = lc::NotifyLevelTag(it.level);
+                    toast.title = it.title;
+                    toast.message = it.message;
+                    toast.ageSec = nowSec - it.createdAtSec;
+                    toast.durationSec = it.durationSec;
+                    notifToasts.push_back(toast);
+                }
+                const aoko::ui::Theme notifTheme = BuildOverlayUiTheme(overlayTheme);
+                aoko::ui::DrawNotifications(ImGui::GetForegroundDrawList(), notifTheme, winW, winH, notifToasts);
+            }
+        }
         if (!inWorld) {
             TRACE261_PATH("overlay-render-skipped");
         }
@@ -21025,8 +18376,27 @@ BOOL WINAPI hwglSwapBuffers(HDC hDc) {
 // ===================== MAIN THREAD =====================
 DWORD WINAPI MainThread(LPVOID) {
     TRACE261_PATH("enter");
-    Log("=== bridge_261.dll loaded ===");
+#ifdef _WIN32
+    // Request 1 ms Windows timer resolution dynamically so FastPollThread's
+    // Sleep(5) updates g_bgCamState near 200 Hz instead of the default ~64 Hz.
+    {
+        typedef unsigned int (WINAPI *TimePeriodFn)(unsigned int);
+        static bool s_timerRequested = false;
+        if (!s_timerRequested) {
+            if (HMODULE winmm = LoadLibraryA("winmm.dll")) {
+                TimePeriodFn beginPeriod = reinterpret_cast<TimePeriodFn>(
+                    GetProcAddress(winmm, "timeBeginPeriod"));
+                if (beginPeriod && beginPeriod(1) == 0) {
+                    s_timerRequested = true;
+                }
+            }
+        }
+    }
+#endif
+    g_bridgeContext.configureLog(g_logPath.c_str(), "");
+    Log("=== modern bridge loaded ===");
 
+#ifdef _WIN32
     // Wait for JVM
     HMODULE hJvm = nullptr;
     for (int i = 0; i < 60 && !hJvm; i++) {
@@ -21057,20 +18427,16 @@ DWORD WINAPI MainThread(LPVOID) {
 
     // Hook wglSwapBuffers (for ImGui rendering)
     HMODULE hOgl = GetModuleHandleA("opengl32.dll");
-    void* pSwap  = (void*)GetProcAddress(hOgl, "wglSwapBuffers");
+    void* pSwap = hOgl ? (void*)GetProcAddress(hOgl, "wglSwapBuffers") : nullptr;
     TRACE261_BRANCH("swapBuffersSymbolFound", pSwap != nullptr);
-    if (!pSwap) { Log("ERROR: wglSwapBuffers not found."); return 0; }
-    if (MH_CreateHook(pSwap, (void*)hwglSwapBuffers, (void**)&o_wglSwapBuffers) != MH_OK ||
-        MH_EnableHook(pSwap) != MH_OK) {
-        Log("ERROR: Failed to hook wglSwapBuffers."); return 0;
-    }
-    Log("wglSwapBuffers hooked.");
+    const bool glReady = pSwap &&
+        MH_CreateHook(pSwap, (void*)hwglSwapBuffers, (void**)&o_wglSwapBuffers) == MH_OK &&
+        MH_EnableHook(pSwap) == MH_OK;
+    Log(glReady ? "wglSwapBuffers hooked." : "OpenGL hook unavailable.");
     RenderBackend_SetLogFn([](const char* msg) { Log(msg); });
-    if (RenderBackend_InitHooks()) {
-        Log("Vulkan present-path hooks armed (auto-detect; OpenGL still used unless the game presents via Vulkan).");
-    } else {
-        Log("Vulkan present-path hooks not armed (vulkan-1.dll absent or disabled via AOKO_BRIDGE261_VULKAN=0). OpenGL overlay only.");
-    }
+    const bool vkReady = RenderBackend_InitHooks();
+    Log(vkReady ? "Vulkan present-path hooks armed." : "Vulkan present-path hooks unavailable or disabled.");
+    if (!glReady && !vkReady) { Log("ERROR: No render hooks available."); return 0; }
 
     // ---- Load GLFW function pointers (no hook needed; just direct calls) ----
     // Minecraft 26.3+ ships SDL3 instead of GLFW; detect it up front so we do not wait
@@ -21101,20 +18467,57 @@ DWORD WINAPI MainThread(LPVOID) {
     Log("WARNING: GLFW not found. Cursor control will use fallback.");
 glfw_done:;
 
+#else
+    if (!g_jvm) g_jvm = FindLinuxJvm([](const char* msg) { Log(msg); });
+    if (!g_jvm) { Log("ERROR: No JVM found on Linux."); return 0; }
+    Log("JVM found.");
+
+    const bool frameReady = InstallLinuxFrameHooks([](const char* msg) { Log(msg); });
+    LinuxSetRightClickHandler(QueueHostRightClick121);
+    RenderBackend_SetLogFn([](const char* msg) { Log(msg); });
+    const bool vkReady = RenderBackend_InitHooks();
+    Log(frameReady ? "Linux frame hooks installed." : "Linux frame hooks pending (libraries not yet loaded).");
+    Log(vkReady ? "Vulkan present-path hooks armed." : "Vulkan present-path hooks unavailable or disabled.");
+
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        if (LinuxIsSdlBackend()) {
+            g_sdlInputBackend = true;
+            Log("SDL3 input backend detected on Linux.");
+            break;
+        }
+        glfwGetCurrentContext_fn = (PFN_glfwGetCurrentContext)LinuxGetGlfwSymbol("glfwGetCurrentContext");
+        glfwSetInputMode_fn      = (PFN_glfwSetInputMode)     LinuxGetGlfwSymbol("glfwSetInputMode");
+        glfwGetInputMode_fn      = (PFN_glfwGetInputMode)     LinuxGetGlfwSymbol("glfwGetInputMode");
+        glfwGetKey_fn            = (PFN_glfwGetKey)           LinuxGetGlfwSymbol("glfwGetKey");
+        if (glfwGetCurrentContext_fn && glfwSetInputMode_fn) {
+            Log("GLFW function pointers loaded on Linux.");
+            break;
+        }
+        Sleep(100);
+    }
+    if (!glfwGetCurrentContext_fn && !g_sdlInputBackend) {
+        g_sdlInputBackend = true;
+        Log("Using Linux frame-snapshot key/cursor state fallback.");
+    }
+#endif
     // ---- JNI Discovery (JVMTI class scan, like 1.8.9 bridge) ----
     // Run on this thread which we attach to the JVM.
+#ifdef _WIN32
     // Wait a bit for Minecraft to finish initializing.
     Sleep(5000);
+#endif
     {
-        JNIEnv* denv = nullptr;
-        bool attached = false;
-        if (g_jvm->GetEnv((void**)&denv, JNI_VERSION_1_8) != JNI_OK) {
-            g_jvm->AttachCurrentThread((void**)&denv, nullptr);
-            attached = true;
-        }
+        // Attach through JniEnv so the thread's env cache is owned by the same helper
+        // that detaches. This block used to attach and detach raw: the JVMTI install
+        // below reaches JniEnv::Get() (RefreshNickHiderJvmtiTargets) and cached that
+        // env, the raw DetachCurrentThread then freed it, and the socket thread's
+        // first account/server command dereferenced the freed JNI function table.
+        JNIEnv* denv = JniEnv::AttachThisThread(g_jvm, "AokoBridge261");
         if (denv) {
             lc::InstallNickHiderJvmti(g_jvm, lc::NickHiderJvmtiGeneration::Modern121, Log);
             anti_debuff_jvmti::Install(g_jvm, Log);
+            freecam_jvmti::Install(g_jvm, freecam_jvmti::Generation::Modern121, Log);
+            lc::render_frame::Install(g_jvm, lc::render_frame::Generation::Auto, Log);
             ka_premotion::Install(g_jvm, Log);
             ka_premotion::SetAttackHandler(KillAuraPremotionAttackHandler121);
             ka_premotion::SetAttackGate(KillAuraPremotionTickGate);
@@ -21131,27 +18534,27 @@ glfw_done:;
                 Sleep(3000);
             }
         }
-        if (attached) g_jvm->DetachCurrentThread();
+        JniEnv::DetachThisThread(g_jvm);
     }
 
     // TCP Server
-    WSADATA wsa; WSAStartup(MAKEWORD(2,2), &wsa);
-    SOCKET srv = socket(AF_INET, SOCK_STREAM, 0);
-    AtomicSocketStore121(&g_serverSocket, srv);
-    int opt = 1; setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, (char*)&opt, sizeof(opt));
-    sockaddr_in addr = {}; addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = INADDR_ANY; addr.sin_port = htons(25590);
-    bind(srv, (sockaddr*)&addr, sizeof(addr));
-    listen(srv, 1);
-    Log("TCP server listening on port 25590.");
+    lc::transport::LoopbackServer server(&g_serverSocket, &g_clientSocket);
+    if (server.Open(Log)) {
+        Log("TCP server listening on 127.0.0.1:25590.");
+    }
 
+#ifdef _WIN32
     setlocale(LC_NUMERIC, "C");
+#else
+    // Keep the game process locale intact when writing JSON from this worker.
+    static locale_t numericLocale = newlocale(LC_NUMERIC_MASK, "C", nullptr);
+    if (numericLocale) uselocale(numericLocale);
+#endif
 
     while (IsBridgeRunning121()) {
-        SOCKET cli = accept(srv, nullptr, nullptr);
+        SOCKET cli = server.AcceptClient();
         TRACE261_BRANCH("clientAccepted", cli != INVALID_SOCKET);
         if (cli == INVALID_SOCKET) { Sleep(100); continue; }
-        AtomicSocketStore121(&g_clientSocket, cli);
         {
             LockGuard lk(g_configMutex);
             // State-patch support is negotiated by the current loader config;
@@ -21159,10 +18562,13 @@ glfw_done:;
             g_config.supportsStatePatches = false;
         }
         Log("C# Loader connected.");
+        g_lastActionState.Reset();
+        ClearPendingSlotClicks121();
+        AccountCommandRouter::ClearReplies();
         u_long nb = 1; ioctlsocket(cli, FIONBIO, &nb);
 
-        lc::BoundedNewlineBuffer readBuf(1024 * 1024);
-        std::vector<std::string> receivedConfigLines;
+        lc::transport::ConnectionFramer framer(4096);
+        lc::transport::CapabilitySender capabilitySender;
         bool capabilitiesSent = false;
         bool capabilitiesAttempted = false;
         DWORD lastFullStateMs = 0;
@@ -21170,6 +18576,7 @@ glfw_done:;
             unsigned int stateIntervalMs = lc::kModernStateNormalIntervalMs;
             bool fastState = false;
             bool includeFastEntities = false;
+            int aimArea = 0;
             bool sendFullState = true;
             {
                 LockGuard lk(g_configMutex);
@@ -21180,6 +18587,7 @@ glfw_done:;
                     g_config.pixelPartyAutoLook,
                     g_config.pixelPartyAutoWalk,
                     g_config.hudEditor);
+                aimArea = g_config.aimAssist ? g_config.aimAssistArea : 0;
                 includeFastEntities = g_config.aimAssist || g_config.triggerbot;
                 stateIntervalMs = fastState
                     ? lc::kModernStateFastIntervalMs
@@ -21190,7 +18598,8 @@ glfw_done:;
             if (sendFullState) lastFullStateMs = stateNowMs;
             TRACE261_PATH("client-loop-iteration");
             if (!capabilitiesSent) {
-                const int capabilitiesResult = TrySendCapabilities(cli, !capabilitiesAttempted);
+                const int capabilitiesResult = capabilitySender.TrySend(
+                    cli, lc::ModernCapabilitiesJson(), !capabilitiesAttempted, Log);
                 capabilitiesSent = capabilitiesResult > 0;
                 capabilitiesAttempted = true;
                 TRACE261_BRANCH("capabilitiesSent", capabilitiesSent);
@@ -21209,7 +18618,7 @@ glfw_done:;
             // Send state
             {
                 const unsigned long long statePublishPerfStarted =
-                    GetNativePerfDiagnostics().Enabled() ? NativePerfTimestamp() : 0;
+                    lc::NativePerfDiagnosticsShared().Enabled() ? lc::NativePerfTimestamp() : 0;
                 std::string sn;
                 std::string actionBar;
                 bool jniGui;
@@ -21223,10 +18632,13 @@ glfw_done:;
                 bool holdBlock;
                 float attackCooldown;
                 float attackCooldownPerTick;
+                float fallDistance = 0.0f;
+                bool onGround = true;
                 float healthVal = 20.0f;
                 std::string killAuraUnavailableReason;
                 bool killAuraHasTarget = false;
                 bool killAuraBlocking = false;
+                bool blockInActive = false;
                 std::string chestStealerStateJson;
                 std::string refillStateJson;
                 unsigned long long stateMs;
@@ -21244,6 +18656,8 @@ glfw_done:;
                     healthVal = g_jniHealth;
                     attackCooldown = g_jniAttackCooldown;
                     attackCooldownPerTick = g_jniAttackCooldownPerTick;
+                    fallDistance = g_jniFallDistance;
+                    onGround = g_jniOnGround;
                     if (sendFullState) {
                         killAuraUnavailableReason = g_jniKillAuraUnavailableReason;
                     }
@@ -21257,37 +18671,41 @@ glfw_done:;
                     killAuraHasTarget = g_killAuraRenderSnapshot_121.hasTarget;
                     killAuraBlocking = g_killAuraRenderSnapshot_121.blocking;
                 }
+                blockInActive = g_blockInModule.active();
 
                 // guiOpen follows real Minecraft screens; ChatScreen is treated as non-blocking for gameplay modules.
                 bool anyGui = (jniGui && !ScreenChainContainsClass121(sn, "ChatScreen"));
                 TRACE261_BRANCH("stateAnyGui", anyGui);
 
-                // JSON-escape strings only on full-state iterations. Fast patches retain
-                // the latest complete values in the loader and carry input-critical data.
-                static thread_local std::string snEsc;
-                snEsc.clear();
-                static thread_local std::string actionEsc;
-                actionEsc.clear();
-                static thread_local std::string killAuraReasonEsc;
-                killAuraReasonEsc.clear();
-                if (sendFullState) {
-                    snEsc.reserve(sn.size() + 8);
-                    for (char c : sn) { if (c == '"' || c == '\\') snEsc += '\\'; snEsc += c; }
-                    actionEsc.reserve(actionBar.size() + 8);
-                    for (char c : actionBar) { if (c == '"' || c == '\\') actionEsc += '\\'; actionEsc += c; }
-                    killAuraReasonEsc.reserve(killAuraUnavailableReason.size() + 8);
-                    for (char c : killAuraUnavailableReason) { if (c == '"' || c == '\\') killAuraReasonEsc += '\\'; killAuraReasonEsc += c; }
-                }
-
                 const bool includeEntities = sendFullState || includeFastEntities;
-                static thread_local std::vector<PlayerData121> players;
-                if (includeEntities) {
-                    LockGuard lk(g_playerListMutex);
-                    players = g_playerList;
-                }
+                static const std::vector<PlayerData121> kEmptyStatePlayers121;
+                std::shared_ptr<const std::vector<PlayerData121>> playersPtr;
+                if (includeEntities) playersPtr = g_playerSnapSlot121.load();
+                const std::vector<PlayerData121>& players = playersPtr ? *playersPtr : kEmptyStatePlayers121;
 
                 BgCamState camState;
-                { LockGuard lk(g_bgCamMutex); camState = g_bgCamState; }
+                lc::RenderFrameSnapshot stateRfSnap;
+                const uint64_t stateRfEpoch = g_renderWorldEpoch121.load(std::memory_order_acquire);
+                const bool hasStateRf = lc::render_frame::ReadLatest(stateRfSnap) &&
+                    (stateRfSnap.worldId == 0 || stateRfSnap.worldId == stateRfEpoch);
+                if (hasStateRf) {
+                    camState.camX = stateRfSnap.camX;
+                    camState.camY = stateRfSnap.camY;
+                    camState.camZ = stateRfSnap.camZ;
+                    camState.yaw = stateRfSnap.yaw;
+                    camState.pitch = stateRfSnap.pitch;
+                    camState.fov = stateRfSnap.fov > 1.0f ? stateRfSnap.fov : 70.0f;
+                    camState.camFound = true;
+                    if (lc::FrameHasMatrix(stateRfSnap.flags)) {
+                        std::memset(camState.view.m, 0, sizeof(camState.view.m));
+                        camState.view.m[0] = camState.view.m[5] = camState.view.m[10] = camState.view.m[15] = 1.0f;
+                        std::memcpy(camState.proj.m, stateRfSnap.viewProj, sizeof(camState.proj.m));
+                        camState.matsOk = true;
+                    }
+                } else {
+                    LockGuard lk(g_bgCamMutex);
+                    camState = g_bgCamState;
+                }
 
                 int winW = 1920, winH = 1080;
                 if (g_hwnd && IsWindow(g_hwnd)) {
@@ -21298,82 +18716,90 @@ glfw_done:;
                     }
                 }
 
-                static thread_local std::string state;
-                state.clear();
-                state.reserve(4096);
-                state += "{\"type\":\"state\"";
-                if (fastState) state += ",\"partial\":true";
-                state += ",\"inWorld\":";
-                state += inWorld ? "true" : "false";
-                state += ",\"guiOpen\":";
-                state += anyGui ? "true" : "false";
+                lc::transport::JsonObjectWriter state;
+#ifdef __linux__
+                WriteLinuxWindow(state);
+#endif
+                state.Raw("type", "\"state\"");
+                if (fastState) state.Bool("partial", true);
+                state.Bool("inWorld", inWorld);
+                state.Bool("guiOpen", anyGui);
                 if (sendFullState) {
-                    state += ",\"screenName\":\"";
-                    state += snEsc;
-                    state += "\",\"actionBar\":\"";
-                    state += actionEsc;
-                    state += "\",\"health\":";
+                    state.String("screenName", sn);
+                    state.String("actionBar", actionBar);
                     char healthBuf[32];
-                    snprintf(healthBuf, sizeof(healthBuf), "%.1f", healthVal);
-                    state += healthBuf;
-                    char posBuf[96];
-                    snprintf(posBuf, sizeof(posBuf), ",\"posX\":%.3f,\"posY\":%.3f,\"posZ\":%.3f,\"pitch\":%.2f",
-                             camState.camX, camState.camY, camState.camZ, camState.pitch);
-                    state += posBuf;
+                    snprintf(healthBuf, sizeof(healthBuf), "%.1f",
+                             lc::JsonFiniteNumber(healthVal, 20.0));
+                    state.Raw("health", healthBuf);
+                    char posBuf[32];
+                    snprintf(posBuf, sizeof(posBuf), "%.3f",
+                             lc::JsonFiniteNumber(camState.camX, 0.0));
+                    state.Raw("posX", posBuf);
+                    snprintf(posBuf, sizeof(posBuf), "%.3f",
+                             lc::JsonFiniteNumber(camState.camY, 0.0));
+                    state.Raw("posY", posBuf);
+                    snprintf(posBuf, sizeof(posBuf), "%.3f",
+                             lc::JsonFiniteNumber(camState.camZ, 0.0));
+                    state.Raw("posZ", posBuf);
+                    snprintf(posBuf, sizeof(posBuf), "%.2f",
+                             lc::JsonFiniteNumber(camState.pitch, 0.0));
+                    state.Raw("pitch", posBuf);
+                    // A camera frame that has not been polled yet holds zeroes, and a
+                    // world change clears it again: a zero FOV is not a usable FOV, so
+                    // publish the game default until the real one arrives.
+                    const double publishedFov = camState.fov > 0.0f
+                        ? lc::JsonFiniteNumber(camState.fov, 70.0)
+                        : 70.0;
                     char fovBuf[32];
-                    snprintf(fovBuf, sizeof(fovBuf), "%.2f", camState.fov);
-                    state += ",\"fov\":";
-                    state += fovBuf;
-                    state += ",\"viewportWidth\":";
-                    state += std::to_string(winW);
-                    state += ",\"viewportHeight\":";
-                    state += std::to_string(winH);
+                    snprintf(fovBuf, sizeof(fovBuf), "%.2f", publishedFov);
+                    state.Raw("fov", fovBuf);
+                    state.Int("viewportWidth", winW);
+                    state.Int("viewportHeight", winH);
                 }
-                state += ",\"holdingBlock\":";
-                state += holdBlock ? "true" : "false";
-                state += ",\"lookingAtBlock\":";
-                state += lookBlock ? "true" : "false";
-                state += ",\"lookingAtEntity\":";
-                state += lookEntity ? "true" : "false";
-                state += ",\"lookingAtEntityLatched\":";
-                state += lookEntityLatched ? "true" : "false";
-                state += ",\"lookingAtEntityHurtTime\":";
-                state += std::to_string(lookEntityHurtTime);
+                state.Bool("holdingBlock", holdBlock);
+                state.Bool("lookingAtBlock", lookBlock);
+                state.Bool("lookingAtEntity", lookEntity);
+                state.Bool("lookingAtEntityLatched", lookEntityLatched);
+                state.Int("lookingAtEntityHurtTime", lookEntityHurtTime);
                 if (sendFullState) {
                     moduleStatusJson = ModuleStatusJson121();
-                    state += ",\"moduleStatus\":";
-                    state += moduleStatusJson;
+                    state.Raw("moduleStatus", moduleStatusJson);
                 }
-                state += ",\"breakingBlock\":";
-                state += breakBlock ? "true" : "false";
-                char stateMsBuf[32];
-                snprintf(stateMsBuf, sizeof(stateMsBuf), "%llu", stateMs);
-                state += ",\"stateMs\":";
-                state += stateMsBuf;
+                state.Bool("breakingBlock", breakBlock);
+                state.UInt64("stateMs", stateMs);
+                state.Bool("autoMaceSmashActive", lc::game::AutoMaceSmashActive121());
                 char attackCooldownBuf[32];
-                snprintf(attackCooldownBuf, sizeof(attackCooldownBuf), "%.3f", attackCooldown);
-                state += ",\"attackCooldown\":";
-                state += attackCooldownBuf;
+                snprintf(attackCooldownBuf, sizeof(attackCooldownBuf), "%.3f",
+                         lc::JsonFiniteNumber(attackCooldown, 1.0));
+                state.Raw("attackCooldown", attackCooldownBuf);
                 char attackCooldownPerTickBuf[32];
-                snprintf(attackCooldownPerTickBuf, sizeof(attackCooldownPerTickBuf), "%.3f", attackCooldownPerTick);
-                state += ",\"attackCooldownPerTick\":";
-                state += attackCooldownPerTickBuf;
+                snprintf(attackCooldownPerTickBuf, sizeof(attackCooldownPerTickBuf), "%.3f",
+                         lc::JsonFiniteNumber(attackCooldownPerTick, 0.08));
+                state.Raw("attackCooldownPerTick", attackCooldownPerTickBuf);
+                // Triggerbot v2 crit window. Carried on both the full frame and
+                // the fast patch, because the loop reads it every iteration and a
+                // value that only lands with the full frame would gate attacks
+                // against a state older than the 35 ms freshness window allows.
+                char fallDistanceBuf[32];
+                snprintf(fallDistanceBuf, sizeof(fallDistanceBuf), "%.3f",
+                         lc::JsonFiniteNumber(fallDistance, 0.0));
+                state.Raw("fallDistance", fallDistanceBuf);
+                state.Bool("onGround", onGround);
                 if (sendFullState) {
-                    state += ",\"killAuraUnavailableReason\":\"";
-                    state += killAuraReasonEsc;
-                    state += "\"";
+                    state.String("killAuraUnavailableReason", killAuraUnavailableReason);
                 }
-                state += ",\"killAuraHasTarget\":";
-                state += killAuraHasTarget ? "true" : "false";
-                state += ",\"killAuraBlocking\":";
-                state += killAuraBlocking ? "true" : "false";
+                state.Bool("killAuraHasTarget", killAuraHasTarget);
+                state.Bool("killAuraBlocking", killAuraBlocking);
+                state.Bool("blockInActive", blockInActive);
+                state.Bool("clutchActive", g_clutchModule.active());
+                state.RawMembers(g_lastActionState.LastActionJson());
                 if (sendFullState || (!chestStealerStateJson.empty() && chestStealerStateJson != "null")) {
-                    state += ",\"chestStealerState\":";
-                    state += chestStealerStateJson.empty() ? "null" : chestStealerStateJson;
+                    state.Raw("chestStealerState",
+                              chestStealerStateJson.empty() ? "null" : chestStealerStateJson);
                 }
                 if (sendFullState || (!refillStateJson.empty() && refillStateJson != "null")) {
-                    state += ",\"refillState\":";
-                    state += refillStateJson.empty() ? "null" : refillStateJson;
+                    state.Raw("refillState",
+                              refillStateJson.empty() ? "null" : refillStateJson);
                 }
 
                 bool ppFound = false;
@@ -21390,137 +18816,183 @@ glfw_done:;
                     while (ppYawDelta > 180.0f) ppYawDelta -= 360.0f;
                     while (ppYawDelta < -180.0f) ppYawDelta += 360.0f;
                 }
-                state += ",\"pixelPartyTargetFound\":";
-                state += ppFound ? "true" : "false";
+                state.Bool("pixelPartyTargetFound", ppFound);
                 char ppYawBuf[32];
                 snprintf(ppYawBuf, sizeof(ppYawBuf), "%.2f", ppYaw);
-                state += ",\"pixelPartyTargetYaw\":";
-                state += ppYawBuf;
+                state.Raw("pixelPartyTargetYaw", ppYawBuf);
                 char ppDistBuf[32];
                 snprintf(ppDistBuf, sizeof(ppDistBuf), "%.2f", ppDist);
-                state += ",\"pixelPartyTargetDist\":";
-                state += ppDistBuf;
+                state.Raw("pixelPartyTargetDist", ppDistBuf);
                 char ppDeltaBuf[32];
                 snprintf(ppDeltaBuf, sizeof(ppDeltaBuf), "%.2f", ppYawDelta);
-                state += ",\"pixelPartyYawDelta\":";
-                state += ppDeltaBuf;
-
-                if (includeEntities) state += ",\"entities\":[";
-
-                bool first = true;
-                LegoVec3 camPos = { camState.camX, camState.camY, camState.camZ };
-                int sentEntities = 0;
-                for (const auto& p : players) {
-                    if (!includeEntities) break;
-                    if (sentEntities >= 32) break; // Limit JSON size
-                    float sx = -1.0f, sy = -1.0f;
-                    bool projected = p.hasManagedScreenPoint || p.hasScreenPoint;
-                    if (projected) {
-                        sx = p.hasManagedScreenPoint ? p.managedScreenX : p.screenX;
-                        sy = p.hasManagedScreenPoint ? p.managedScreenY : p.screenY;
-                    }
-
-                    bool canProject = TRACE261_IF("entityProjectionCamFound", camState.camFound);
-                    if (!projected && canProject) {
-                        auto projectPoint = [&](const LegoVec3& pos, float* outX, float* outY) -> bool {
-                            bool useMatrices = TRACE261_IF("entityProjectionUseMatrices", camState.matsOk);
-                            return useMatrices
-                                ? WorldToScreen(pos, camPos, camState.view, camState.proj, winW, winH, outX, outY)
-                                : WorldToScreen_Angles(pos, camPos, camState.yaw, camState.pitch, camState.fov, winW, winH, outX, outY);
-                        };
-
-                        // Aim-assist target point: closest projected point on player's body box.
-                        auto projectAimBodyPoint = [&](double worldX, double worldY, double worldZ,
-                                                       float* outX, float* outY) -> bool {
-                            LegoVec3 bodyPoint = { worldX, worldY, worldZ };
-                            return projectPoint(bodyPoint, outX, outY);
-                        };
-                        float bestSx = -1.0f;
-                        float bestSy = -1.0f;
-                        bool bestFound = lc::aimassist::SelectClosestBodyPoint(
-                            p.ex, p.ey, p.ez, winW, winH, projectAimBodyPoint,
-                            &bestSx, &bestSy);
-
-                        TRACE261_BRANCH("entityProjectionBodySampleHit", bestFound);
-                        if (bestFound) {
-                            sx = bestSx;
-                            sy = bestSy;
-                            projected = true;
-                        } else {
-                            TRACE261_PATH("entityProjectionHeadFallback");
-                            LegoVec3 fallbackPos = { p.ex, p.ey + 1.575, p.ez };
-                            projected = projectPoint(fallbackPos, &sx, &sy);
-                        }
-                    }
-
-                    if (!first) state += ",";
-                    first = false;
-                    state += "{\"sx\":";
-                    state += std::to_string(projected ? sx : -1.0f);
-                    state += ",\"sy\":";
-                    state += std::to_string(projected ? sy : -1.0f);
-                    state += ",\"dist\":";
-                    state += std::to_string(p.dist);
-                    state += ",\"name\":\"";
-                    state += p.jsonEscapedName;
-                    state += "\",\"hp\":";
-                    state += std::to_string(p.hp);
-                    state += "}";
-                    sentEntities++;
+                state.Raw("pixelPartyYawDelta", ppDeltaBuf);
+                {
+                    float sens = g_silentAuraMouseSens_121;
+                    if (!std::isfinite(sens) || sens < 0.0f || sens > 1.0f) sens = 0.5f;
+                    char sensBuf[32];
+                    snprintf(sensBuf, sizeof(sensBuf), "%.4f", sens);
+                    state.Raw("mouseSensitivity", sensBuf);
                 }
-                if (includeEntities) state += "]";
+
+                if (includeEntities) {
+                    std::string entitiesJson = "[";
+                    bool first = true;
+                    LegoVec3 camPos = { camState.camX, camState.camY, camState.camZ };
+                    int sentEntities = 0;
+                    for (const auto& p : players) {
+                        if (sentEntities >= 32) break; // Limit JSON size
+                        double px = p.ex, py = p.ey, pz = p.ez;
+                        if (hasStateRf && lc::FrameSource(stateRfSnap.flags) != lc::WorkerFallback && p.hasPrevPos) {
+                            const double dx = p.ex - p.prevX, dy = p.ey - p.prevY, dz = p.ez - p.prevZ;
+                            if (dx * dx + dy * dy + dz * dz <= 64.0) {
+                                const double t = lc::ResolveInterpPartialTicks(
+                                    true, lc::FrameHasTickId(stateRfSnap.flags),
+                                    stateRfSnap.tickId, stateRfSnap.partialTicks,
+                                    p.hasWorldTick, p.worldTick, 0u, 0u);
+                                px = p.prevX + dx * t; py = p.prevY + dy * t; pz = p.prevZ + dz * t;
+                            }
+                        }
+                        float sx = -1.0f, sy = -1.0f;
+                        bool projected = !hasStateRf && (p.hasManagedScreenPoint || p.hasScreenPoint);
+                        if (projected) {
+                            sx = p.hasManagedScreenPoint ? p.managedScreenX : p.screenX;
+                            sy = p.hasManagedScreenPoint ? p.managedScreenY : p.screenY;
+                        }
+
+                        bool canProject = TRACE261_IF("entityProjectionCamFound", camState.camFound);
+                        float ax = p.aimX, ay = p.aimY;
+                        bool hasAimPoint = !hasStateRf && p.hasAimPoint;
+                        if ((!projected || (aimArea && !hasAimPoint && p.dist <= 12.0)) && canProject) {
+                            auto projectPoint = [&](const LegoVec3& pos, float* outX, float* outY) -> bool {
+                                bool useMatrices = TRACE261_IF("entityProjectionUseMatrices", camState.matsOk);
+                                return useMatrices
+                                    ? WorldToScreen(pos, camPos, camState.view, camState.proj, winW, winH, outX, outY)
+                                    : WorldToScreen_Angles(pos, camPos, camState.yaw, camState.pitch, camState.fov, winW, winH, outX, outY);
+                            };
+
+                            // Aim-assist target point: closest projected point on player's body box.
+                            auto projectAimBodyPoint = [&](double worldX, double worldY, double worldZ,
+                                                           float* outX, float* outY) -> bool {
+                                LegoVec3 bodyPoint = { worldX, worldY, worldZ };
+                                return projectPoint(bodyPoint, outX, outY);
+                            };
+                            if (aimArea && !hasAimPoint && p.dist <= 12.0)
+                                hasAimPoint = lc::aimassist::SelectClosestBodyPoint(px, py, pz,
+                                    winW, winH, projectAimBodyPoint, &ax, &ay, aimArea);
+                            if (!projected) {
+                                float bestSx = -1.0f;
+                                float bestSy = -1.0f;
+                                bool bestFound = lc::aimassist::SelectClosestBodyPoint(
+                                    px, py, pz, winW, winH, projectAimBodyPoint,
+                                    &bestSx, &bestSy);
+
+                                TRACE261_BRANCH("entityProjectionBodySampleHit", bestFound);
+                                if (bestFound) {
+                                    sx = bestSx;
+                                    sy = bestSy;
+                                    projected = true;
+                                } else {
+                                    TRACE261_PATH("entityProjectionHeadFallback");
+                                    LegoVec3 fallbackPos = { px, py + 1.575, pz };
+                                    projected = projectPoint(fallbackPos, &sx, &sy);
+                                }
+                            }
+                        }
+
+                        if (!first) entitiesJson += ",";
+                        first = false;
+                        entitiesJson += "{\"sx\":";
+                        entitiesJson += std::to_string(projected ? sx : -1.0f);
+                        entitiesJson += ",\"sy\":";
+                        entitiesJson += std::to_string(projected ? sy : -1.0f);
+                        entitiesJson += ",\"dist\":";
+                        entitiesJson += std::to_string(p.dist);
+                        entitiesJson += ",\"name\":\"";
+                        entitiesJson += p.jsonEscapedName;
+                        entitiesJson += "\",\"hp\":";
+                        entitiesJson += std::to_string(p.healthAvailable ? p.hp : 0.0);
+                        if (p.armorAvailable) entitiesJson += ",\"armor\":" + std::to_string(p.armor);
+                        if (p.aimChecks) entitiesJson += ",\"aimChecks\":" + std::to_string(p.aimChecks);
+                        if (aimArea && hasAimPoint)
+                            entitiesJson += ",\"aimPoint\":[" + std::to_string(ax) + "," + std::to_string(ay) + "]";
+                        entitiesJson += "}";
+                        sentEntities++;
+                    }
+                    entitiesJson += "]";
+                    state.Raw("entities", entitiesJson);
+                }
                 if (sendFullState) {
                     LockGuard hudLock(g_hudEditorMutex);
                     LockGuard lk(g_configMutex);
                     if (g_hudEditor.layoutDirty) {
-                        state += ",\"hudLayout\":";
-                        state += lc::SerializeHudLayout(g_hudLayout);
+                        state.Raw("hudLayout", lc::SerializeHudLayout(g_hudLayout));
                         g_hudEditor.layoutDirty = false;
+                        g_hudEditor.layoutEchoPending = true;
+                        g_hudEditor.layoutEchoDeadlineMs = lc::HudSteadyNowMs() + 1500;
                     }
                 }
-                state += "}\n";
-                if (SendJsonLine121(cli, state) < 0) break;
-                RecordNativePerfSince(
+                std::string stateLine = state.FinishLine();
+                if (lc::SendJsonLine(cli, stateLine) < 0) break;
+                lc::RecordNativePerfSince(
                     lc::PERF_STATE_PUBLISH,
                     statePublishPerfStarted,
-                    static_cast<unsigned long long>(state.size()));
+                    static_cast<unsigned long long>(stateLine.size()));
             }
 
             // Receive config from C#
             {
-                char buf[4096];
-                int r = recv(cli, buf, sizeof(buf)-1, 0);
-                if (r > 0) {
-                    receivedConfigLines.clear();
-                    size_t discarded = readBuf.Append(
-                        buf,
-                        static_cast<size_t>(r),
-                        &receivedConfigLines);
-                    if (discarded != 0)
-                        Log("Ignored oversized loader config message.");
-                    for (size_t i = 0; i < receivedConfigLines.size(); ++i) {
-                        if (!receivedConfigLines[i].empty())
-                            ParseConfig(receivedConfigLines[i]);
-                    }
-                } else if (r == 0) {
-                    break;
-                } else if (WSAGetLastError() != WSAEWOULDBLOCK) {
+                const lc::transport::ReceiveStatus recvStatus =
+                    framer.Receive(cli,
+                        [](const std::string& line, void*) {
+                            if (!line.empty()) ParseConfig(line);
+                        }, nullptr, Log);
+                if (recvStatus == lc::transport::kReceiveClosed ||
+                    recvStatus == lc::transport::kReceiveError) {
                     break;
                 }
             }
 
+            // accountCommand / serverCommand answers travel on the same connection
+            // through the existing state send path. Drained every iteration, not
+            // only after a recv, so a reply that hit backpressure is retried
+            // instead of waiting for the client to speak again.
+            lc::transport::DrainCommandReplies(lc::SendJsonLine, cli);
+#ifdef __linux__
+            if (TakeHostRightClick121()) {
+                (void)lc::SendJsonLine(cli, "{\"type\":\"hostAction\",\"action\":\"rightClick\"}\n");
+            }
+            static DWORD lastHookRetryMs = 0;
+            static bool hooksReady = false;
+            const DWORD retryNow = GetTickCount();
+            if (!hooksReady && IsBridgeRunning121() && retryNow - lastHookRetryMs >= 2000) {
+                lastHookRetryMs = retryNow;
+                hooksReady = InstallLinuxFrameHooks(nullptr);
+            }
+#endif
+
             MaybeLogNativePerfDiagnostics();
             Sleep(stateIntervalMs);
         }
-        ClearAutoRodQueue();
-        SOCKET ownedClient = AtomicSocketTake121(&g_clientSocket);
-        if (ownedClient != INVALID_SOCKET) closesocket(ownedClient);
+        {
+            LockGuard lk(g_configMutex);
+            g_config.backtrackEnabled = false;
+            g_sharedModules.disableOnDisconnect(g_config);
+            g_config.freecam = false;
+        }
+        g_autoRodModule.cancelRequests();
+        g_throwPotModule.cancel();
+        ClearPendingSlotClicks121();
+        lc::transport::LoopbackServer::CloseOwned(&g_clientSocket);
         Log("C# Loader disconnected.");
     }
 
-    SOCKET ownedServer = AtomicSocketTake121(&g_serverSocket);
-    if (ownedServer != INVALID_SOCKET) closesocket(ownedServer);
+    lc::transport::LoopbackServer::CloseOwned(&g_serverSocket);
     WSACleanup();
+    // Account commands were the only JNI users on this thread; release that
+    // attachment (and the TLS slot behind it) before the thread dies, so a
+    // re-inject does not inherit a stale JNIEnv trampoline.
+    JniEnv::DetachThisThread(g_jvm);
+    AccountCommandRouter::ClearReplies();
     return 0;
 }
 
@@ -21537,7 +19009,9 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
             std::string fullPath(path);
             size_t  pos = fullPath.find_last_of("\\/");
             if (pos != std::string::npos) {
-                g_logPath = fullPath.substr(0, pos) + "\\bridge_261_debug.log";
+                g_bridgeDir = fullPath.substr(0, pos);
+                g_logPath = lc::PrepareBridgeLogPath(g_bridgeDir, "bridge_261_debug.log");
+                g_bridgeContext.configureLog(g_logPath.c_str(), "");
             }
         }
 
@@ -21553,8 +19027,23 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
             << "=== bridge_261.dll DLL_PROCESS_ATTACH ===\n";
         g_mainThreadHandle = CreateThread(nullptr, 0, MainThread, nullptr, 0, nullptr);
     } else if (reason == DLL_PROCESS_DETACH) {
-        ClearAutoRodQueue();
+        // Detach() already cancels casts. Do not wait on a worker under the loader lock.
+#ifdef __linux__
+        ShutdownLinuxFrameHooks();
+#endif
         InterlockedExchange(&g_running, 0);
     }
     return TRUE;
 }
+
+#ifdef __linux__
+bool StartLinuxBridge(JavaVM* vm) {
+    if (vm) g_jvm = vm;
+    return DllMain(nullptr, DLL_PROCESS_ATTACH, nullptr) && g_mainThreadHandle;
+}
+
+void RenderLinuxFrame(HWND window) {
+    if (InterlockedCompareExchange(&g_running, 0, 0))
+        hwglSwapBuffers(window);
+}
+#endif

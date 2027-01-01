@@ -15,6 +15,25 @@ static void ExpectEq(int expected, int actual, const char* message)
 
 int main()
 {
+    autorod::FlightEstimate flight;
+    flight.consider(0, -1.62, -6, 0, 0);
+    flight.consider(4, -1.62, 4, 0, 0);
+    flight.consider(0, 4, 4, 0, 0);
+    flight.consider(0, -1.62, 15, 0, 0);
+    ExpectEq(8, flight.ticks(false, 8), "out-of-cone or distant players keep fixed timing");
+    flight.consider(0, -1.62, 10, 0, 0);
+    flight.consider(0, -1.62, 6, 0, 0);
+    flight.consider(0, -1.62, 9, 0, 0);
+    ExpectEq(6, flight.ticks(false, 8), "nearest player and air drag determine legacy time");
+    ExpectEq(8, flight.ticks(true, 4), "modern bobber has a different launch speed");
+    autorod::FlightEstimate downhill;
+    downhill.consider(0, -6.62, 6, 0, 45);
+    ExpectEq(8, downhill.ticks(false, 4), "legacy angled launch loses horizontal speed");
+    ExpectEq(10, downhill.ticks(true, 4), "modern angled launch keeps its horizontal component");
+    autorod::FlightEstimate west;
+    west.consider(-3, -1.62, 0, 90, 0);
+    ExpectEq(3, west.ticks(false, 8), "yaw rotates the cast cone");
+
     bool rods[autorod::kHotbarSlots] = {};
     rods[6] = true;
     rods[2] = true;

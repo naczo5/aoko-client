@@ -1,44 +1,49 @@
 ---
 title: Auto Rod
-description: Switches to a fishing rod, uses it once, and restores the exact previous hotbar slot.
+description: Cast once per press and control how long the rod stays out.
 ---
 
-*Auto Rod* performs one controlled item-use transaction when its dedicated action bind is pressed: it saves your exact selected hotbar slot, changes the selected-slot field to the chosen rod slot, lets Minecraft synchronize it through the normal tick path, submits one right-click to Minecraft's input loop, then restores the original slot field. It does not simulate number keys, so custom hotbar keybinds do not affect it.
+Enable **Auto Rod**, set its **Action key**, then aim and press once. Auto Rod selects a rod, waits for Minecraft to register the switch, right-clicks once and returns to your previous slot. Custom hotbar binds work.
 
 ## Version support
 
-1.8.9 · 1.21.x · 26.1 · 26.2 · 26.3.
+1.8.9 · 26.1 · 26.2 · 26.3 · 26.4.1.
 
 ## Binds
 
-Auto Rod has two independent binds, both unbound by default:
+The module **Bind** toggles Auto Rod. The separate **Action key** casts while Auto Rod is enabled. Both start unbound. The action accepts keyboard keys, mouse buttons and X1/X2. Pick a key that is free of general module binds.
 
-- **Auto Rod** in Settings is the general module bind. It only enables or disables the module.
-- **Action** inside the Auto Rod card performs one transaction while the module is enabled.
-
-The action bind accepts keyboard keys, left/right/middle mouse buttons, and X1/X2. One action is accepted per physical press; the key or button must be released before it can fire again. The action bind cannot share an input with any general module bind.
+Release the action key before casting again. Pressing again while a non-hold cast is already out retracts it immediately instead of waiting for the remaining delay. Presses during selection, restoration, in menus or while Minecraft is out of focus do not queue another cast.
 
 ## Settings
 
-| Setting | Description | Values / Default |
-| ------- | ----------- | ---------------- |
-| Slot mode | `Auto` chooses the lowest-numbered hotbar slot containing a fishing rod. A forced slot always targets that exact numbered slot. | `Auto`, `Slot 1`–`Slot 9` / `Auto` |
-| Verify forced slot | Requires a fishing rod in a forced slot. If verification or rod identification is unavailable, the action silently does nothing. | On |
-| Extension delay | Keeps the selected item active for the configured number of client ticks after the use input before restoring the original slot. One tick is approximately 50 ms. | `1`–`40` ticks / `4` |
-| Hold action bind to extend cast | Ignores the fixed extension value and keeps the selected item active until the dedicated action bind is released. Restoration still waits at least one tick after use. | Off |
+One client tick takes about 50 ms.
 
-Disabling **Verify forced slot** allows the forced slot to contain another usable item. This is an advanced option: Auto Rod will use that slot regardless of its contents, then restore the exact slot selected before the action.
+| Setting | What it does | Default |
+| --- | --- | --- |
+| Slot mode | Auto finds the first rod in your hotbar. Slots 1–9 always use that slot. | Auto |
+| Verify forced slot contains a fishing rod | Turn this off only if you want to right-click whatever occupies the forced slot. | On |
+| Extension delay | Keeps the rod out for 1–40 ticks after use. | 4 ticks |
+| Hold action bind to extend cast | Keeps the rod selected until release, with a minimum of one tick after use. | Off |
 
-## Eligibility and input behavior
+## Cast and return settings
 
-An accepted action input is consumed so Minecraft does not also process it. It passes through without performing an action when Auto Rod is disabled or unsupported, the bridge is disconnected, Minecraft is not focused, no world is active, or any screen is open, including chat, inventory, pause, and menus. A queued request is revalidated by the native bridge immediately before interaction.
+| Setting | What it does | Default |
+| --- | --- | --- |
+| Auto slot priority | Rod first falls back to snowballs or eggs. Throwables first prefers either and falls back to a rod. Each group uses its first matching slot. | Rod only |
+| Cast delay | Waits 2–10 ticks between selecting the item and using it. | 2 ticks |
+| Extra random delay | Adds 0 to the chosen number of ticks independently to the cast delay and timed rod extension. The extension stays within 40 ticks. | 0 ticks |
+| Estimate rod travel time | Estimates flight time to the nearest player along your aim within 12 blocks. Uses Extension delay if there is no match. | Off |
+| Release on hit or miss | Retracts early once the bobber hooks an entity, lands, or disappears after spawning, within the configured or estimated extension delay (up to 40 ticks). Falls back to timed delay if bobber state is unavailable. | Off |
+| Skip when aiming at an entity | Checks the crosshair before selecting a slot and again before use. | Off |
+| Return to best weapon | After a successful click, selects the best weapon in your hotbar. Falls back to the original slot. | Off |
 
-The bridge changes the selected-slot field without emitting held-item or use packets from its worker. It waits two real client ticks for Minecraft to synchronize the selected item through its normal tick path, then submits one right-click to Minecraft's input loop. In fixed mode it restores the exact original slot after the configured 1–40 tick extension delay (four ticks by default). In hold mode it restores after the action bind is released, while always leaving at least one tick after the use input. A safety timeout restores the original slot if a release is lost. The existing one-tick restoration settle phase remains unchanged. It does not send raw packet spam and never searches for a sword or assumes the default `1`–`9` hotbar keybinds.
+**For manual timing**, turn on hold mode. It takes precedence over estimated and fixed timing. Snowballs and eggs in Auto mode always return after one tick, even when held.
 
-## Troubleshooting
+**For distance-based timing**, leave hold mode off and enable **Estimate rod travel time**. Aim yourself and lead moving players. The estimate uses your aim, launch angle and air drag. It cannot confirm a hit or account for obstacles.
 
-- Confirm both the general module state and the separate action bind.
-- In `Auto`, put a fishing rod in the hotbar; the first matching slot is used.
-- In a forced mode with verification enabled, confirm that exact slot contains a fishing rod.
-- Close chat and all other Minecraft screens and keep the game focused.
-- For mapping or interaction failures, inspect `bridge_debug.log` on 1.8.9 or `bridge_261_debug.log` on 1.21.x/26.1/26.2/26.3.
+If you start with the rod selected, Auto Rod briefly selects the next available slot without a rod to retract the line, then returns to the rod. Keep at least one hotbar slot free of rods for this to work. Choosing another slot yourself cancels the automatic return. A lost release times out after 10 seconds on 1.8.9 or 15 seconds on modern versions.
+
+### Sharing an action key with Throwpot
+
+If only one module has a usable item, that module runs. If both qualify, Auto Rod takes priority and shows a warning. If neither qualifies, the press is dropped with one warning. Auto Rod uses your slot priority when checking for a usable item.

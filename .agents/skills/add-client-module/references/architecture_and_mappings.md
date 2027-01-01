@@ -6,15 +6,14 @@ This document serves as the canonical technical reference for the dual-architect
 
 ## 1. Project Architecture
 
-* **Aoko (C# / .NET 8 WPF):**
-  * External GUI, profile manager (`%AppData%\Aoko\profiles\`), and process injector.
-  * Cheat engines (`Clicker.cs`), input simulation via Win32 `SendInput`.
-  * TCP Client communicating with the native bridge on `127.0.0.1:25590` via `GameStateClient.cs`.
+* **Aoko (Rust / Tauri):** The `ui/` frontend talks to `aoko-tauri`. Module runtime and
+  profiles live in `aoko-core` and `aoko-protocol`. Platform input, injection, and TCP
+  transport live in `aoko-platform`. See the public repository's `v12.0` tag for the WPF client.
 * **McInjector (C++ Native Bridge DLLs):**
   * `bridge.dll`: Injected into Minecraft 1.8.9 (Lunar / Forge / Vanilla).
   * `bridge_261.dll`: Injected into Minecraft 1.21.x / Lunar 26.1 / Lunar 26.2 / 26.3.
   * Uses JNI to inspect game state directly from the hosting HotSpot JVM.
-  * Native / JNI-backed engines (not a complete product list): **KillAura** (premotion, silent rotations, auto-block), **AutoRod** (exclusive hotbar transaction + vanilla right-click), **AutoTool** (slot write, yields to AutoRod via `pauseExclusive`), **AutoTotem**, **Reach**, **Velocity**, **AntiDebuff**, **Nick Hider** (JVMTI), **Hit Delay Fix** (cooldown field write, not a packet sequencer), plus overlay modules (ESP, nametags, BedPlates). See `ModuleCatalog.cs` for the full registry.
+  * Native / JNI-backed engines (not a complete product list): **KillAura** (premotion, silent rotations, auto-block), **AutoRod** (exclusive hotbar transaction + vanilla right-click), **AutoTool** (slot field write, yields via `game/ownership.h` and busy checks), **AutoTotem** (client-thread container clicks), **AutoCrystal** / **Anchor Aura** (client-thread use/attack + EPF damage model), **Block In** (action-bound cover builder), **Reach**, **Velocity**, **AntiDebuff**, **Nick Hider** (JVMTI), **Hit Delay Fix** (cooldown field write, not a packet sequencer), plus overlay modules (`modules/overlays/`: ESP, nametags, BedPlates). See `crates/aoko-protocol/src/module_catalog.rs` for the full registry.
   * Hosts TCP server on port `25590`.
   * Hooks OpenGL (`wglSwapBuffers`) and Vulkan (`vkQueuePresentKHR`) with ImGui overlay rendering.
 
@@ -32,7 +31,7 @@ This document serves as the canonical technical reference for the dual-architect
 * **Yarn vs. Mojmap Dual Target:**
   * **Minecraft 1.21 (Obfuscated / Fabric):** Uses **Yarn Intermediary** mappings (e.g. `net.minecraft.class_1657`, `method_18798`).
   * **Minecraft 26.1+ (Unobfuscated):** Mojang stopped obfuscating client distributions; natively uses **Official Mojang Mappings** (e.g. `net.minecraft.world.entity.player.Player`, `getDeltaMovement`).
-  * **Resolution Pattern:** `bridge_261.cpp` checks Yarn class names first, falling back to Official Mojang names:
+  * **Resolution Pattern:** Modern bridge code (`game/mc_121*.cpp`, `modules/`, `bridge_261.cpp`) checks Yarn class names first, falling back to Official Mojang names:
     ```cpp
     const char* names[] = {
         "net.minecraft.class_1657",                    // 1.21 Yarn

@@ -7,13 +7,13 @@ description: Highlights configurable block types through walls, with boxes, trac
 
 ## Version support
 
-1.8.9 · 1.21.x · 26.1 · 26.2 · 26.3
+1.8.9 · 26.1 · 26.2 · 26.3
 
 ## Settings
 
 | Setting | Description | Range / Default |
 | ------- | ----------- | --------------- |
-| Boxes | Draws a box around each matching block. | On |
+| Boxes | Marks each matching block with corners and a light tint. Small markers use a single outline. | On |
 | Tracers | Draws lines toward matching blocks. | Off |
 | HUD list | Shows a HUD panel listing found blocks. | On |
 | Max count | Maximum number of blocks highlighted at once. | `1`–`512` / `64` |
@@ -30,3 +30,11 @@ description: Highlights configurable block types through walls, with boxes, trac
 :::caution
 This acts as a targeted X-ray for selected block types. Expect it to be prohibited on public servers.
 :::
+
+## Box style
+
+| Setting | Description | Default |
+| ------- | ----------- | ------- |
+| 3D boxes | Switches between 2D screen-space boxes and 3D world-space wireframe boxes when **Boxes** is enabled. | Off |
+
+When **Boxes** is enabled, the active [module list](/aoko-client/modules/visual/module-list/) displays a `2D` or `3D` tag next to Block ESP.

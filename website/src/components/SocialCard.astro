@@ -1,0 +1,21 @@
+---
+import card from '../assets/aoko-client.png';
+
+interface Props {
+  title: string;
+  description?: string;
+}
+
+const { title, description } = Astro.props;
+const image = new URL(card.src, Astro.site);
+const alt = 'Aoko Client above a pixel-art lake at sunset, with pine trees and a blue and peach sky.';
+---
+<meta property="og:image" content={image} />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content={card.width} />
+<meta property="og:image:height" content={card.height} />
+<meta property="og:image:alt" content={alt} />
+<meta name="twitter:title" content={title} />
+{description && <meta name="twitter:description" content={description} />}
+<meta name="twitter:image" content={image} />
+<meta name="twitter:image:alt" content={alt} />

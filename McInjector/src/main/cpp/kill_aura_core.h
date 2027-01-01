@@ -1,15 +1,37 @@
 #pragma once
 
+#include "rotation_math.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
 namespace killaura {
 
 enum TargetMode { TARGET_SINGLE = 0, TARGET_SWITCH = 1 };
+enum KillAuraPhase {
+    KA_PHASE_NO_TARGET = 0,
+    KA_PHASE_ACQUIRING = 1,
+    KA_PHASE_ROTATING = 2,
+    KA_PHASE_ATTACKING = 3,
+    KA_PHASE_BLOCKING = 4,
+    KA_PHASE_COOLDOWN = 5
+};
+
+inline const char* KillAuraPhaseName(int phase) {
+    switch (phase) {
+    case KA_PHASE_ACQUIRING: return "acquiring";
+    case KA_PHASE_ROTATING: return "rotating";
+    case KA_PHASE_ATTACKING: return "attacking";
+    case KA_PHASE_BLOCKING: return "blocking";
+    case KA_PHASE_COOLDOWN: return "cooldown";
+    default: return "no-target";
+    }
+}
 enum SortMode { SORT_DISTANCE = 0, SORT_HEALTH = 1, SORT_HURT_TIME = 2, SORT_FOV = 3 };
 enum RotationMode { ROT_NONE = 0, ROT_LEGIT = 1, ROT_SILENT = 2, ROT_LOCK_VIEW = 3, ROT_LIQUID_BOUNCE = 4, ROT_HYPIXEL = 5, ROT_GROK = 6 };
 enum MoveFixMode { MOVE_FIX_NONE = 0, MOVE_FIX_SILENT = 1, MOVE_FIX_STRICT = 2 };
@@ -29,6 +51,53 @@ inline float Wrap(float angle)
 }
 inline float Shortest(float from, float to) { return Wrap(to - from); }
 
+// Keep outbound/visible look yaw continuous instead of folding it back into
+// [-180, 180] after UnwrapYawNear (AimModulo360). Only pitch is clamped.
+inline bool SanitizeLookForWrite(float yaw, float pitch, float bodyYaw,
+                                 float* outYaw, float* outPitch, float* outBodyYaw)
+{
+    if (!std::isfinite(yaw) || !std::isfinite(pitch) || !std::isfinite(bodyYaw))
+        return false;
+    if (outYaw) *outYaw = yaw;
+    if (outPitch) *outPitch = Clamp(pitch, -90.0f, 90.0f);
+    if (outBodyYaw) *outBodyYaw = bodyYaw;
+    return true;
+}
+
+// A queued attack older than this is dropped instead of firing on stale state.
+static const std::int64_t kPendingAttackMaxAgeMs = 100;
+// Releasing an owned block consumes one movement tick. Keep the original
+// queue timestamp so repeated callbacks cannot extend the window further.
+static const std::int64_t kAfterBlockReleaseMaxAgeMs = kPendingAttackMaxAgeMs + 50;
+
+inline bool PendingAttackStale(std::int64_t queuedMs, std::int64_t nowMs,
+                               std::int64_t maxAgeMs = kPendingAttackMaxAgeMs)
+{
+    return queuedMs != 0 && nowMs - queuedMs > maxAgeMs;
+}
+
+inline bool SameKillAuraTarget(const std::string& expectedKey, int expectedId,
+                               const std::string& candidateKey, int candidateId)
+{
+    if (expectedKey.empty() || candidateKey != expectedKey) return false;
+    return expectedId < 0 || candidateId < 0 || expectedId == candidateId;
+}
+
+// Keep outbound rotation yaw continuous relative to the previously sent yaw
+// so crossing +/-180 does not emit a >320-degree wrap jump (AimModulo360).
+inline float UnwrapYawNear(float referenceYaw, float desiredYaw)
+{
+    if (!std::isfinite(referenceYaw) || !std::isfinite(desiredYaw)) return Wrap(desiredYaw);
+    return referenceYaw + Wrap(desiredYaw - referenceYaw);
+}
+
+// True when a rotation packet would carry the exact same yaw/pitch that the
+// server already holds (AimDuplicateLook).
+inline bool IsDuplicateLook(float prevYaw, float prevPitch, float nextYaw, float nextPitch)
+{
+    return prevYaw == nextYaw && prevPitch == nextPitch;
+}
+
 inline Vec3 ClampToBox(const Vec3& point, const Box& box)
 {
     Vec3 out;
@@ -43,6 +112,15 @@ inline double DistanceToBox(const Vec3& eyes, const Box& box)
     Vec3 p = ClampToBox(eyes, box);
     double dx = p.x - eyes.x, dy = p.y - eyes.y, dz = p.z - eyes.z;
     return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+// Eye-to-AABB reach safety margin (~0.2-0.35 blocks) used by the fire gate.
+static const double kKillAuraReachSafetyMargin = 0.25;
+
+inline double KillAuraEffectiveAttackRange(double attackRange, double margin = kKillAuraReachSafetyMargin)
+{
+    const double safeMargin = std::max(0.15, std::min(0.35, margin));
+    return std::max(0.5, attackRange - safeMargin);
 }
 
 inline bool RayIntersectsBox(const Vec3& origin, const Angles& rotation,
@@ -73,6 +151,17 @@ inline bool RayIntersectsBox(const Vec3& origin, const Angles& rotation,
     return tMax >= 0.0 && tMin <= maxDistance;
 }
 
+// Fire gate: the last observed outbound look must hit the live target AABB and
+// the live eye-to-box distance must stay inside the configured range minus the
+// safety margin.
+inline bool AttackRayHitsBox(const Vec3& eyes, const Angles& look, const Box& box,
+                             double attackRange, double margin = kKillAuraReachSafetyMargin)
+{
+    const double effective = KillAuraEffectiveAttackRange(attackRange, margin);
+    return DistanceToBox(eyes, box) <= effective &&
+           RayIntersectsBox(eyes, look, box, effective);
+}
+
 inline float AngleToEntity(const Vec3& eyes, float playerYaw, double entityX, double entityZ)
 {
     double dx = entityX - eyes.x, dz = entityZ - eyes.z;
@@ -90,7 +179,7 @@ inline Angles GcdPatch(const Angles& desired, const Angles& previous, float sens
 {
     float mult = MouseGcd(sensitivity);
     Angles out;
-    out.yaw = previous.yaw + std::round((desired.yaw - previous.yaw) / mult) * mult;
+    out.yaw = previous.yaw + std::round(rotation::YawDelta(previous.yaw, desired.yaw) / mult) * mult;
     out.pitch = Clamp(previous.pitch + std::round((desired.pitch - previous.pitch) / mult) * mult, -90.0f, 90.0f);
     return out;
 }
@@ -337,6 +426,11 @@ inline void SortTargets(std::vector<TargetCandidate>& targets, SortMode mode)
     });
 }
 
+// Uniform [0,1] from the C runtime RNG, quantised to 1/10000 so the aim jitter
+// and the CPS sampler draw from the same distribution on both versions.
+inline float Rand01() { return (float)(rand() % 10001) / 10000.0f; }
+inline float RandSigned01() { return Rand01() * 2.0f - 1.0f; }
+
 inline uint32_t NextNormalDelayMs(int minCps, int maxCps, double random01)
 {
     if (minCps > maxCps) std::swap(minCps, maxCps);
@@ -436,13 +530,12 @@ inline AutoBlockResult StepAutoBlock(AutoBlockState& state, const AutoBlockInput
         } else state.blockTick = 0;
         break;
     case BLOCK_HYPIXEL:
-        // Exact Rise "Watchdog 1.8" pattern (Hypixel 1.8.x): re-send use-item
-        // every tick while a target is in range, never release during the
-        // engagement, and let attacks fire in the SAME tick — old Watchdog
-        // tolerates attacking while the server sees the sword blocking.
         state.fakeBlocking = false;
         out.actions |= ACTION_BLINK_OFF;
-        if (!in.diggingOrPlacing) out.actions |= ACTION_START_BLOCK;
+        if (!in.diggingOrPlacing && !in.playerBlocking) {
+            out.actions |= ACTION_START_BLOCK;
+            out.allowAttack = false;
+        }
         break;
     case BLOCK_BLINK:
     case BLOCK_LEGIT:
@@ -468,6 +561,7 @@ inline AutoBlockResult StepAutoBlock(AutoBlockState& state, const AutoBlockInput
     case BLOCK_SWAP:
         state.fakeBlocking = true; out.actions |= ACTION_BLINK_OFF;
         if (!in.hasSecondSword || !in.slotsSynced) { state = AutoBlockState(); break; }
+        if (in.diggingOrPlacing) break;
         if (state.blockTick == 0) { if (!in.playerBlocking) out.actions |= ACTION_START_BLOCK; state.blockTick = 1; }
         else if (!in.playerBlocking) out.actions |= ACTION_START_BLOCK;
         else if (in.attackDelayMs <= 50) { out.actions |= ACTION_SWAP_SWORD | ACTION_START_BLOCK | ACTION_CANCEL_ATTACK; out.allowAttack = false; state.blockTick = 0; }

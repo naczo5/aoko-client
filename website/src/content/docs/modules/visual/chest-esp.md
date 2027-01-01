@@ -7,19 +7,22 @@ description: Highlights nearby chests through walls.
 
 ## Version support
 
-1.8.9 · 1.21.x · 26.1 · 26.2 · 26.3
+1.8.9 · 26.1 · 26.2 · 26.3
 
 ## Settings
 
 | Setting | Description | Range / Default |
 | ------- | ----------- | --------------- |
-| Max count | Maximum number of chests highlighted at once (nearest first). | `1`–`20` / `5` |
+| Scan Range | Search radius in chunks. | `1`–`8` / `4` |
 
 ## Usage notes
 
-- Chests are drawn as overlays through the bridge and remain visible through terrain.
-- **Max count** keeps the overlay readable by only highlighting the nearest chests and culling the rest by distance.
+The overlay marks the corners of each chest. Distant chests use a single outline when there is too little room for separate corners.
 
-:::tip
-Lower the **Max count** in chest-dense areas (like loot rooms) to avoid a cluttered screen.
-:::
+## Box style
+
+| Setting | Description | Default |
+| ------- | ----------- | ------- |
+| 3D boxes | Switches between 2D screen-space boxes and 3D world-space wireframe boxes. | Off |
+
+The active [module list](/aoko-client/modules/visual/module-list/) displays a `2D` or `3D` tag next to Chest ESP.
